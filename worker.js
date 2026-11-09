@@ -1,63 +1,34 @@
 import { translateItems } from './tr.js';
-// ks-school-app: private Telegram Mini App + API for Kyungsung school updates.
-import { nextHop, portalLogout, portalLogin, scrapePortal, eclassStart, eclassSubmitOtp, canvasCourses, canvasAssignments, canvasAnnouncements, lmsHop, canvasAlive, Jar, LoginFailed, req as ksReq, probe, portalReason } from './ks.js';
+// ks-school-app (multi-user): Telegram Mini App + API for Kyungsung University students. Unofficial; not affiliated with the university.
+// Every student signs in with their OWN portal account. All private data is keyed by the Telegram user id verified from initData.
+import { portalLogout, portalLogin, scrapePortalJar, eclassStart, eclassSubmitOtp, canvasCourses, canvasAssignments, canvasAnnouncements, lmsHop, canvasAlive, Jar, LoginFailed, req as ksReq, portalReason } from './ks.js';
+import { UserStore, validUid, touchUser, getUser, uidForSid, bindSid, unbindSid, listUsers, listFlowUsers, getGuard, setGuard, enqueueAll, takeOutbox, purgeExpired } from './store.js';
+
 const TABS = ['news', 'scholar', 'jobs', 'eclass', 'portal'];
-const DEFAULT_STATE = { paused: false, alerts: { news: true, scholar: true, jobs: true, eclass: true, portal: true }, lastCheck: null, lastNewAt: null, mode: 'on-demand', tz: 'Asia/Seoul', privateSync: { status: 'idle', lastSynced: null, requestedAt: null, message: '', lastRunAt: null, portal: null, eclass: null, nextAllowedAt: null }, lastPublicTrigger: 0 };
+const PUBLIC_TABS = ['news', 'scholar', 'jobs'], PRIVATE_TABS = ['eclass', 'portal'];
+export const CONSENT_VERSION = '2026-11-09';
+const DEFAULT_STATE = { paused: false, alerts: { news: true, scholar: true, jobs: true, eclass: true, portal: true }, mode: 'on-demand', tz: 'Asia/Seoul', privateSync: { status: 'idle', lastSynced: null, requestedAt: null, message: '', lastRunAt: null, portal: null, eclass: null, nextAllowedAt: null } };
 const CAP = 300;
 const TAB_META = { news: ['📢', 'News'], scholar: ['🎓', 'Scholarships'], jobs: ['💼', 'Jobs'], eclass: ['📚', 'E-class'], portal: ['🏫', 'Portal'] };
 const PRIVATE_TYPES = ['notice', 'assignment', 'grade', 'announcement', 'timetable', 'attendance'];
+const DEFAULT_ORIGIN = 'https://ks-school-app.allen-ali.workers.dev';
 
 const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
 const enc = new TextEncoder();
-
 async function hmac(key, msg) {
   const k = await crypto.subtle.importKey('raw', typeof key === 'string' ? enc.encode(key) : key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return new Uint8Array(await crypto.subtle.sign('HMAC', k, enc.encode(msg)));
 }
 const hex = b => [...b].map(x => x.toString(16).padStart(2, '0')).join('');
-// ---- app sign-in session (UI v3.1) ----
-// Checks the student ID/password against the worker's own secrets only; never contacts the portal (no lockout risk).
-const LOGIN_MAX_FAILS = 5, LOGIN_COOLDOWN_MS = 15 * 60 * 1000, SESSION_SHORT = 12 * 3600 * 1000, SESSION_LONG = 30 * 864e5;
-async function sessionKey(env) { return env.SESSION_SECRET || hex(await hmac(String(env.BOT_TOKEN || ''), 'ks-app-session-v1')); }
-export async function issueSession(env, uid, keep, now = Date.now()) {
-  const epoch = (await env.KV.get('auth:epoch')) || '0'; const exp = now + (keep ? SESSION_LONG : SESSION_SHORT);
-  const body = `v1.${uid}.${exp}.${epoch}`; return { token: body + '.' + hex(await hmac(await sessionKey(env), body)), exp };
-}
-export async function checkSession(env, token, uid, now = Date.now()) {
-  const m = /^v1\.(\d+)\.(\d+)\.(\d+)\.([0-9a-f]{64})$/.exec(String(token || '')); if (!m) return { ok: false, why: 'no session' };
-  const body = `v1.${m[1]}.${m[2]}.${m[3]}`;
-  if (!safeEq(hex(await hmac(await sessionKey(env), body)), m[4])) return { ok: false, why: 'bad session' };
-  if (String(m[1]) !== String(uid)) return { ok: false, why: 'bad session' };
-  if (+m[2] < now) return { ok: false, why: 'session expired' };
-  if (m[3] !== ((await env.KV.get('auth:epoch')) || '0')) return { ok: false, why: 'signed out' };
-  return { ok: true, exp: +m[2] };
-}
-async function digestEq(a, b) { // constant-time compare of arbitrary-length strings via fixed-length HMAC digests
-  const k = crypto.getRandomValues(new Uint8Array(32)); return safeEq(hex(await hmac(k, String(a))), hex(await hmac(k, String(b))));
-}
-async function handleLogin(req, env, uid) {
-  if (!env.KS_PORTAL_ID || !env.KS_PORTAL_PASSWORD) return json({ ok: false, error: 'not_configured' }, 503);
-  const now = Date.now(); const f = (await env.KV.get('auth:fail', 'json')) || { n: 0, until: 0 };
-  if (f.until > now) return json({ ok: false, error: 'locked', retryAt: new Date(f.until).toISOString(), retryInSec: Math.ceil((f.until - now) / 1000) }, 429);
-  const b = await req.json().catch(() => ({}));
-  const idOk = await digestEq(String(b.id || '').trim().toLowerCase(), String(env.KS_PORTAL_ID).trim().toLowerCase());
-  const pwOk = await digestEq(String(b.password || ''), String(env.KS_PORTAL_PASSWORD));
-  if (!(idOk && pwOk)) {
-    const n = (f.until && f.until <= now ? 0 : f.n) + 1; const locked = n >= LOGIN_MAX_FAILS;
-    await env.KV.put('auth:fail', JSON.stringify(locked ? { n: 0, until: now + LOGIN_COOLDOWN_MS } : { n, until: 0 }), { expirationTtl: 3600 });
-    return json(locked ? { ok: false, error: 'locked', retryAt: new Date(now + LOGIN_COOLDOWN_MS).toISOString(), retryInSec: LOGIN_COOLDOWN_MS / 1000 } : { ok: false, error: 'wrong', left: LOGIN_MAX_FAILS - n }, locked ? 429 : 401);
-  }
-  if (f.n || f.until) await env.KV.put('auth:fail', JSON.stringify({ n: 0, until: 0 }), { expirationTtl: 60 });
-  const s = await issueSession(env, uid, !!b.keep, now);
-  return json({ ok: true, token: s.token, exp: new Date(s.exp).toISOString(), keep: !!b.keep });
-}
 function safeEq(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
   let r = 0; for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i); return r === 0;
 }
+function bearer(req, token) { const h = req.headers.get('authorization') || ''; return !!token && h.startsWith('Bearer ') && safeEq(h.slice(7), token); }
 
-export async function verifyInitData(initData, botToken, allowedId, maxAgeSec = 86400, now = Date.now()) {
-  if (!initData || !botToken || !allowedId) return { ok: false, why: 'not configured' };
+// ---------- Telegram identity ----------
+export async function verifyInitData(initData, botToken, maxAgeSec = 86400, now = Date.now()) {
+  if (!initData || !botToken) return { ok: false, why: 'not configured' };
   const p = new URLSearchParams(initData);
   const hash = p.get('hash'); if (!hash) return { ok: false, why: 'no hash' };
   p.delete('hash');
@@ -67,27 +38,47 @@ export async function verifyInitData(initData, botToken, allowedId, maxAgeSec = 
   const age = now / 1000 - Number(p.get('auth_date') || 0);
   if (!(age < maxAgeSec)) return { ok: false, why: 'expired' };
   let user; try { user = JSON.parse(p.get('user') || '{}'); } catch { return { ok: false, why: 'bad user' }; }
-  if (String(user.id) !== String(allowedId)) return { ok: false, why: 'not allowed' };
+  if (!validUid(user.id)) return { ok: false, why: 'bad user' };
   return { ok: true, user };
 }
 
-function bearer(req, token) {
-  const h = req.headers.get('authorization') || '';
-  return !!token && h.startsWith('Bearer ') && safeEq(h.slice(7), token);
+// ---------- app session (per user) ----------
+const SESSION_SHORT = 12 * 3600 * 1000, SESSION_LONG = 30 * 864e5;
+async function sessionKey(env) { return env.SESSION_SECRET || hex(await hmac(String(env.BOT_TOKEN || ''), 'ks-app-session-v1')); }
+export async function issueSession(env, us, uid, keep, now = Date.now()) {
+  const epoch = (await us.get('auth:epoch')) || '0'; const exp = now + (keep ? SESSION_LONG : SESSION_SHORT);
+  const body = `v1.${uid}.${exp}.${epoch}`; return { token: body + '.' + hex(await hmac(await sessionKey(env), body)), exp };
 }
+export async function checkSession(env, us, token, uid, now = Date.now()) {
+  const m = /^v1\.(\d+)\.(\d+)\.(\d+)\.([0-9a-f]{64})$/.exec(String(token || '')); if (!m) return { ok: false, why: 'no session' };
+  const body = `v1.${m[1]}.${m[2]}.${m[3]}`;
+  if (!safeEq(hex(await hmac(await sessionKey(env), body)), m[4])) return { ok: false, why: 'bad session' };
+  if (String(m[1]) !== String(uid)) return { ok: false, why: 'bad session' };
+  if (+m[2] < now) return { ok: false, why: 'session expired' };
+  if (m[3] !== ((await us.get('auth:epoch')) || '0')) return { ok: false, why: 'signed out' };
+  return { ok: true, exp: +m[2] };
+}
+const sidHash = async (env, id) => hex(await hmac(await sessionKey(env), 'sid:v1:' + String(id).trim().toLowerCase()));
+const pwFingerprint = async (env, uid, pw) => hex(await hmac(await sessionKey(env), 'pw:v1:' + uid + ':' + pw)).slice(0, 32);
+const maskId = id => { id = String(id || ''); return id.length <= 4 ? '••••' : id.slice(0, 2) + '•'.repeat(Math.max(3, id.length - 5)) + id.slice(-3); };
 
-async function getState(env) { const s = await env.KV.get('state', 'json'); return fixStale({ ...DEFAULT_STATE, ...(s || {}), alerts: { ...DEFAULT_STATE.alerts, ...((s || {}).alerts || {}) }, privateSync: { ...DEFAULT_STATE.privateSync, ...((s || {}).privateSync || {}) } }); }
+// ---------- state ----------
+async function getState(us) { const s = await us.get('state', 'json'); return fixStale({ ...DEFAULT_STATE, ...(s || {}), alerts: { ...DEFAULT_STATE.alerts, ...((s || {}).alerts || {}) }, privateSync: { ...DEFAULT_STATE.privateSync, ...((s || {}).privateSync || {}) } }); }
 function fixStale(st) { const ps = st.privateSync; if (ps.status === 'error' && ps.message === 'Portal sync failed' && ps.portal && ps.portal.error) ps.message = portalReason(ps.portal.error); if (['running', 'requested'].includes(ps.status) && Date.now() - Date.parse(ps.lastRunAt || ps.requestedAt || 0) > 3 * 60 * 1000) { ps.status = 'error'; ps.message = 'Last sync was interrupted. Tap sync to retry.'; } if (ps.status === 'eclass_loading' && Date.now() - Date.parse(ps.updatedAt || ps.lastRunAt || 0) > 75 * 60e3) { ps.status = 'error'; ps.message = 'E-class loading was interrupted. Tap sync to retry.'; } if (ps.status === 'otp_needed' && Date.now() > Date.parse(ps.otpExpiresAt || ps.lastRunAt || 0) + (ps.otpExpiresAt ? 0 : 600e3)) { ps.status = 'otp_expired'; ps.message = 'The e-class code request expired. Tap to request a new code.'; } return st; }
-const putState = (env, s) => env.KV.put('state', JSON.stringify(s));
-async function getItems(env, tab) { return (await env.KV.get('items:' + tab, 'json')) || []; }
+const putState = (us, s) => us.put('state', JSON.stringify(s));
+async function setSync(us, patch) { const st = await getState(us); st.privateSync = { ...st.privateSync, ...patch, updatedAt: new Date().toISOString() }; await putState(us, st); return st; }
+async function getBoard(env) { return (await env.KV.get('state', 'json')) || {}; }
+const putBoard = (env, b) => env.KV.put('state', JSON.stringify(b));
+const storeFor = (env, us, tab) => PRIVATE_TABS.includes(tab) ? us : env.KV;
+async function getItems(store, tab) { return (await store.get('items:' + tab, 'json')) || []; }
 
 const clean = (v, n = 300) => (v == null ? '' : String(v)).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
 const cleanUrl = u => { try { const x = new URL(String(u)); return x.protocol === 'https:' || x.protocol === 'http:' ? x.href : ''; } catch { return ''; } };
-
 export function normalize(raw, privateSrc) {
   const tab = privateSrc ? raw.source : raw.tab;
   if (!TABS.includes(tab)) return null;
-  if (privateSrc && !['eclass', 'portal'].includes(tab)) return null;
+  if (privateSrc && !PRIVATE_TABS.includes(tab)) return null;
+  if (!privateSrc && !PUBLIC_TABS.includes(tab)) return null; // public pushes can never write into a student's private tabs
   const type = privateSrc ? (PRIVATE_TYPES.includes(raw.type) ? raw.type : 'notice') : 'notice';
   const title = clean(raw.title); if (!title) return null;
   const it = { tab, type, title, label: clean(raw.label, 60), course: clean(raw.course, 120), date: clean(raw.date, 40), due: clean(raw.due, 40), url: cleanUrl(raw.url), ts: Date.now() };
@@ -95,48 +86,47 @@ export function normalize(raw, privateSrc) {
   it.id = clean(raw.id, 120) || [tab, type, it.course, it.title, it.date, it.due].join('|').slice(0, 300);
   return it;
 }
-
-async function ingest(env, list, privateSrc, trBudget = 80) {
+// public items -> shared KV; private items -> this user's store only
+async function ingest(env, us, list, privateSrc, trBudget = 80) {
   const byTab = {}; const added = [];
   for (const raw of list.slice(0, 200)) { const it = normalize(raw || {}, privateSrc); if (it) (byTab[it.tab] = byTab[it.tab] || []).push(it); }
   const budget = { n: trBudget };
   for (const tab of Object.keys(byTab)) {
-    const cur = await getItems(env, tab); const ids = new Set(cur.map(i => i.id)); const fresh = [];
+    const store = privateSrc ? us : env.KV; if (!store) continue;
+    const cur = await getItems(store, tab); const ids = new Set(cur.map(i => i.id)); const fresh = [];
     await translateItems(env, byTab[tab].filter(it => !ids.has(it.id) || privateSrc), budget);
     const migrated = await translateItems(env, cur, budget);
     for (const it of byTab[tab]) {
       if (ids.has(it.id)) {
-        // private items may update (e.g. a grade posted later): replace in place
         if (privateSrc) { const i = cur.findIndex(c => c.id === it.id); if (i >= 0 && JSON.stringify({ ...cur[i], ts: 0 }) !== JSON.stringify({ ...it, ts: 0 })) cur[i] = { ...it, ts: cur[i].ts }; }
         continue;
       }
       ids.add(it.id); fresh.push(it);
     }
-    if (fresh.length || privateSrc || migrated) await env.KV.put('items:' + tab, JSON.stringify([...fresh, ...cur].slice(0, CAP)));
+    if (fresh.length || privateSrc || migrated) await store.put('items:' + tab, JSON.stringify([...fresh, ...cur].slice(0, CAP)));
     added.push(...fresh);
   }
   return added;
 }
 
+// ---------- Telegram ----------
 const escH = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
 async function tg(env, method, body) {
   if (!env.BOT_TOKEN) return { ok: false, description: 'no BOT_TOKEN' };
   const r = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   return r.json().catch(() => ({ ok: false }));
 }
-
-async function notify(env, origin, added, state) {
-  const items = added.filter(i => state.alerts[i.tab] !== false);
-  if (state.paused || !items.length || !env.ALI_CHAT_ID || !env.BOT_TOKEN) return false;
-  const lines = items.slice(0, 5).map(i => `${TAB_META[i.tab][0]} <b>${escH(i.title.slice(0, 90))}</b>${i.due ? ' · ⏰ ' + escH(i.due) : ''}`);
-  const more = items.length > 5 ? `\n…and ${items.length - 5} more` : '';
-  const r = await tg(env, 'sendMessage', { chat_id: env.ALI_CHAT_ID, parse_mode: 'HTML', disable_web_page_preview: true,
-    text: `🎓 <b>${items.length} new</b>\n\n${lines.join('\n')}${more}`,
+const itemsText = items => { const lines = items.slice(0, 5).map(i => `${TAB_META[i.tab][0]} <b>${escH(String(i.title).slice(0, 90))}</b>${i.due ? ' · ⏰ ' + escH(i.due) : ''}`); return `🎓 <b>${items.length} new</b>\n\n${lines.join('\n')}${items.length > 5 ? `\n…and ${items.length - 5} more` : ''}`; };
+// private chat id == Telegram user id, so a student's notifications only ever go to that student
+async function notify(env, uid, origin, added, prefs) {
+  const items = added.filter(i => (prefs.alerts || {})[i.tab] !== false);
+  if (prefs.paused || !items.length || !env.BOT_TOKEN || !validUid(uid)) return false;
+  const r = await tg(env, 'sendMessage', { chat_id: Number(uid), parse_mode: 'HTML', disable_web_page_preview: true, text: itemsText(items),
     reply_markup: { inline_keyboard: [[{ text: '📱 Open in app', web_app: { url: origin + '/?tab=' + items[0].tab } }]] } });
   return !!r.ok;
 }
 
+// ---------- public campus boards (shared by everyone) ----------
 const BOARDS = [['MN091', 'news', 'Campus notices'], ['MN092', 'news', 'External news'], ['MN200', 'news', 'Notice (EN)'], ['MN094', 'scholar', 'Scholarships'], ['MN095', 'jobs', 'Jobs']];
 const ROW_RE = /href='\?mCode=(MN\d+)&mode=view&mgr_seq=(\d+)&board_seq=(\d+)'>([\s\S]*?)<\/a>[\s\S]*?<td class="date">([^<]*)<\/td>/g;
 const decode = t => t.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, ' ');
@@ -145,349 +135,477 @@ export function parseBoard(html, code, tab, label) {
   while ((m = ROW_RE.exec(html))) out.push({ tab, label, id: code + ':' + m[3], title: decode(m[4].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()), date: m[5].trim(), url: `https://kscms.ks.ac.kr/kor/CMS/Board/Board.do?mCode=${m[1]}&mode=view&mgr_seq=${m[2]}&board_seq=${m[3]}` });
   return out;
 }
+const slim = items => items.slice(0, 10).map(i => ({ tab: i.tab, title: String(i.title).slice(0, 120), due: i.due || '' }));
+async function publicAdded(env, origin, added) { if (!added.length) return 0; const n = await enqueueAll(env, { items: slim(added) }); await drainOutbox(env, origin, 20); return n; }
 async function checkBoards(env, origin) {
   const errors = []; const lists = await Promise.all(BOARDS.map(async ([code, tab, label]) => {
     try { const r = await fetch('https://kscms.ks.ac.kr/kor/CMS/Board/Board.do?mCode=' + code, { headers: { 'user-agent': 'Mozilla/5.0 (ks-school-app)' }, cf: { cacheTtl: 60 } });
       if (!r.ok) throw new Error('HTTP ' + r.status); return parseBoard(await r.text(), code, tab, label);
     } catch (e) { errors.push(label + ': ' + e.message); return []; } }));
-  const st = await getState(env); const firstRun = !st.baselined;
-  const added = await ingest(env, lists.flat(), false);
-  st.baselined = true; st.lastCheck = new Date().toISOString(); if (added.length && !firstRun) st.lastNewAt = st.lastCheck;
-  if (errors.length) st.lastError = errors.join('; ').slice(0, 300); else delete st.lastError;
-  await putState(env, st);
-  const notified = firstRun ? false : await notify(env, origin, added, st);
-  return { added: firstRun ? 0 : added.length, baseline: firstRun ? added.length : 0, errors, notified };
+  const b = await getBoard(env); const firstRun = !b.baselined;
+  const added = await ingest(env, null, lists.flat(), false);
+  b.baselined = true; b.lastCheck = new Date().toISOString(); if (added.length && !firstRun) b.lastNewAt = b.lastCheck;
+  if (errors.length) b.lastError = errors.join('; ').slice(0, 300); else delete b.lastError;
+  await putBoard(env, b);
+  const queued = firstRun ? 0 : await publicAdded(env, origin, added);
+  return { added: firstRun ? 0 : added.length, baseline: firstRun ? added.length : 0, errors, queued };
+}
+export async function drainOutbox(env, origin, limit = 20) {
+  const rows = await takeOutbox(env, limit); let sent = 0;
+  for (const r of rows) { let p = {}, prefs = {}; try { p = JSON.parse(r.payload); prefs = JSON.parse(r.prefs || '{}') || {}; } catch {}
+    if (await notify(env, r.uid, origin, (p.items || []).filter(i => TAB_META[i.tab]), { paused: !!prefs.paused, alerts: prefs.alerts || {} })) sent++; }
+  return { taken: rows.length, sent };
 }
 
+// ---------- portal sign-in with lockout protection ----------
+// Kyungsung locks an account after 5 wrong passwords. The app never retries a rejected password by itself and makes
+// the student wait after EVERY rejection (15 min, then 1 h, then 24 h). The wait is tied to both the Telegram user and
+// the student ID, so another Telegram account cannot burn someone's attempts either.
+const BACKOFF_MS = [15 * 60e3, 60 * 60e3, 24 * 3600e3];
+async function guardState(env, us, sid) { const ug = (await us.get('login:guard', 'json')) || { fails: 0, until: 0 }; const sg = await getGuard(env, sid); return { fails: Math.max(ug.fails || 0, sg.fails || 0), until: Math.max(ug.until || 0, sg.until || 0) }; }
+const blockedResp = (g, extra = {}) => ({ ok: false, error: 'locked', status: 'login_blocked', fails: g.fails, retryAt: new Date(g.until).toISOString(), retryInSec: Math.max(1, Math.ceil((g.until - Date.now()) / 1000)), ...extra });
+export async function guardedLogin(env, us, uid, id, pw, { saved = false, jar: useJar = null } = {}) {
+  const sid = await sidHash(env, id); const g = await guardState(env, us, sid); const now = Date.now();
+  if (g.until > now) return { blocked: true, guard: g };
+  const fp = await pwFingerprint(env, uid, pw);
+  if (saved && (await us.get('portal:lock')) === fp) return { blocked: true, savedRejected: true, guard: g };
+  const jar = useJar || new Jar([], 45); const trail = [];
+  try {
+    const { menu } = await portalLogin(jar, id, pw, m => trail.push(m));
+    if (g.fails || g.until) { await us.delete('login:guard'); await setGuard(env, sid, null); }
+    if (await us.get('portal:lock')) await us.delete('portal:lock');
+    return { jar, menu, sid, trail };
+  } catch (e) {
+    if (e instanceof LoginFailed) {
+      const fails = g.fails + 1; const ng = { fails, until: now + BACKOFF_MS[Math.min(fails, BACKOFF_MS.length) - 1] };
+      await us.put('login:guard', JSON.stringify(ng), { expirationTtl: 7 * 86400 }); await setGuard(env, sid, ng);
+      await us.put('portal:lock', fp);
+      if (saved) { const c = await us.get('cred', 'json'); if (c) await us.put('cred', JSON.stringify({ id: c.id })); } // forget a saved password the portal rejected
+      return { rejected: true, guard: ng, sid };
+    }
+    await portalLogout(jar); e.trail = trail; throw e;
+  }
+}
+const REJECT_MSG = 'Kyungsung rejected the password. To protect your account (the portal locks after 5 wrong tries), the app will not retry on its own.';
 
-// ---------- private sync (Worker logs into the portal itself) ----------
-const SYNC_EVERY_MS = 30 * 60 * 1000;
-const NOTIFY_TYPES = ['grade', 'assignment', 'announcement', 'notice'];
-async function pwFingerprint(env) { return hex(new Uint8Array(await hmac(env.PRIVATE_PUSH_TOKEN || 'ks', 'pw:' + env.KS_PORTAL_PASSWORD))).slice(0, 32); }
-async function setSync(env, patch) { const st = await getState(env); st.privateSync = { ...st.privateSync, ...patch, updatedAt: new Date().toISOString() }; await putState(env, st); return st; }
-async function storePrivate(env, origin, items, trBudget = 80) {
-  const st = await getState(env); const first = !st.privateBaselined;
-  const added = await ingest(env, items, true, trBudget);
-  if (first) { st.privateBaselined = true; await putState(env, st); return { added: added.length, notified: false }; }
-  const notified = await notify(env, origin, added.filter(i => NOTIFY_TYPES.includes(i.type)), st);
+async function clearPrivate(env, us, uid) {
+  for (const k of ['items:eclass', 'items:portal', 'eclass:jar', 'eclass:pending', 'eclass:flow', 'portal:jar', 'eclass:connectAt']) await us.delete(k);
+  const st = await getState(us); st.privateSync = { ...DEFAULT_STATE.privateSync }; st.privateBaselined = false; await putState(us, st);
+  await touchUser(env, uid, { eclass_until: null, alive_at: null });
+}
+// deletes everything stored for one Telegram user (account deletion, or the student ID moved to another Telegram account)
+export async function wipeUser(env, uid) {
+  const us = new UserStore(env, uid);
+  for (const k of ['portal:jar']) { const j = await us.get(k, 'json'); if (j) await portalLogout(new Jar(j, 3)); }
+  const u = await getUser(env, uid); if (u && u.sid_hash) await unbindSid(env, u.sid_hash, uid);
+  await us.wipe();
+}
+
+async function storePrivate(env, us, uid, origin, items, trBudget = 80) {
+  const st = await getState(us); const first = !st.privateBaselined;
+  const added = await ingest(env, us, items, true, trBudget);
+  if (first) { st.privateBaselined = true; await putState(us, st); return { added: added.length, notified: false }; }
+  const notified = await notify(env, uid, origin, added.filter(i => NOTIFY_TYPES.includes(i.type)), st);
   return { added: added.length, notified };
 }
-// E-class data is loaded in small steps, one per request (free plan: 50 subrequests per invocation).
-// State lives in KV 'eclass:flow' = { stage, jar?, courses?, cursor, tries }. Stages: verify -> (portal -> lms) -> courses -> assign* -> ann -> done.
-const FLOW_TTL = 3600, STEP_BUDGET = 40, COURSES_PER_STEP = 4, TR_PER_STEP = 24;
-async function startFlow(env, flow, message) { await env.KV.put('eclass:flow', JSON.stringify({ cursor: 0, tries: 0, ...flow, at: new Date().toISOString() }), { expirationTtl: FLOW_TTL }); await setSync(env, { status: 'eclass_loading', message: message || 'Loading e-class…' }); }
-export async function continueEclass(env, origin) {
-  const flow = await env.KV.get('eclass:flow', 'json'); if (!flow) return { ok: true, done: true, status: (await getState(env)).privateSync.status };
-  if (await env.KV.get('eclass:flowlock')) return { ok: true, continue: true, busy: true };
-  await env.KV.put('eclass:flowlock', '1', { expirationTtl: 60 });
-  const save = f => env.KV.put('eclass:flow', JSON.stringify({ ...f, at: new Date().toISOString() }), { expirationTtl: FLOW_TTL });
-  const saved = flow.jar ? null : await env.KV.get('eclass:jar', 'json');
+const isOwner = (env, uid) => !!env.OWNER_UID && String(env.OWNER_UID) === String(uid);
+const debugPut = (env, us, uid, k, v) => isOwner(env, uid) ? us.put('debug:' + k, JSON.stringify(v), { expirationTtl: 86400 }) : null; // page dumps only for the owner's own account
+
+// POST /api/login: real portal sign-in with the student's own ID + password, then a first sync.
+export async function handleLogin(req, env, uid, origin) {
+  const us = new UserStore(env, uid);
+  const b = await req.json().catch(() => ({}));
+  const consent = await us.get('consent', 'json');
+  if (!consent || consent.v !== CONSENT_VERSION) return json({ ok: false, error: 'consent_required', version: CONSENT_VERSION }, 428);
+  if (!env.CRED_KEY) return json({ ok: false, error: 'not_configured' }, 503);
+  const id = String(b.id || '').trim(), pw = String(b.password || ''), keep = !!b.keep;
+  if (!/^[A-Za-z0-9]{4,20}$/.test(id) || !pw || pw.length > 128) return json({ ok: false, error: 'invalid', message: 'Enter your student ID and portal password.' }, 400);
+  if (await us.get('login:busy')) return json({ ok: false, error: 'busy', message: 'A sign-in is already running.' }, 409);
+  await us.put('login:busy', '1', { expirationTtl: 90 });
+  try {
+    const old = await us.get('portal:jar', 'json'); if (old) { await portalLogout(new Jar(old, 3)); await us.delete('portal:jar'); }
+    let L;
+    try { L = await guardedLogin(env, us, uid, id, pw); }
+    catch (e) { await debugPut(env, us, uid, 'login', { at: new Date().toISOString(), error: String(e.message).slice(0, 200), trail: e.trail || [] }); return json({ ok: false, error: 'portal_unavailable', message: portalReason(e.message) }, 502); }
+    if (L.blocked) return json(blockedResp(L.guard), 429);
+    if (L.rejected) return json({ ...blockedResp(L.guard), error: 'wrong', message: REJECT_MSG }, 401);
+    // signed in: bind this student ID to this Telegram user only
+    const prevUid = await uidForSid(env, L.sid);
+    if (prevUid && String(prevUid) !== String(uid)) await wipeUser(env, prevUid);
+    const prev = await us.get('cred', 'json');
+    if (prev && prev.id && prev.id.toLowerCase() !== id.toLowerCase()) await clearPrivate(env, us, uid); // switching student accounts: never mix data
+    await bindSid(env, uid, L.sid);
+    await us.put('cred', JSON.stringify(keep ? { id, pw } : { id }));
+    const portal = await scrapePortalJar(L.jar, L.menu);
+    await debugPut(env, us, uid, 'portal', { at: new Date().toISOString(), shapes: portal.shapes, errors: portal.errors });
+    const sp = await storePrivate(env, us, uid, origin, portal.items);
+    const eclassOn = !!(await us.get('eclass:jar'));
+    if (!eclassOn) await us.put('portal:jar', JSON.stringify(L.jar.toJSON()), { expirationTtl: 900 }); // lets "Connect e-class" reuse this sign-in (no second login)
+    else await portalLogout(L.jar);
+    const now = Date.now(); const at = new Date(now).toISOString();
+    await setSync(us, { status: 'ok', message: portal.errors.length ? 'partial: ' + portal.errors.join('; ').slice(0, 200) : '', lastSynced: at, lastRunAt: at, userRunAt: at, nextAllowedAt: new Date(now + SYNC_EVERY_MS).toISOString(), portal: { ok: true, at, items: portal.items.length, added: sp.added, errors: portal.errors } });
+    const s = await issueSession(env, us, uid, keep, now);
+    return json({ ok: true, token: s.token, exp: new Date(s.exp).toISOString(), keep, savedPassword: keep, eclass: { connected: eclassOn }, portal: { items: portal.items.length } });
+  } finally { await us.delete('login:busy'); }
+}
+
+// ---------- private sync (per user) ----------
+const SYNC_EVERY_MS = 30 * 60 * 1000;
+const NOTIFY_TYPES = ['grade', 'assignment', 'announcement', 'notice'];
+const FLOW_TTL = 3600, STEP_BUDGET = 40, COURSES_PER_STEP = 4, TR_PER_STEP = 24, JAR_TTL = 12 * 3600;
+async function saveEclassJar(env, us, uid, jar) { await us.put('eclass:jar', JSON.stringify(jar.toJSON ? jar.toJSON() : jar), { expirationTtl: JAR_TTL }); await touchUser(env, uid, { eclass_until: Date.now() + JAR_TTL * 1000, alive_at: Date.now() }); }
+async function dropEclassJar(env, us, uid) { await us.delete('eclass:jar'); await touchUser(env, uid, { eclass_until: null }); }
+async function startFlow(us, flow, message) { await us.put('eclass:flow', JSON.stringify({ cursor: 0, tries: 0, ...flow, at: new Date().toISOString() }), { expirationTtl: FLOW_TTL }); await setSync(us, { status: 'eclass_loading', message: message || 'Loading e-class…' }); }
+
+export async function continueEclass(env, us, uid, origin) {
+  const flow = await us.get('eclass:flow', 'json'); if (!flow) return { ok: true, done: true, status: (await getState(us)).privateSync.status };
+  if (await us.get('eclass:flowlock')) return { ok: true, continue: true, busy: true };
+  await us.put('eclass:flowlock', '1', { expirationTtl: 60 });
+  const save = f => us.put('eclass:flow', JSON.stringify({ ...f, at: new Date().toISOString() }), { expirationTtl: FLOW_TTL });
+  const saved = flow.jar ? null : await us.get('eclass:jar', 'json');
   const jar = new Jar(flow.jar || saved || [], STEP_BUDGET); const trail = [];
   const step = flow.stage;
   try {
     if (step === 'verify' || step === 'lms' || step === 'portal') {
-      if (step === 'portal') { // the portal session behind the e-class SSO expired: open a fresh one (password is the known-good secret)
-        await portalLogin(jar, env.KS_PORTAL_ID || 'a2023690634', env.KS_PORTAL_PASSWORD, m => trail.push(m));
-        await save({ ...flow, stage: 'lms', jar: jar.toJSON(), tries: 0 }); await setSync(env, { status: 'eclass_loading', message: 'Connecting e-class…' });
+      if (step === 'portal') { // the portal session behind the e-class SSO expired: open a fresh one, only with a saved known-good password
+        const c = await us.get('cred', 'json'); if (!c || !c.pw) throw Object.assign(new Error('portal session ended; reconnect e-class'), { final: true, reconnect: true });
+        const L = await guardedLogin(env, us, uid, c.id, c.pw, { saved: true, jar });
+        if (L.blocked || L.rejected) throw Object.assign(new Error('portal sign-in paused'), { final: true, reconnect: true });
+        await save({ ...flow, stage: 'lms', jar: jar.toJSON(), tries: 0 }); await setSync(us, { status: 'eclass_loading', message: 'Connecting e-class…' });
         return { ok: true, continue: true, stage: 'lms' };
       }
       if (step === 'lms') { const h = await lmsHop(jar, m => trail.push(m));
         if (h.portalLost) { if (flow.relogged) throw new Error('portal session keeps dropping'); await save({ ...flow, stage: 'portal', jar: jar.toJSON(), relogged: 1 }); return { ok: true, continue: true, stage: 'portal' }; }
-        if (h.otp) await env.KV.put('debug:flow', JSON.stringify({ at: new Date().toISOString(), step, otpAgain: true, second: !!flow.second, trail }), { expirationTtl: 86400 });
         if (h.otp && flow.second) throw Object.assign(new Error('step lms: Canvas asked for 2FA again after the second code'), { final: true });
-        if (h.otp) { await env.KV.put('eclass:pending', JSON.stringify({ ...h.otp, jar: jar.toJSON(), second: true }), { expirationTtl: 600 }); await env.KV.delete('eclass:flow');
-          await setSync(env, { status: 'otp_needed', message: 'E-class asks for one more code (Canvas). Enter the next code.', otpExpiresAt: new Date(Date.now() + 590e3).toISOString() }); return { ok: false, again: true }; } }
+        if (h.otp) { await us.put('eclass:pending', JSON.stringify({ ...h.otp, jar: jar.toJSON(), second: true }), { expirationTtl: 600 }); await us.delete('eclass:flow');
+          await setSync(us, { status: 'otp_needed', message: 'E-class asks for one more code (Canvas). Enter the next code.', otpExpiresAt: new Date(Date.now() + 590e3).toISOString() }); return { ok: false, again: true }; } }
       if (await canvasAlive(jar)) {
-        await env.KV.put('eclass:jar', JSON.stringify(jar.toJSON()), { expirationTtl: 12 * 3600 });
-        const pj = await env.KV.get('portal:jar', 'json'); if (pj) { await portalLogout(new Jar(pj)); await env.KV.delete('portal:jar'); }
-        await save({ stage: 'courses', cursor: 0, tries: 0 }); await setSync(env, { status: 'eclass_loading', message: 'E-class connected. Loading courses…' });
+        await saveEclassJar(env, us, uid, jar);
+        const pj = await us.get('portal:jar', 'json'); if (pj) { await portalLogout(new Jar(pj, 3)); await us.delete('portal:jar'); }
+        await save({ stage: 'courses', cursor: 0, tries: 0 }); await setSync(us, { status: 'eclass_loading', message: 'E-class connected. Loading courses…', eclassConnectedAt: new Date().toISOString() });
         return { ok: true, continue: true, stage: 'courses', connected: true };
       }
       if (step === 'verify') { await save({ ...flow, stage: flow.portalLost ? 'portal' : 'lms', jar: jar.toJSON() }); return { ok: true, continue: true, stage: flow.portalLost ? 'portal' : 'lms' }; }
       throw new Error('Canvas did not open a session');
     }
-    if (step === 'courses') { const r = await canvasCourses(jar); await storePrivate(env, origin, r.items, TR_PER_STEP);
-      await save({ stage: r.courses.length ? 'assign' : 'ann', courses: r.courses, cursor: 0, tries: 0 }); await setSync(env, { status: 'eclass_loading', message: 'Loading assignments…' }); await env.KV.put('eclass:jar', JSON.stringify(jar.toJSON()), { expirationTtl: 12 * 3600 });
+    if (step === 'courses') { const r = await canvasCourses(jar); await storePrivate(env, us, uid, origin, r.items, TR_PER_STEP);
+      await save({ stage: r.courses.length ? 'assign' : 'ann', courses: r.courses, cursor: 0, tries: 0 }); await setSync(us, { status: 'eclass_loading', message: 'Loading assignments…' }); await saveEclassJar(env, us, uid, jar);
       return { ok: true, continue: true, stage: 'assign' }; }
     if (step === 'assign') { const items = []; const errs = flow.errors || []; const part = flow.courses.slice(flow.cursor, flow.cursor + COURSES_PER_STEP);
       for (const c of part) { try { items.push(...await canvasAssignments(jar, c)); } catch (e) { if (e.expired || e.budget) throw e; errs.push(c.name + ': ' + e.message); } }
-      await storePrivate(env, origin, items, TR_PER_STEP); const cursor = flow.cursor + part.length;
+      await storePrivate(env, us, uid, origin, items, TR_PER_STEP); const cursor = flow.cursor + part.length;
       await save({ ...flow, stage: cursor >= flow.courses.length ? 'ann' : 'assign', cursor, errors: errs, n: (flow.n || 0) + items.length, tries: 0 });
-      await setSync(env, { status: 'eclass_loading', message: `Loading assignments (${cursor}/${flow.courses.length})…` }); return { ok: true, continue: true, stage: 'assign', cursor }; }
+      await setSync(us, { status: 'eclass_loading', message: `Loading assignments (${cursor}/${flow.courses.length})…` }); return { ok: true, continue: true, stage: 'assign', cursor }; }
     if (step === 'ann') { let items = []; const errs = flow.errors || [];
       try { items = await canvasAnnouncements(jar, flow.courses || []); } catch (e) { if (e.expired || e.budget) throw e; errs.push('announcements: ' + e.message); }
-      const s = await storePrivate(env, origin, items, TR_PER_STEP); await env.KV.delete('eclass:flow');
-      await env.KV.put('eclass:jar', JSON.stringify(jar.toJSON()), { expirationTtl: 12 * 3600 });
-      const done = new Date().toISOString(); await setSync(env, { status: 'ok', message: errs.length ? 'partial: ' + errs.join('; ').slice(0, 200) : '', lastSynced: done, eclass: { ok: true, items: (flow.n || 0) + items.length, added: s.added, errors: errs, at: done } });
+      const s = await storePrivate(env, us, uid, origin, items, TR_PER_STEP); await us.delete('eclass:flow');
+      await saveEclassJar(env, us, uid, jar);
+      const done = new Date().toISOString(); await setSync(us, { status: 'ok', message: errs.length ? 'partial: ' + errs.join('; ').slice(0, 200) : '', lastSynced: done, eclass: { ok: true, items: (flow.n || 0) + items.length, added: s.added, errors: errs, at: done } });
       return { ok: true, done: true, status: 'ok' }; }
     throw new Error('unknown stage ' + step);
   } catch (e) {
-    await env.KV.put('debug:flow', JSON.stringify({ at: new Date().toISOString(), step, error: String(e.message), trail, n: jar.n }), { expirationTtl: 86400 });
-    if (e.expired && !['verify', 'lms', 'portal'].includes(step)) { await env.KV.delete('eclass:flow'); await env.KV.delete('eclass:jar'); await setSync(env, { status: 'error', message: 'E-class session expired. Tap "Connect e-class" to enter a new code.', eclass: { ok: false, error: 'expired' } }); return { ok: false, error: 'expired' }; }
+    await debugPut(env, us, uid, 'flow', { at: new Date().toISOString(), step, error: String(e.message), trail, n: jar.n });
+    if (e.expired && !['verify', 'lms', 'portal'].includes(step)) { await us.delete('eclass:flow'); await dropEclassJar(env, us, uid); await setSync(us, { status: 'error', message: 'Your e-class connection ended. Tap "Reconnect e-class" and enter a new code.', eclass: { ok: false, error: 'expired', expired: true } }); return { ok: false, error: 'expired' }; }
     if (!e.final && (flow.tries || 0) < 2 && (e.budget || /subrequest|timeout|abort/i.test(e.message))) { await save({ ...flow, tries: (flow.tries || 0) + 1 }); return { ok: true, continue: true, retry: true, stage: step }; }
-    if (e instanceof LoginFailed) await env.KV.put('portal:lock', await pwFingerprint(env));
-    await env.KV.delete('eclass:flow'); await env.KV.delete('eclass:pending'); if (e.final) { await setSync(env, { status: 'error', message: 'E-class sign-in stopped at step "' + step + '": Canvas still asks for a code after the second one. No more codes needed now; I\'ll look into it.', eclass: { ok: false, error: String(e.message).slice(0, 150) } }); return { ok: false, error: String(e.message).slice(0, 150) }; }
-    await setSync(env, { status: 'error', message: 'E-class could not finish signing in (' + String(e.message).slice(0, 80) + '). Tap "Connect e-class" to try again with a new code.', eclass: { ok: false, error: String(e.message).slice(0, 150) } });
+    await us.delete('eclass:flow'); await us.delete('eclass:pending');
+    if (e.reconnect) { await setSync(us, { status: 'error', message: 'E-class needs a fresh connection. Tap "Reconnect e-class".', eclass: { ok: false, error: 'reconnect', expired: true } }); return { ok: false, error: 'reconnect' }; }
+    if (e.final) { await setSync(us, { status: 'error', message: 'E-class sign-in stopped at step "' + step + '": Canvas still asks for a code after the second one. No more codes are needed now.', eclass: { ok: false, error: String(e.message).slice(0, 150) } }); return { ok: false, error: String(e.message).slice(0, 150) }; }
+    await setSync(us, { status: 'error', message: 'E-class could not finish signing in (' + String(e.message).slice(0, 80) + '). Tap "Connect e-class" to try again with a new code.', eclass: { ok: false, error: String(e.message).slice(0, 150) } });
     return { ok: false, error: String(e.message).slice(0, 150) };
-  } finally { await env.KV.delete('eclass:flowlock'); }
+  } finally { await us.delete('eclass:flowlock'); }
 }
-export async function runPrivateSync(env, origin, source, force = false) {
-  const st = await getState(env); const ps = st.privateSync; const now = Date.now();
-  if (!env.KS_PORTAL_PASSWORD) { await setSync(env, { status: 'needs_password', message: 'KS_PORTAL_PASSWORD secret is not set' }); return { ok: false, status: 'needs_password' }; }
+
+// Portal sync with the student's saved (or just-typed) password. Never prompts for an OTP: e-class refreshes only when a saved session is alive.
+export async function runPrivateSync(env, us, uid, origin, source, { force = false, password = '', remember = false } = {}) {
+  const st = await getState(us); const ps = st.privateSync; const now = Date.now();
+  const cred = await us.get('cred', 'json'); if (!cred || !cred.id) return { ok: false, status: 'needs_signin' };
   if (ps.status === 'running' && now - Date.parse(ps.lastRunAt || 0) < 3 * 60 * 1000) return { ok: true, status: 'running', skipped: 'already running' };
-  // user gate: only app (user) runs consume it; admin/automation runs never block the user
-  const isUser = source === 'app';
-  const userLast = ps.userRunAt || null;
-  let connectOnly = false;
-  if (!force && isUser && userLast && now - Date.parse(userLast) < SYNC_EVERY_MS) {
-    // e-class not connected and no code pending: allow a "Connect e-class" run (max once per 10 min) so the user can enter a code
-    const eclassOn = !!(await env.KV.get('eclass:jar'));
-    if (!eclassOn && ps.status !== 'otp_needed' && !(ps.eclassConnectAt && now - Date.parse(ps.eclassConnectAt) < 10 * 60e3)) connectOnly = true;
-    else return { ok: true, status: ps.status, throttled: true, nextAllowedAt: ps.nextAllowedAt, eclassConnected: eclassOn };
-  }
-  if (!isUser && ps.status === 'otp_needed' && Date.now() < Date.parse(ps.otpExpiresAt || 0)) return { ok: true, status: ps.status, skipped: 'e-class code pending; admin run would break it' };
-  if (!force && !isUser && ps.adminRunAt && now - Date.parse(ps.adminRunAt) < 5 * 60e3) return { ok: true, status: ps.status, throttled: true, admin: true };
-  const fp = await pwFingerprint(env);
-  if ((await env.KV.get('portal:lock')) === fp) { await setSync(env, { status: 'login_blocked', message: 'Last login was rejected. Auto-login is paused until the password secret is changed (protects against lockout).' }); return { ok: false, status: 'login_blocked' }; }
+  if (!force && ps.userRunAt && now - Date.parse(ps.userRunAt) < SYNC_EVERY_MS) return { ok: true, status: ps.status, throttled: true, nextAllowedAt: ps.nextAllowedAt, eclassConnected: !!(await us.get('eclass:jar')) };
+  const pw = password || cred.pw || '';
+  if (!pw) { await setSync(us, { status: 'needs_password', message: 'Enter your portal password to sync (it is not saved).' }); return { ok: false, status: 'needs_password' }; }
   const startedAt = new Date(now).toISOString();
-  await setSync(env, { status: 'running', lastRunAt: startedAt, requestedAt: startedAt, message: 'via ' + source, ...(isUser ? (connectOnly ? { eclassConnectAt: startedAt } : { userRunAt: startedAt, nextAllowedAt: new Date(now + SYNC_EVERY_MS).toISOString() }) : { adminRunAt: startedAt }) });
-  const result = { source, portal: null, eclass: null };
-  let portal;
-  try { const old = await env.KV.get('portal:jar', 'json'); if (old) { await portalLogout(new Jar(old)); await env.KV.delete('portal:jar'); } portal = await scrapePortal(env); await env.KV.put('portal:jar', JSON.stringify(portal.jar.toJSON()), { expirationTtl: 3600 }); }
-  catch (e) {
-    if (e instanceof LoginFailed) { await env.KV.put('portal:lock', fp); await setSync(env, { status: 'login_blocked', portal: { ok: false, at: startedAt, error: 'login rejected' }, message: 'Portal rejected the password. Auto-login paused until the secret is changed.' }); return { ok: false, status: 'login_blocked' }; }
-    await env.KV.put('debug:portalFail', JSON.stringify({ at: startedAt, error: String(e.message), trail: e.trail || [], snippet: e.snippet || '' }), { expirationTtl: 7 * 86400 });
-    await setSync(env, { status: 'error', portal: { ok: false, at: startedAt, error: String(e.message).slice(0, 200) }, message: portalReason(e.message) }); return { ok: false, status: 'error', error: String(e.message).slice(0, 200) };
-  }
-  await env.KV.put('debug:portal', JSON.stringify({ at: startedAt, shapes: portal.shapes, errors: portal.errors }), { expirationTtl: 7 * 86400 });
-  const sp = await storePrivate(env, origin, portal.items);
-  result.portal = { ok: true, at: startedAt, items: portal.items.length, added: sp.added, errors: portal.errors };
-  // e-class: reuse a saved Canvas session if still valid, else (app only) start SSO and ask for the OTP
-  let status = 'ok', message = '', otpExpiresAt = null;
+  await setSync(us, { status: 'running', lastRunAt: startedAt, requestedAt: startedAt, message: 'via ' + source, userRunAt: startedAt, nextAllowedAt: new Date(now + SYNC_EVERY_MS).toISOString() });
+  const old = await us.get('portal:jar', 'json'); if (old) { await portalLogout(new Jar(old, 3)); await us.delete('portal:jar'); }
+  let L;
+  try { L = await guardedLogin(env, us, uid, cred.id, pw, { saved: !password }); }
+  catch (e) { await setSync(us, { status: 'error', portal: { ok: false, at: startedAt, error: String(e.message).slice(0, 200) }, message: portalReason(e.message) }); return { ok: false, status: 'error', error: String(e.message).slice(0, 200) }; }
+  if (L.blocked) { const g = L.guard; await setSync(us, { status: 'login_blocked', userRunAt: ps.userRunAt || null, message: L.savedRejected ? 'Your saved password was rejected before. Sign in again with your current password.' : 'Sign-in is paused until ' + new Date(g.until).toISOString() + ' to protect your account.' }); return { ...blockedResp(g.until > now ? g : { ...g, until: now }), savedRejected: !!L.savedRejected }; }
+  if (L.rejected) { await setSync(us, { status: 'login_blocked', portal: { ok: false, at: startedAt, error: 'login rejected' }, message: REJECT_MSG + ' Sign in again with your current password.' }); return { ...blockedResp(L.guard), error: 'wrong' }; }
+  if (password && remember) await us.put('cred', JSON.stringify({ id: cred.id, pw: password }));
+  const portal = await scrapePortalJar(L.jar, L.menu);
+  await debugPut(env, us, uid, 'portal', { at: startedAt, shapes: portal.shapes, errors: portal.errors });
+  const sp = await storePrivate(env, us, uid, origin, portal.items);
+  const result = { source, portal: { ok: true, at: startedAt, items: portal.items.length, added: sp.added, errors: portal.errors }, eclass: null };
+  let status = 'ok', message = '';
   try {
-    const saved = await env.KV.get('eclass:jar', 'json');
-    if (saved) { if (await canvasAlive(new Jar(saved))) { status = 'eclass_loading'; result.eclass = { ok: true, continue: true }; } else await env.KV.delete('eclass:jar'); }
-    if (!result.eclass) {
-      if (source === 'app') {
-        const s = await eclassStart(portal.jar);
-        if (s.otp) { await env.KV.put('eclass:pending', JSON.stringify(s.pending), { expirationTtl: 600 }); status = 'otp_needed'; message = 'Enter the 6-digit Google OTP code for e-class'; otpExpiresAt = new Date(Date.now() + 590e3).toISOString(); result.eclass = { ok: false, otp_needed: true }; }
-        else { await env.KV.put('eclass:jar', JSON.stringify(portal.jar.toJSON()), { expirationTtl: 12 * 3600 }); status = 'eclass_loading'; result.eclass = { ok: true, continue: true }; }
-      } else { result.eclass = { ok: false, skipped: 'needs OTP; open the app' }; }
-    }
-  } catch (e) { result.eclass = { ok: false, error: String(e.message).slice(0, 200) }; if (e.raw) await env.KV.put('debug:eclass', e.raw, { expirationTtl: 86400 }); }
-  // keep the portal SSO session alive while an e-class OTP is pending; it is logged out after the OTP (or by the next sync)
-  if (status === 'otp_needed') await env.KV.put('portal:jar', JSON.stringify(portal.jar.toJSON()), { expirationTtl: 3600 });
-  else { await portalLogout(portal.jar); await env.KV.delete('portal:jar'); }
+    const saved = await us.get('eclass:jar', 'json');
+    if (saved && await canvasAlive(new Jar(saved, 3))) { status = 'eclass_loading'; result.eclass = { ok: true, continue: true }; }
+    else { if (saved) await dropEclassJar(env, us, uid); result.eclass = { ok: false, ...(saved || ps.eclassConnectedAt ? { expired: true } : { not_connected: true }) }; }
+  } catch (e) { result.eclass = { ok: false, error: String(e.message).slice(0, 200) }; }
+  if (result.eclass.ok) await portalLogout(L.jar); else await us.put('portal:jar', JSON.stringify(L.jar.toJSON()), { expirationTtl: 900 }); // e-class (re)connect can reuse this sign-in
   if (status === 'ok' && portal.errors.length) message = 'partial: ' + portal.errors.join('; ').slice(0, 200);
   const done = new Date().toISOString();
-  if (status === 'eclass_loading') { await env.KV.put('eclass:flow', JSON.stringify({ stage: 'courses', cursor: 0, tries: 0, at: done }), { expirationTtl: FLOW_TTL }); message = 'Loading e-class…'; }
-  await setSync(env, { status, message, otpExpiresAt, lastSynced: done, portal: result.portal, ...(status === 'eclass_loading' ? {} : { eclass: { ...result.eclass, at: done } }) });
+  if (status === 'eclass_loading') { await us.put('eclass:flow', JSON.stringify({ stage: 'courses', cursor: 0, tries: 0, at: done }), { expirationTtl: FLOW_TTL }); message = 'Loading e-class…'; }
+  await setSync(us, { status, message, lastSynced: done, portal: result.portal, ...(status === 'eclass_loading' ? {} : { eclass: { ...result.eclass, at: done } }) });
   return { ok: true, status, ...result, ...(status === 'eclass_loading' ? { continue: true } : {}) };
 }
-// Keep the Canvas session warm: one light authenticated GET; on success re-save the (refreshed) cookies for another 12 h.
-export async function eclassKeepAlive(env) {
-  const saved = await env.KV.get('eclass:jar', 'json'); if (!saved) return { ok: false, reason: 'no session' };
-  const jar = new Jar(saved);
-  try { const r = await ksReq(jar, 'https://canvas.ks.ac.kr/api/v1/users/self', { headers: { accept: 'application/json' }, timeout: 15000 });
-    if (r.status === 200) { await env.KV.put('eclass:jar', JSON.stringify(jar.toJSON()), { expirationTtl: 12 * 3600 }); await env.KV.put('eclass:alive', new Date().toISOString(), { expirationTtl: 12 * 3600 }); return { ok: true }; }
-    if (r.status === 401 || (r.status >= 300 && r.status < 400)) { await env.KV.delete('eclass:jar'); return { ok: false, reason: 'expired ' + r.status }; }
-    return { ok: false, reason: 'status ' + r.status };
-  } catch (e) { return { ok: false, reason: e.message }; }
+
+// One-time e-class connection: SSO from the student's portal session to e-class; if e-class asks for Google Authenticator,
+// the student types the code in the app. The app never sees, stores or generates OTP secrets.
+export async function eclassConnect(env, us, uid, origin, { password = '' } = {}) {
+  const cred = await us.get('cred', 'json'); if (!cred || !cred.id) return { ok: false, status: 'needs_signin' };
+  const st = await getState(us); const ps = st.privateSync; const now = Date.now();
+  if (ps.status === 'otp_needed' && Date.parse(ps.otpExpiresAt || 0) > now && await us.get('eclass:pending')) return { ok: true, status: 'otp_needed', otpExpiresAt: ps.otpExpiresAt };
+  if (await us.get('eclass:flow')) return { ok: true, status: 'eclass_loading', continue: true };
+  const last = +(await us.get('eclass:connectAt') || 0);
+  if (now - last < 120e3) return { ok: false, throttled: true, retryAt: new Date(last + 120e3).toISOString() };
+  await us.put('eclass:connectAt', String(now), { expirationTtl: 600 });
+  let s = null, jar = null;
+  const pj = await us.get('portal:jar', 'json');
+  if (pj) { jar = new Jar(pj, 45); try { s = await eclassStart(jar); } catch { await portalLogout(jar); await us.delete('portal:jar'); s = null; } }
+  if (!s) {
+    const pw = password || cred.pw; if (!pw) return { ok: false, status: 'needs_password' };
+    let L; try { L = await guardedLogin(env, us, uid, cred.id, pw, { saved: !password }); } catch (e) { return { ok: false, status: 'error', error: portalReason(e.message) }; }
+    if (L.blocked) return { ...blockedResp(L.guard.until > now ? L.guard : { ...L.guard, until: now }), savedRejected: !!L.savedRejected };
+    if (L.rejected) return { ...blockedResp(L.guard), error: 'wrong', message: REJECT_MSG };
+    jar = L.jar;
+    try { s = await eclassStart(jar); } catch (e) { await portalLogout(jar); await setSync(us, { status: 'error', message: 'E-class did not open (' + String(e.message).slice(0, 80) + '). Try again later.' }); return { ok: false, status: 'error', error: String(e.message).slice(0, 150) }; }
+  }
+  if (s.otp) {
+    await us.put('eclass:pending', JSON.stringify({ ...s.pending, wrong: 0 }), { expirationTtl: 600 });
+    await us.put('portal:jar', JSON.stringify(jar.toJSON()), { expirationTtl: 900 }); // keep the SSO session alive while the code is typed
+    const otpExpiresAt = new Date(Date.now() + 590e3).toISOString();
+    await setSync(us, { status: 'otp_needed', message: 'Enter the 6-digit Google Authenticator code for e-class', otpExpiresAt });
+    return { ok: true, status: 'otp_needed', otpExpiresAt };
+  }
+  await saveEclassJar(env, us, uid, jar); await us.put('eclass:flow', JSON.stringify({ stage: 'courses', cursor: 0, tries: 0, at: new Date().toISOString() }), { expirationTtl: FLOW_TTL });
+  await setSync(us, { status: 'eclass_loading', message: 'E-class connected. Loading courses…', eclassConnectedAt: new Date().toISOString() });
+  return { ok: true, status: 'eclass_loading', continue: true };
 }
-export async function submitOtp(env, origin, code) {
-  const pending = await env.KV.get('eclass:pending', 'json');
+
+// Keep a student's Canvas session warm: one light authenticated GET; on success re-save the refreshed cookies.
+export async function eclassKeepAlive(env, us, uid, origin = DEFAULT_ORIGIN) {
+  const saved = await us.get('eclass:jar', 'json'); if (!saved) { await touchUser(env, uid, { eclass_until: null }); return { ok: false, reason: 'no session' }; }
+  const jar = new Jar(saved, 3);
+  try { const r = await ksReq(jar, 'https://canvas.ks.ac.kr/api/v1/users/self', { headers: { accept: 'application/json' }, timeout: 15000 });
+    if (r.status === 200) { await saveEclassJar(env, us, uid, jar); return { ok: true }; }
+    if (r.status === 401 || (r.status >= 300 && r.status < 400)) {
+      await dropEclassJar(env, us, uid); const st = await setSync(us, { eclass: { ok: false, expired: true, at: new Date().toISOString() } });
+      if (!st.paused && st.alerts.eclass !== false) await tg(env, 'sendMessage', { chat_id: Number(uid), text: '📚 Your e-class connection ended. Open the app and tap "Reconnect e-class" (one Authenticator code).', reply_markup: { inline_keyboard: [[{ text: '🔗 Reconnect e-class', web_app: { url: origin + '/?connect=eclass' } }]] } });
+      return { ok: false, reason: 'expired ' + r.status };
+    }
+    await touchUser(env, uid, { alive_at: Date.now() }); return { ok: false, reason: 'status ' + r.status };
+  } catch (e) { await touchUser(env, uid, { alive_at: Date.now() }); return { ok: false, reason: e.message }; }
+}
+
+const OTP_MAX_WRONG = 3;
+export async function submitOtp(env, us, uid, origin, code) {
+  const pending = await us.get('eclass:pending', 'json');
   if (!pending) return { ok: false, error: 'This code request has expired. Tap "Connect e-class" for a new one.' };
   const trail = []; const jar0 = pending.jar; let r;
-  const dbg = async (extra) => env.KV.put('debug:otp', JSON.stringify({ at: new Date().toISOString(), trail, ...extra }), { expirationTtl: 86400 });
   try { r = await eclassSubmitOtp({ ...pending, jar: jar0 }, code, m => trail.push(m), STEP_BUDGET); }
-  catch (e) { // code POST itself never ran or failed: keep the pending request so the user can retry with the next code
-    const accepted = trail.some(t => /^otp 20[04]/.test(t)); await dbg({ error: e.message, accepted });
+  catch (e) {
+    const accepted = trail.some(t => /^otp 20[04]/.test(t)); await debugPut(env, us, uid, 'otp', { at: new Date().toISOString(), error: e.message, accepted, trail });
     if (!accepted) return { ok: false, error: 'E-class did not answer. Try the next code in a moment.' };
-    await env.KV.delete('eclass:pending'); await startFlow(env, { stage: 'verify', jar: e.jar || jar0, portalLost: false, second: !!pending.second }, 'Code accepted. Connecting e-class…');
+    await us.delete('eclass:pending'); await startFlow(us, { stage: 'verify', jar: e.jar || jar0, portalLost: false, second: !!pending.second }, 'Code accepted. Connecting e-class…');
     return { ok: true, continue: true };
   }
-  if (!r.ok) { await dbg({ result: r }); return { ok: false, wrong: !!r.wrong, error: r.wrong ? 'Wrong or already-used code. Wait for the next code and enter it.' : 'E-class did not accept the code step (' + r.status + '). Try the next code.' }; }
-  await env.KV.delete('eclass:pending');
+  if (!r.ok) {
+    if (r.wrong) { const wrong = (pending.wrong || 0) + 1;
+      if (wrong >= OTP_MAX_WRONG) { await us.delete('eclass:pending'); await setSync(us, { status: 'error', message: 'Three codes were not accepted, so the app stopped asking (protects your e-class account). Check the Authenticator entry for Kyungsung e-class, then tap Connect again later.' }); return { ok: false, wrong: true, stopped: true, error: 'Three codes were not accepted. Connection stopped for safety.' }; }
+      await us.put('eclass:pending', JSON.stringify({ ...pending, wrong }), { expirationTtl: 600 }); }
+    return { ok: false, wrong: !!r.wrong, left: r.wrong ? OTP_MAX_WRONG - (pending.wrong || 0) - 1 : undefined, error: r.wrong ? 'Wrong or already-used code. Wait for the next code and enter it.' : 'E-class did not accept the code step (' + r.status + '). Try the next code.' };
+  }
+  await us.delete('eclass:pending');
   if (r.again) {
-    await dbg({ again: true, second: !!pending.second, fromCc: r.fromCc || '', pages: (r.pages || []).map(p => p.split('\n')[0].split('?')[0]) });
-    if (pending.second) { await setSync(env, { status: 'error', message: 'E-class sign-in stopped at step "callback": Canvas still asks for a code after the second one. No more codes needed now.' }); return { ok: false, error: 'e-class asked for a code again; stopped' }; }
-    await env.KV.put('eclass:pending', JSON.stringify({ ...r.again, second: true }), { expirationTtl: 600 });
-    await setSync(env, { status: 'otp_needed', message: 'E-class asks for one more code (Canvas). Enter the next code.', otpExpiresAt: new Date(Date.now() + 590e3).toISOString() });
+    if (pending.second) { await setSync(us, { status: 'error', message: 'E-class sign-in stopped: Canvas still asks for a code after the second one. No more codes are needed now.' }); return { ok: false, error: 'e-class asked for a code again; stopped' }; }
+    await us.put('eclass:pending', JSON.stringify({ ...r.again, second: true, wrong: 0 }), { expirationTtl: 600 });
+    await setSync(us, { status: 'otp_needed', message: 'E-class asks for one more code (Canvas). Enter the next code.', otpExpiresAt: new Date(Date.now() + 590e3).toISOString() });
     return { ok: false, again: true, error: 'Code accepted. E-class asks for one more code: wait for the next code and enter it.' };
   }
-  await dbg({ ok: true, second: !!pending.second, portalLost: !!r.portalLost, n: r.jar.n, fromCc: r.fromCc || '', pages: (r.pages || []).map(p => p.split('\n')[0].split('?')[0]) });
-  await startFlow(env, { stage: 'verify', jar: r.jar.toJSON(), portalLost: !!r.portalLost, second: !!pending.second }, 'Code accepted. Connecting e-class…');
+  await startFlow(us, { stage: 'verify', jar: r.jar.toJSON(), portalLost: !!r.portalLost, second: !!pending.second }, 'Code accepted. Connecting e-class…');
   return { ok: true, continue: true };
 }
 
+// ---------- cron ----------
+export async function cronTick(env, origin, now = Date.now()) {
+  const slot = Math.floor(now / 300e3) % 3; const order = [['flow', 'outbox', 'alive'], ['outbox', 'alive', 'flow'], ['alive', 'flow', 'outbox']][slot];
+  for (const job of order) {
+    if (job === 'flow') { const [u] = await listFlowUsers(env, 1); if (u) return { job, uid: u, ...(await continueEclass(env, new UserStore(env, u), u, origin)) }; }
+    if (job === 'outbox') { const r = await drainOutbox(env, origin, 20); if (r.taken) return { job, ...r }; }
+    if (job === 'alive') { const ids = await listUsers(env, { eclassDue: true, olderThan: now - 55 * 60e3, limit: 10 }); if (ids.length) { const out = []; for (const u of ids) out.push((await eclassKeepAlive(env, new UserStore(env, u), u, origin)).ok); return { job, n: ids.length, ok: out.filter(Boolean).length }; } }
+  }
+  return { job: 'idle' };
+}
+
+// ---------- owner migration (single-owner KV -> per-user store) ----------
+export async function migrateOwner(env) {
+  const uid = env.OWNER_UID; if (!validUid(uid)) return { ok: false, error: 'OWNER_UID not set' };
+  const us = new UserStore(env, uid); const moved = [];
+  if (await us.get('migrated')) return { ok: true, already: true };
+  const old = await env.KV.get('state', 'json');
+  if (old) { const st = { ...DEFAULT_STATE, paused: !!old.paused, alerts: { ...DEFAULT_STATE.alerts, ...(old.alerts || {}) }, privateSync: { ...DEFAULT_STATE.privateSync, ...(old.privateSync || {}), status: (old.privateSync || {}).lastSynced ? 'ok' : 'idle', message: '' }, privateBaselined: !!old.privateBaselined }; await putState(us, st); moved.push('state'); await touchUser(env, uid, { prefs: { paused: st.paused, alerts: st.alerts } }); }
+  for (const k of ['items:eclass', 'items:portal', 'contacts']) { const v = await env.KV.get(k); if (v) { await us.put(k, v); moved.push(k); } }
+  const jar = await env.KV.get('eclass:jar', 'json'); if (jar) { await saveEclassJar(env, us, uid, jar); moved.push('eclass:jar'); }
+  await touchUser(env, uid);
+  await us.put('migrated', new Date().toISOString());
+  return { ok: true, uid: '…' + String(uid).slice(-3), moved }; // old KV keys are left in place (rollback-safe); delete them after Ali confirms
+}
+
 export default {
-  async scheduled(ev, env, ctx) { if (ev.cron === '*/30 * * * *') { ctx.waitUntil((async () => { if (await env.KV.get('eclass:flow')) return continueEclass(env, env.APP_ORIGIN || 'https://ks-school-app.allen-ali.workers.dev'); return eclassKeepAlive(env); })()); return; } ctx.waitUntil(checkBoards(env, env.APP_ORIGIN || 'https://ks-school-app.allen-ali.workers.dev')); },
+  async scheduled(ev, env, ctx) {
+    const origin = env.APP_ORIGIN || DEFAULT_ORIGIN;
+    if (ev.cron === '*/5 * * * *') { ctx.waitUntil(cronTick(env, origin)); return; }
+    ctx.waitUntil((async () => { await checkBoards(env, origin); await purgeExpired(env); })());
+  },
 
   async fetch(req, env, ctx) {
     const url = new URL(req.url); const p = url.pathname; const origin = url.origin;
     try {
       // ---- machine endpoints (token auth) ----
-      if (p === '/push' && req.method === 'POST') {
+      if (p === '/push' && req.method === 'POST') { // public campus items from n8n (never private tabs)
         if (!bearer(req, env.PUSH_TOKEN)) return json({ error: 'unauthorized' }, 401);
-        const b = await req.json(); const st = await getState(env);
-        const added = await ingest(env, Array.isArray(b.items) ? b.items : [], false);
-        st.lastCheck = clean(b.lastCheck, 60) || new Date().toISOString(); if (added.length) st.lastNewAt = st.lastCheck;
-        if (b.error) st.lastError = clean(b.error, 300); else delete st.lastError;
-        await putState(env, st);
-        const notified = b.notify === false ? false : await notify(env, origin, added, st);
-        return json({ ok: true, added: added.length, notified });
-      }
-      if (p === '/push/private' && req.method === 'POST') {
-        if (!bearer(req, env.PRIVATE_PUSH_TOKEN)) return json({ error: 'unauthorized' }, 401);
-        const b = await req.json(); const list = Array.isArray(b.items) ? b.items : [b];
-        const added = await ingest(env, list, true); const st = await getState(env);
-        st.privateSync = { ...st.privateSync, status: 'ok', lastSynced: new Date().toISOString(), message: '' }; await putState(env, st);
-        const notified = b.notify === false ? false : await notify(env, origin, added, st);
-        return json({ ok: true, added: added.length, notified });
+        const b = await req.json(); const bd = await getBoard(env);
+        const added = await ingest(env, null, Array.isArray(b.items) ? b.items : [], false);
+        bd.lastCheck = clean(b.lastCheck, 60) || new Date().toISOString(); if (added.length) bd.lastNewAt = bd.lastCheck;
+        if (b.error) bd.lastError = clean(b.error, 300); else delete bd.lastError;
+        await putBoard(env, bd);
+        const queued = b.notify === false ? 0 : await publicAdded(env, origin, added);
+        return json({ ok: true, added: added.length, queued });
       }
       if (p === '/tg/webhook' && req.method === 'POST') {
         if (!env.TG_WEBHOOK_SECRET || !safeEq(req.headers.get('x-telegram-bot-api-secret-token') || '', env.TG_WEBHOOK_SECRET)) return new Response('no', { status: 401 });
         const u = await req.json().catch(() => ({})); const m = u.message;
-        if (m && m.from && String(m.from.id) === String(env.ALLOWED_USER_ID)) {
-          const st = await getState(env);
-          await tg(env, 'sendMessage', { chat_id: m.chat.id, parse_mode: 'HTML', text: `🎓 <b>KS School</b>\n${st.paused ? '⏸ Notifications paused' : '▶️ Notifications on'} · last check ${st.lastCheck ? new Date(st.lastCheck).toLocaleString('en-GB', { timeZone: 'Asia/Seoul', dateStyle: 'short', timeStyle: 'short' }) + ' KST' : 'never'}`, reply_markup: { inline_keyboard: [[{ text: '📱 Open app', web_app: { url: origin + '/' } }]] } });
-        } else if (m && m.chat && m.chat.type === 'private') {
-          await tg(env, 'sendMessage', { chat_id: m.chat.id, text: 'This bot is private.' });
+        if (m && m.chat && m.chat.type === 'private' && m.from) {
+          const del = /^\/delete\b/.test(m.text || '');
+          await tg(env, 'sendMessage', { chat_id: m.chat.id, parse_mode: 'HTML', text: del ? '🗑 To delete your account and every piece of data the app stores for you, open the app → More → Account &amp; privacy → <b>Delete my account &amp; data</b>.' : '🎓 <b>KS School Updates</b>\nYour timetable, grades, e-class deadlines and campus news in English.\n\n<i>Unofficial student app, not affiliated with Kyungsung University.</i>', reply_markup: { inline_keyboard: [[{ text: del ? '⚙️ Open Account & privacy' : '📱 Open app', web_app: { url: origin + (del ? '/?tab=privacy' : '/') } }]] } });
         }
         return new Response('ok');
       }
-      if (p === '/private/sync' && req.method === 'GET') {
-        if (!bearer(req, env.PRIVATE_PUSH_TOKEN)) return json({ error: 'unauthorized' }, 401);
-        const st = await getState(env); return json(st.privateSync);
-      }
-      if (p === '/private/status' && req.method === 'POST') {
-        if (!bearer(req, env.PRIVATE_PUSH_TOKEN)) return json({ error: 'unauthorized' }, 401);
-        const b = await req.json(); const st = await getState(env);
-        const allowed = ['idle', 'requested', 'running', 'eclass_loading', 'ok', 'otp_needed', 'otp_expired', 'error', 'needs_password', 'login_blocked'];
-        if (!allowed.includes(b.status)) return json({ error: 'status must be one of ' + allowed.join(',') }, 400);
-        st.privateSync = { ...st.privateSync, status: b.status, message: clean(b.message, 300) };
-        if (b.status === 'ok') st.privateSync.lastSynced = new Date().toISOString();
-        if (b.replace && Array.isArray(b.replace)) for (const t of b.replace) if (['eclass', 'portal'].includes(t)) await env.KV.put('items:' + t, '[]');
-        await putState(env, st); return json({ ok: true, privateSync: st.privateSync });
-      }
-      if (p === '/private/run' && req.method === 'POST') {
-        if (!bearer(req, env.PRIVATE_PUSH_TOKEN)) return json({ error: 'unauthorized' }, 401);
-        return json(await runPrivateSync(env, origin, url.searchParams.get('source') === 'app' ? 'app' : 'n8n', url.searchParams.get('force') === '1'));
-      }
-      if (p === '/private/probe' && req.method === 'POST') {
-        if (!bearer(req, env.PRIVATE_PUSH_TOKEN)) return json({ error: 'unauthorized' }, 401);
-        if (!env.KS_PORTAL_PASSWORD || (await env.KV.get('portal:lock'))) return json({ error: 'no password or login blocked' }, 409);
-        const b = await req.json(); try { return json(await probe(env, b.list || [])); } catch (e) { if (e instanceof LoginFailed) await env.KV.put('portal:lock', await pwFingerprint(env)); return json({ error: e.message }, 500); }
-      }
-      if (p === '/private/debug' && req.method === 'GET') {
-        if (!bearer(req, env.PRIVATE_PUSH_TOKEN)) return json({ error: 'unauthorized' }, 401);
-        return json({ ...(await env.KV.get('debug:portal', 'json') || {}), eclassRaw: await env.KV.get('debug:eclass'), otp: await env.KV.get('debug:otp', 'json'), portalFail: await env.KV.get('debug:portalFail', 'json'), flow: await env.KV.get('debug:flow', 'json') });
-      }
-      if (p === '/private/sync/continue' && req.method === 'POST') { if (!bearer(req, env.PRIVATE_PUSH_TOKEN)) return json({ error: 'unauthorized' }, 401); return json({ ...(await continueEclass(env, origin)), privateSync: (await getState(env)).privateSync }); }
-      if (p === '/api/sync/continue' && req.method === 'POST') {
-        const v = await verifyInitData(req.headers.get('x-init-data'), env.BOT_TOKEN, env.ALLOWED_USER_ID);
-        if (!v.ok) return json({ error: 'forbidden', why: v.why }, 403);
-        { const ss = await checkSession(env, req.headers.get('x-session'), v.user.id); if (!ss.ok) return json({ error: 'auth', why: ss.why }, 401); }
-        return json({ ...(await continueEclass(env, origin)), privateSync: (await getState(env)).privateSync });
-      }
-      if ((p === '/private/otp' || p === '/api/otp') && req.method === 'POST') {
-        const v = await verifyInitData(req.headers.get('x-init-data'), env.BOT_TOKEN, env.ALLOWED_USER_ID);
-        if (!v.ok) return json({ error: 'forbidden', why: v.why }, 403);
-        if (p === '/api/otp') { const ss = await checkSession(env, req.headers.get('x-session'), v.user.id); if (!ss.ok) return json({ error: 'auth', why: ss.why }, 401); }
-        const b = await req.json().catch(() => ({})); const code = String(b.code || '').replace(/\s/g, '');
-        if (!/^\d{6}$/.test(code)) return json({ ok: false, error: 'code must be 6 digits' }, 400);
-        return json(await submitOtp(env, origin, code));
-      }
-      if (p === '/private/eclass-submit' && req.method === 'POST') {
-        // Stub: e-class (Canvas) upload is not wired yet. Never submits anything; the app opens the assignment in e-class instead.
-        const v = await verifyInitData(req.headers.get('x-init-data'), env.BOT_TOKEN, env.ALLOWED_USER_ID);
-        if (!v.ok) return json({ error: 'forbidden', why: v.why }, 403);
-        { const ss = await checkSession(env, req.headers.get('x-session'), v.user.id); if (!ss.ok) return json({ error: 'auth', why: ss.why }, 401); }
-        return json({ ok: false, error: 'not_ready', submitted: false, hint: 'Upload via the Canvas API is not connected yet. Open the assignment in e-class to submit.' }, 501);
-      }
-      if (p === '/private/eclass-ai' && req.method === 'POST') {
-        const v = await verifyInitData(req.headers.get('x-init-data'), env.BOT_TOKEN, env.ALLOWED_USER_ID);
-        if (!v.ok) return json({ error: 'forbidden', why: v.why }, 403);
-        { const ss = await checkSession(env, req.headers.get('x-session'), v.user.id); if (!ss.ok) return json({ error: 'auth', why: ss.why }, 401); }
-        // ECLASS_AI_PREFIXES: comma-separated absolute URL prefixes (set once the AI tool endpoint is identified)
-        const allow = String(env.ECLASS_AI_PREFIXES || '').split(',').map(x => x.trim()).filter(Boolean);
-        if (!allow.length) return json({ ok: false, error: 'not_configured' }, 501);
-        const b = await req.json().catch(() => ({})); let target;
-        try { target = new URL(String(b.url || ''), allow[0]).href; } catch { return json({ ok: false, error: 'bad url' }, 400); }
-        if (!allow.some(a => target.startsWith(a))) return json({ ok: false, error: 'url not allowed' }, 400);
-        const saved = await env.KV.get('eclass:jar', 'json'); if (!saved) return json({ ok: false, error: 'no_session', hint: 'sync and enter OTP first' }, 409);
-        const jar = new Jar(saved); const method = ['GET', 'POST', 'PUT'].includes(b.method) ? b.method : 'POST';
-        const body = b.body == null ? undefined : typeof b.body === 'string' ? b.body : JSON.stringify(b.body);
-        const headers = { accept: 'application/json, text/event-stream, */*' }; if (body && typeof b.body !== 'string') headers['content-type'] = 'application/json';
-        const xs = jar.get('XSRF-TOKEN', new URL(target).hostname); if (xs) headers['x-xsrf-token'] = decodeURIComponent(xs);
-        const tok = jar.get('xn_api_token', new URL(target).hostname); if (tok) headers.authorization = 'Bearer ' + tok;
-        const r = await ksReq(jar, target, { method, body, headers, referer: new URL(target).origin + '/', timeout: 60000 });
-        await env.KV.put('eclass:jar', JSON.stringify(jar.toJSON()), { expirationTtl: 12 * 3600 });
-        if (r.status >= 300 && r.status < 400 || r.status === 401) return json({ ok: false, error: 'session_expired', status: r.status }, 409);
-        return json({ ok: r.status < 400, status: r.status, contentType: r.ct, body: r.text.replace(/^while\(1\);/, '').slice(0, 200000) });
-      }
-      if (p === '/n8n/state' && req.method === 'GET') {
-        if (!bearer(req, env.PUSH_TOKEN)) return json({ error: 'unauthorized' }, 401);
-        return json(await getState(env));
-      }
-      if (p === '/admin/check' && req.method === 'POST') {
-        if (!bearer(req, env.PUSH_TOKEN)) return json({ error: 'unauthorized' }, 401);
-        return json(await checkBoards(env, origin));
+      if (p === '/n8n/state' && req.method === 'GET') { if (!bearer(req, env.PUSH_TOKEN)) return json({ error: 'unauthorized' }, 401); return json(await getBoard(env)); }
+      if (p === '/admin/check' && req.method === 'POST') { if (!bearer(req, env.PUSH_TOKEN)) return json({ error: 'unauthorized' }, 401); return json(await checkBoards(env, origin)); }
+      if (p === '/admin/migrate-owner' && req.method === 'POST') { if (!bearer(req, env.PUSH_TOKEN)) return json({ error: 'unauthorized' }, 401); return json(await migrateOwner(env)); }
+      if (p === '/admin/debug' && req.method === 'GET') { // the owner's own debug rows only; other students' page dumps are never stored
+        if (!bearer(req, env.PRIVATE_PUSH_TOKEN) || !validUid(env.OWNER_UID)) return json({ error: 'unauthorized' }, 401);
+        const us = new UserStore(env, env.OWNER_UID); const o = {}; for (const k of ['login', 'portal', 'flow', 'otp']) o[k] = await us.get('debug:' + k, 'json'); return json(o);
       }
       if (p === '/admin/setup' && req.method === 'POST') {
         if (!bearer(req, env.PUSH_TOKEN)) return json({ error: 'unauthorized' }, 401);
-        const menu = await tg(env, 'setChatMenuButton', { ...(env.ALI_CHAT_ID ? { chat_id: Number(env.ALI_CHAT_ID) } : {}), menu_button: { type: 'web_app', text: '🎓 Open app', web_app: { url: origin + '/' } } });
-        const cmds = await tg(env, 'setMyCommands', { commands: [{ command: 'start', description: 'Open the school app' }] });
+        const menu = await tg(env, 'setChatMenuButton', { menu_button: { type: 'web_app', text: '🎓 Open app', web_app: { url: origin + '/' } } }); // default for every user
+        const cmds = await tg(env, 'setMyCommands', { commands: [{ command: 'start', description: 'Open the school app' }, { command: 'delete', description: 'Delete my account & data' }] });
         const hook = env.TG_WEBHOOK_SECRET ? await tg(env, 'setWebhook', { url: origin + '/tg/webhook', secret_token: env.TG_WEBHOOK_SECRET, allowed_updates: ['message'] }) : { ok: false, description: 'no TG_WEBHOOK_SECRET' };
         return json({ menu: menu.ok, commands: cmds.ok, webhook: hook.ok, errs: [menu.description, cmds.description, hook.description].filter(Boolean) });
       }
-      // ---- mini app API (Telegram initData auth) ----
-      if (p.startsWith('/api/')) {
-        const v = await verifyInitData(req.headers.get('x-init-data'), env.BOT_TOKEN, env.ALLOWED_USER_ID);
+
+      // ---- mini app API: Telegram initData identifies the user; nothing here can name another user ----
+      if (p.startsWith('/api/') || p.startsWith('/private/')) {
+        const v = await verifyInitData(req.headers.get('x-init-data'), env.BOT_TOKEN);
         if (!v.ok) return json({ error: 'forbidden', why: v.why }, 403);
-        if (p === '/api/login' && req.method === 'POST') return handleLogin(req, env, v.user.id);
-        const ss = await checkSession(env, req.headers.get('x-session'), v.user.id);
+        const uid = String(v.user.id); const us = new UserStore(env, uid);
+        // endpoints that work before sign-in
+        if (p === '/api/me' && req.method === 'GET') {
+          const c = await us.get('consent', 'json'); const ss = await checkSession(env, us, req.headers.get('x-session'), uid);
+          return json({ consent: !!(c && c.v === CONSENT_VERSION), consentVersion: CONSENT_VERSION, signedIn: ss.ok, configured: !!env.CRED_KEY });
+        }
+        if (p === '/api/consent' && req.method === 'POST') {
+          const b = await req.json().catch(() => ({}));
+          if (b.accept !== true || b.version !== CONSENT_VERSION) return json({ ok: false, error: 'consent must be accepted for version ' + CONSENT_VERSION }, 400);
+          await us.put('consent', JSON.stringify({ v: CONSENT_VERSION, at: new Date().toISOString() })); await touchUser(env, uid);
+          return json({ ok: true });
+        }
+        if (p === '/api/login' && req.method === 'POST') return handleLogin(req, env, uid, origin);
+        if (p === '/api/account/delete' && req.method === 'POST') { // works even when signed out: proving the Telegram identity is enough to erase your own data
+          const b = await req.json().catch(() => ({})); if (b.confirm !== 'DELETE') return json({ ok: false, error: 'confirm with "DELETE"' }, 400);
+          await wipeUser(env, uid); return json({ ok: true, deleted: true });
+        }
+        const ss = await checkSession(env, us, req.headers.get('x-session'), uid);
         if (!ss.ok) return json({ error: 'auth', why: ss.why }, 401);
-        if (p === '/api/logout' && req.method === 'POST') { await env.KV.put('auth:epoch', String(Date.now())); return json({ ok: true }); }
+        ctx.waitUntil && ctx.waitUntil(touchUser(env, uid).catch(() => {}));
+        if (p === '/api/logout' && req.method === 'POST') {
+          await us.put('auth:epoch', String(Date.now()));
+          const c = await us.get('cred', 'json'); if (c) await us.put('cred', JSON.stringify({ id: c.id }));
+          const pj = await us.get('portal:jar', 'json'); if (pj) { await portalLogout(new Jar(pj, 3)); await us.delete('portal:jar'); }
+          for (const k of ['eclass:pending', 'eclass:flow']) await us.delete(k); await dropEclassJar(env, us, uid);
+          return json({ ok: true });
+        }
+        if (p === '/api/account' && req.method === 'GET') {
+          const c = (await us.get('cred', 'json')) || {}; const con = (await us.get('consent', 'json')) || {}; const st = await getState(us); const u = (await getUser(env, uid)) || {};
+          return json({ studentId: maskId(c.id), savedPassword: !!c.pw, eclass: { connected: !!(await us.get('eclass:jar')), connectedAt: st.privateSync.eclassConnectedAt || null, until: u.eclass_until ? new Date(u.eclass_until).toISOString() : null }, consentAt: con.at || null, sessionExp: new Date(ss.exp).toISOString() });
+        }
+        if (p === '/api/account/forget-password' && req.method === 'POST') { const c = await us.get('cred', 'json'); if (c) await us.put('cred', JSON.stringify({ id: c.id })); return json({ ok: true, savedPassword: false }); }
+        if (p === '/api/eclass/disconnect' && req.method === 'POST') { for (const k of ['eclass:pending', 'eclass:flow']) await us.delete(k); await dropEclassJar(env, us, uid); await setSync(us, { eclass: { ok: false, not_connected: true }, eclassConnectedAt: null }); return json({ ok: true }); }
         if (p === '/api/feed' && req.method === 'GET') {
-          const [state, ...lists] = await Promise.all([getState(env), ...TABS.map(t => getItems(env, t))]);
+          const [state, board, ...lists] = await Promise.all([getState(us), getBoard(env), ...TABS.map(t => getItems(storeFor(env, us, t), t))]);
           const items = {}; TABS.forEach((t, i) => (items[t] = lists[i]));
-          const ps = state.privateSync; const due = env.KS_PORTAL_PASSWORD && (!ps.userRunAt || Date.now() - Date.parse(ps.userRunAt) >= SYNC_EVERY_MS) && ps.status !== 'login_blocked';
-          return json({ state, items, me: { first_name: v.user.first_name }, n8n: !!env.N8N_CHECK_URL, sync: { due: !!due, everyMin: 30, passwordSet: !!env.KS_PORTAL_PASSWORD }, eclass: { connected: !!(await env.KV.get('eclass:jar')), aiConfigured: !!String(env.ECLASS_AI_PREFIXES || '').trim() } });
+          const c = (await us.get('cred', 'json')) || {}; const ps = state.privateSync;
+          const due = (!ps.userRunAt || Date.now() - Date.parse(ps.userRunAt) >= SYNC_EVERY_MS) && ps.status !== 'login_blocked';
+          const connected = !!(await us.get('eclass:jar'));
+          return json({ state: { ...state, lastCheck: board.lastCheck || null, lastNewAt: board.lastNewAt || null, lastError: board.lastError }, items, me: { first_name: v.user.first_name, studentId: maskId(c.id) }, n8n: !!env.N8N_CHECK_URL, sync: { due: !!due, everyMin: 30, passwordSet: !!c.pw, passwordSaved: !!c.pw }, eclass: { connected, expired: !connected && !!((ps.eclass || {}).expired), aiConfigured: !!String(env.ECLASS_AI_PREFIXES || '').trim() } });
         }
         if (p === '/api/state' && req.method === 'POST') {
-          const b = await req.json(); const st = await getState(env);
+          const b = await req.json(); const st = await getState(us);
           if (typeof b.paused === 'boolean') st.paused = b.paused;
           if (b.alerts && typeof b.alerts === 'object') for (const t of TABS) if (typeof b.alerts[t] === 'boolean') st.alerts[t] = b.alerts[t];
-          await putState(env, st); return json({ ok: true, state: st });
+          await putState(us, st); await touchUser(env, uid, { prefs: { paused: st.paused, alerts: st.alerts } }); return json({ ok: true, state: st });
         }
-        if (p === '/api/check' && req.method === 'POST') {
-          const st = await getState(env); const b = await req.json().catch(() => ({}));
-          if (Date.now() - (st.lastPublicTrigger || 0) < (b.force ? 30000 : 120000)) return json({ ok: true, throttled: true });
-          st.lastPublicTrigger = Date.now(); await putState(env, st);
+        if (p === '/api/check' && req.method === 'POST') { // campus boards are shared: at most one check per 2 min for everyone
+          const bd = await getBoard(env);
+          if (Date.now() - (bd.lastPublicTrigger || 0) < 120000) return json({ ok: true, throttled: true });
+          bd.lastPublicTrigger = Date.now(); await putBoard(env, bd);
           const res = await checkBoards(env, origin);
           if (env.N8N_CHECK_URL) ctx.waitUntil(fetch(env.N8N_CHECK_URL, { method: 'POST', headers: { 'content-type': 'application/json', 'x-ks-token': env.N8N_WEBHOOK_TOKEN || '' }, body: '{"source":"app"}' }).catch(() => {}));
           return json({ ok: true, ...res });
         }
-        if (p === '/api/contacts') { // manual contacts (additive endpoint, UI v3)
-          if (req.method === 'GET') return json({ contacts: (await env.KV.get('contacts', 'json')) || [] });
+        if (p === '/api/contacts') {
+          if (req.method === 'GET') return json({ contacts: (await us.get('contacts', 'json')) || [] });
           if (req.method === 'POST') {
             const b = await req.json().catch(() => ({}));
             const list = (Array.isArray(b.contacts) ? b.contacts : []).slice(0, 50).map(c => ({ id: clean(c && c.id, 40) || crypto.randomUUID().slice(0, 8), name: clean(c && c.name, 80), email: clean(c && c.email, 120), role: clean(c && c.role, 80), course: clean(c && c.course, 120), phone: clean(c && c.phone, 40) }))
               .filter(c => c.name && (!c.email || /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(c.email)));
-            await env.KV.put('contacts', JSON.stringify(list)); return json({ ok: true, contacts: list });
+            await us.put('contacts', JSON.stringify(list)); return json({ ok: true, contacts: list });
           }
         }
         if (p === '/api/sync' && req.method === 'POST') {
-          const r = await runPrivateSync(env, origin, 'app'); const st = await getState(env);
-          return json({ ...r, privateSync: st.privateSync });
+          const b = await req.json().catch(() => ({}));
+          const r = await runPrivateSync(env, us, uid, origin, 'app', { password: typeof b.password === 'string' ? b.password.slice(0, 128) : '', remember: !!b.remember });
+          return json({ ...r, privateSync: (await getState(us)).privateSync });
+        }
+        if (p === '/api/eclass/connect' && req.method === 'POST') {
+          const b = await req.json().catch(() => ({}));
+          const r = await eclassConnect(env, us, uid, origin, { password: typeof b.password === 'string' ? b.password.slice(0, 128) : '' });
+          return json({ ...r, privateSync: (await getState(us)).privateSync });
+        }
+        if (p === '/api/sync/continue' && req.method === 'POST') return json({ ...(await continueEclass(env, us, uid, origin)), privateSync: (await getState(us)).privateSync });
+        if ((p === '/api/otp' || p === '/private/otp') && req.method === 'POST') {
+          const b = await req.json().catch(() => ({})); const code = String(b.code || '').replace(/\s/g, '');
+          if (!/^\d{6}$/.test(code)) return json({ ok: false, error: 'code must be 6 digits' }, 400);
+          return json(await submitOtp(env, us, uid, origin, code));
+        }
+        if (p === '/private/eclass-submit' && req.method === 'POST') return json({ ok: false, error: 'not_ready', submitted: false, hint: 'Upload via the Canvas API is not connected yet. Open the assignment in e-class to submit.' }, 501);
+        if (p === '/private/eclass-ai' && req.method === 'POST') {
+          const allow = String(env.ECLASS_AI_PREFIXES || '').split(',').map(x => x.trim()).filter(Boolean);
+          if (!allow.length) return json({ ok: false, error: 'not_configured' }, 501);
+          const hr = Math.floor(Date.now() / 3600e3); const cnt = +(await us.get('ai:' + hr) || 0); if (cnt >= 30) return json({ ok: false, error: 'rate_limited' }, 429); await us.put('ai:' + hr, String(cnt + 1), { expirationTtl: 3700 });
+          const b = await req.json().catch(() => ({})); let target;
+          try { target = new URL(String(b.url || ''), allow[0]).href; } catch { return json({ ok: false, error: 'bad url' }, 400); }
+          if (!allow.some(a => target.startsWith(a))) return json({ ok: false, error: 'url not allowed' }, 400);
+          const saved = await us.get('eclass:jar', 'json'); if (!saved) return json({ ok: false, error: 'no_session', hint: 'connect e-class first' }, 409);
+          const jar = new Jar(saved, 3); const method = ['GET', 'POST', 'PUT'].includes(b.method) ? b.method : 'POST';
+          const body = b.body == null ? undefined : typeof b.body === 'string' ? b.body : JSON.stringify(b.body);
+          const headers = { accept: 'application/json, text/event-stream, */*' }; if (body && typeof b.body !== 'string') headers['content-type'] = 'application/json';
+          const xs = jar.get('XSRF-TOKEN', new URL(target).hostname); if (xs) headers['x-xsrf-token'] = decodeURIComponent(xs);
+          const tok = jar.get('xn_api_token', new URL(target).hostname); if (tok) headers.authorization = 'Bearer ' + tok;
+          const r = await ksReq(jar, target, { method, body, headers, referer: new URL(target).origin + '/', timeout: 60000 });
+          await saveEclassJar(env, us, uid, jar);
+          if (r.status >= 300 && r.status < 400 || r.status === 401) return json({ ok: false, error: 'session_expired', status: r.status }, 409);
+          return json({ ok: r.status < 400, status: r.status, contentType: r.ct, body: r.text.replace(/^while\(1\);/, '').slice(0, 200000) });
         }
         return json({ error: 'not found' }, 404);
       }
-      if (p === '/health') return json({ ok: true, configured: { bot: !!env.BOT_TOKEN, user: !!env.ALLOWED_USER_ID, chat: !!env.ALI_CHAT_ID, push: !!env.PUSH_TOKEN, private: !!env.PRIVATE_PUSH_TOKEN, n8n: !!env.N8N_CHECK_URL, portalPassword: !!env.KS_PORTAL_PASSWORD } });
+      if (p === '/health') return json({ ok: true, configured: { bot: !!env.BOT_TOKEN, db: !!env.DB, credKey: !!env.CRED_KEY, session: !!env.SESSION_SECRET, exaone: !!env.EXAONE_API_KEY, push: !!env.PUSH_TOKEN, owner: !!env.OWNER_UID } });
       return env.ASSETS.fetch(req);
     } catch (e) {
-      return json({ error: 'server error', detail: String(e && e.message || e).slice(0, 200) }, 500);
+      return json({ error: 'server error', detail: String(e && e.message || e).replace(/userPass=[^&\s]*/g, 'userPass=…').slice(0, 200) }, 500);
     }
   },
 };
