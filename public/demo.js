@@ -1,4 +1,4 @@
-// Demo data for ?demo=1 (no server calls). Shapes mirror what the LMS sync pushes.
+// Demo data for ?demo=1 (no server calls). Shapes mirror the real API.
 (function () {
 const now = Date.now(); const d = n => new Date(now + 9 * 36e5 + n * 864e5).toISOString().slice(0, 16).replace('T', ' ');
 const P = (o, i) => ({ tab: 'portal', id: 'p' + i, ts: now - i * 1e5, ...o });
@@ -41,20 +41,53 @@ const data = { me: { first_name: 'Ali' }, state: { paused: false, alerts: { news
 const PS = new URLSearchParams(location.search);
 if (PS.get('ps') === 'otp') data.state.privateSync = { status: 'otp_needed', otpExpiresAt: new Date(now + 4 * 6e4 + 32e3).toISOString(), lastSynced: new Date(now - 5 * 36e5).toISOString() };
 if (PS.get('ps') === 'error') data.state.privateSync = { status: 'error', message: 'E-class login timed out after 60 seconds while waiting for the portal SSO redirect', lastSynced: new Date(now - 26 * 36e5).toISOString() };
-// ?real=1 loads a local-only fixture (fixtures/real.json via devserver.mjs, never deployed) shaped like the live KV
-if (PS.has('real')) try { const x = new XMLHttpRequest(); x.open('GET', '/fixture.json', false); x.send(); if (x.status === 200) { const f = JSON.parse(x.responseText); data.items.portal = f.portal; data.items.eclass = f.eclass || []; data.me.first_name = 'Ali'; } } catch {}
-window.demoApi = async (path, body) => {
-  if (Q.has('empty')) { data.items = { news: [], scholar: [], jobs: [], eclass: [], portal: [] }; }
-  if (path === '/api/feed') return Promise.resolve(JSON.parse(JSON.stringify(data)));
-  if (path === '/api/state') { if (typeof body.paused === 'boolean') data.state.paused = body.paused; Object.assign(data.state.alerts, body.alerts || {}); return Promise.resolve({ ok: true, state: JSON.parse(JSON.stringify(data.state)) }); }
+if (PS.get('ps') === 'needs_password') data.state.privateSync = { status: 'needs_password', message: 'Enter your portal password to sync (it is not saved).' };
+if (PS.has('empty')) data.items = { news: [], scholar: [], jobs: [], eclass: [], portal: [] };
+// ?real=1 loads a local-only fixture (fixtures/real.json via devserver.mjs, never deployed)
+if (PS.has('real')) try { const x = new XMLHttpRequest(); x.open('GET', '/fixture.json', false); x.send(); if (x.status === 200) { const f = JSON.parse(x.responseText); data.items.portal = f.portal; data.items.eclass = f.eclass || []; data.me.first_name = 'Ali'; } } catch { }
+
+const demoMe = { consent: !PS.has('consent'), consentVersion: '2026-11-09', signedIn: true, configured: true };
+const acct = { studentId: 'a2••••••••034', savedPassword: true, eclass: { connected: PS.get('eclass') === '1', until: PS.get('eclass') === '1' ? new Date(now + 6 * 36e5).toISOString() : null }, consentAt: new Date(now - 864e5).toISOString(), sessionExp: new Date(now + 12 * 36e5).toISOString() };
+let fails = 0;
+window.demoApi = async (path, body = {}) => {
+  if (path === '/api/me') return { ...demoMe };
+  if (path === '/api/consent') { demoMe.consent = true; return { ok: true }; }
+  if (path === '/api/feed') return JSON.parse(JSON.stringify({ ...data, _v: Date.now(), sync: { due: false, everyMin: 30, passwordSet: acct.savedPassword }, eclass: { connected: acct.eclass.connected, expired: false, aiConfigured: true } }));
+  if (path === '/api/account') return JSON.parse(JSON.stringify(acct));
+  if (path === '/api/account/forget-password') { acct.savedPassword = false; return { ok: true, savedPassword: false }; }
+  if (path === '/api/account/delete') return { ok: true, deleted: true };
+  if (path === '/api/eclass/disconnect') { acct.eclass = { connected: false }; return { ok: true }; }
+  if (path === '/api/eclass/connect') {
+    if (PS.get('connect') === 'needs') return { ok: false, status: 'needs_password' };
+    if (PS.get('connect') === 'loading') return { ok: true, status: 'eclass_loading', continue: true, privateSync: { status: 'eclass_loading', message: 'Loading assignments…' } };
+    return { ok: true, status: 'otp_needed', otpExpiresAt: new Date(Date.now() + 590e3).toISOString(), privateSync: { status: 'otp_needed', otpExpiresAt: new Date(Date.now() + 590e3).toISOString() } };
+  }
+  if (path === '/api/otp') {
+    const c = String(body.code || '');
+    if (c === '000000') { fails++; const left = Math.max(0, 3 - fails); if (!left) return { ok: false, stopped: true, error: 'Three codes were not accepted. Connection stopped for safety.' }; return { ok: false, wrong: true, left, error: 'Wrong or already-used code. Wait for the next code and enter it.' }; }
+    if (c === '111111') return { ok: false, again: true, error: 'Code accepted. E-class asks for one more code: wait for the next code and enter it.', otpExpiresAt: new Date(Date.now() + 590e3).toISOString() };
+    acct.eclass = { connected: true, until: new Date(Date.now() + 12 * 36e5).toISOString() };
+    return { ok: true, continue: true, privateSync: { status: 'eclass_loading', message: 'Loading courses…' } };
+  }
+  if (path === '/api/sync/continue') { acct.eclass = { connected: true, until: new Date(Date.now() + 12 * 36e5).toISOString() }; return { ok: true, done: true, status: 'ok', privateSync: { status: 'ok', lastSynced: new Date().toISOString() } }; }
+  if (path === '/api/state') { if (typeof body.paused === 'boolean') data.state.paused = body.paused; Object.assign(data.state.alerts, body.alerts || {}); return { ok: true, state: JSON.parse(JSON.stringify(data.state)) }; }
   if (path === '/api/logout') return { ok: true };
-  if (path === '/api/login') { await new Promise(r => setTimeout(r, 400)); demoApi.f = demoApi.f || 0;
-    if (body.password === 'demo') { demoApi.f = 0; return { ok: true, token: 'demo', exp: new Date(Date.now() + (body.keep ? 30 * 864e5 : 432e5)).toISOString() }; }
-    const n = ++demoApi.f; const e = new Error(n >= 5 ? 'locked' : 'wrong'); e.status = n >= 5 ? 429 : 401; e.body = n >= 5 ? { error: 'locked', retryAt: new Date(Date.now() + 9e5).toISOString() } : { error: 'wrong', left: 5 - n }; if (n >= 5) demoApi.f = 0; throw e; }
+  if (path === '/api/login') {
+    await new Promise(r => setTimeout(r, 650));
+    if (body.password === 'demo') { fails = 0; return { ok: true, token: 'demo', exp: new Date(Date.now() + (body.keep ? 30 * 864e5 : 432e5)).toISOString(), keep: !!body.keep, savedPassword: !!body.keep, eclass: { connected: acct.eclass.connected }, portal: { items: data.items.portal.length } }; }
+    fails++;
+    const retryAt = new Date(Date.now() + 15 * 6e4).toISOString();
+    if (fails >= 5) { fails = 0; const e = new Error('locked'); e.status = 429; e.body = { error: 'locked', retryAt, retryInSec: 900, fails: 5 }; throw e; }
+    const e = new Error('wrong'); e.status = 401; e.body = { error: 'wrong', retryAt, retryInSec: 900, fails, attemptsLeft: 5 - fails }; throw e;
+  }
+  if (path === '/api/sync') {
+    if (PS.get('needs_password') || (body.password != null && body.password === '')) { data.state.privateSync = { status: 'needs_password' }; return { ok: false, status: 'needs_password', privateSync: data.state.privateSync }; }
+    if (body.password) { data.state.privateSync = { status: 'ok', lastSynced: new Date().toISOString() }; return { ok: true, status: 'ok', privateSync: data.state.privateSync }; }
+    if (PS.get('ps')) return { ok: true, privateSync: data.state.privateSync };
+    data.state.privateSync = { ...data.state.privateSync, status: 'requested' }; return { ok: true, privateSync: data.state.privateSync };
+  }
   if (path === '/private/eclass-submit') { const e = new Error('not_ready'); e.status = 501; throw e; }
-  if (path === '/api/sync' && PS.get('ps')) return { ok: true, privateSync: data.state.privateSync };
-  if (path === '/api/sync') { data.state.privateSync = { ...data.state.privateSync, status: 'requested' }; return Promise.resolve({ ok: true, privateSync: data.state.privateSync }); }
-  return Promise.resolve({ ok: true, throttled: true });
+  if (path === '/api/contacts') { if (body && body.contacts) return { ok: true, contacts: body.contacts }; return { ok: true, contacts: [] }; }
+  return { ok: true, throttled: true };
 };
-const Q = new URLSearchParams(location.search);
 })();

@@ -10,11 +10,12 @@ const view = $('#view');
 const ICON = { news: 'icon_news_256.svg', scholar: 'icon_scholarships_256.svg', jobs: 'icon_jobs_256.svg', eclass: 'icon_eclass_256.svg', portal: 'icon_portal_256.svg', settings: 'icon_settings_256.svg' };
 const LABEL = { news: 'News', scholar: 'Scholarships', jobs: 'Jobs', eclass: 'E-class', portal: 'Portal' };
 const DNAME = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' };
-const VIEWS_OK = ['home', 'timetable', 'perf', 'updates', 'more'];
-const S = { data: null, view: VIEWS_OK.includes(Q.get('tab')) ? Q.get('tab') : 'home', sub: Q.get('sub') || null, seg: {}, q: '', loading: true, err: null, sort: 'score', calSel: null, calMonth: null, celebrated: false };
+const VIEWS_OK = ['home', 'timetable', 'perf', 'updates', 'more', 'account'];
+const S = { data: null, me: null, acct: null, consent: null, connect: null, ppw: null, aLoading: 0, view: VIEWS_OK.includes(Q.get('tab')) ? Q.get('tab') : 'home', sub: Q.get('sub') || null, seg: {}, q: '', loading: true, err: null, sort: 'score', calSel: null, calMonth: null, celebrated: false };
 if (Q.get('seg') === 'day') S.seg.tt = 'day';
 if (Q.get('seg')) S.seg.asg = Q.get('seg') === 'day' ? undefined : Q.get('seg');
-if (['deadlines', 'calendar', 'attendance', 'settings', 'sync', 'contacts', 'compose', 'ai', 'assignments', 'assignment', 'submit'].includes(Q.get('tab'))) { S.view = 'more'; S.sub = Q.get('tab'); }
+if (['deadlines', 'calendar', 'attendance', 'settings', 'sync', 'contacts', 'compose', 'ai', 'assignments', 'assignment', 'submit', 'account'].includes(Q.get('tab'))) { S.view = 'more'; S.sub = Q.get('tab'); }
+if (Q.get('tab') === 'privacy') { S.view = 'more'; S.sub = 'account'; }
 
 const esc = t => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const hap = (k = 'light') => { try { const H = tg.HapticFeedback; k === 'ok' ? H.notificationOccurred('success') : k === 'error' || k === 'warning' ? H.notificationOccurred(k) : k === 'sel' ? H.selectionChanged() : H.impactOccurred(k); } catch {} };
@@ -111,8 +112,8 @@ function hero({ kick, title, sub, art, extra = '', chip = true }) {
 function banners() {
   const s = syncState(); let h = '';
   const otpLeft = s.ps.otpExpiresAt ? Date.parse(s.ps.otpExpiresAt) - Date.now() : 1;
-  if (S.data && S.data.eclass && S.data.eclass.connected === false && !['otp_needed', 'otp_expired', 'running', 'requested'].includes(s.ps.status)) h += `<div class="banner warn in"><div style="flex:1">E-class isn't connected. Tap to get the Authenticator code prompt.</div><button class="act" data-act="sync">Connect e-class</button></div>`;
-  if (s.ps.status === 'otp_expired' || (s.ps.status === 'otp_needed' && otpLeft <= 0)) h += `<div class="banner warn in"><div style="flex:1">The e-class code request expired.${S.data && S.data.sync && S.data.sync.due === false ? ' A new one is possible after ' + new Date(Date.parse(s.ps.nextAllowedAt || 0)).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }) + ' KST.' : ''}</div><button class="act" data-act="sync">Request new code</button></div>`;
+  if (S.data && S.data.eclass && S.data.eclass.connected === false && !['otp_needed', 'otp_expired', 'running', 'requested'].includes(s.ps.status)) h += `<div class="banner warn in"><div style="flex:1">E-class isn't connected. Tap to get the Authenticator code prompt.</div><button class="act" data-act="eclassconnect">Connect e-class</button></div>`;
+  if (s.ps.status === 'otp_expired' || (s.ps.status === 'otp_needed' && otpLeft <= 0)) h += `<div class="banner warn in"><div style="flex:1">The e-class code request expired.${S.data && S.data.sync && S.data.sync.due === false ? ' A new one is possible after ' + new Date(Date.parse(s.ps.nextAllowedAt || 0)).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }) + ' KST.' : ''}</div><button class="act" data-act="eclassconnect">Request new code</button></div>`;
   else if (s.ps.status === 'otp_needed') h += `<div class="banner warn in">${I.alarm.replace('<svg', '<svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"')}<div style="flex:1"><div>${/one more code/i.test(s.ps.message || '') ? '<b>Code accepted.</b> E-class asks for one more code. Wait for the next code, then enter it.' : 'E-class needs your Google Authenticator code.'} <span id="otpcd" data-exp="${esc(s.ps.otpExpiresAt || '')}"></span></div><div style="display:flex;gap:8px;margin-top:8px"><input id="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code" aria-label="E-class code" style="flex:1;min-width:0;padding:10px 12px;border-radius:12px;border:1px solid rgba(255,181,71,.4);background:rgba(0,0,0,.15);color:inherit;font:700 16px/20px Inter,system-ui,sans-serif;letter-spacing:4px"><button class="act" data-act="otp">Verify</button></div></div></div>`;
   const errB = (title, msg, act) => `<div class="banner err in">${I.warn.replace('<svg', '<svg class="bi"')}<div class="bt"><b>${title}</b>${msg ? `<span class="clamp2">${esc(msg)}</span>` : ''}</div>${act || ''}</div>`;
   if (s.ps.status === 'error') h += errB('Last sync failed', s.ps.message, '<button class="act red" data-act="sync">Retry</button>');
@@ -246,8 +247,9 @@ const VIEWS = {
       ${tile('sync', I.sync, '#7B3FE4', '#FF5FA2', 'Sync', esc(s.txt))}
       ${tile('settings', I.gear, '#F4B400', '#FF7A59', 'Settings', (S.data && S.data.state.paused) ? 'Alerts paused' : 'Alerts on')}
       ${tile('contacts', I.mail, '#FF5FA2', '#7B3FE4', 'Contacts & email', 'Professors · offices')}
-      ${tile('about', I.flag, '#3A2A9E', '#4C8DFF', 'About', 'Private · v3')}
-      </div></section></div>`;
+      ${tile('account', I.user, '#3B2A9E', '#FF5FA2', 'Account & privacy', 'Data · sign out · delete')}
+      ${tile('about', I.flag, '#3A2A9E', '#4C8DFF', 'About', 'Unofficial · v3')}
+      </div><p class="unoff">${UNOFFICIAL}</p></section></div>`;
   },
 };
 function history(P) {
@@ -307,7 +309,33 @@ const SUBS = {
       </div></section><section class="sec">${secH('Account', null)}<div class="glass rows"><button class="row" data-act="signout"><div class="ic so">${I.user}</div><div class="bd"><div class="t" style="color:var(--red)">Sign out</div><div class="s">${esc(sessInfo())}</div></div></button></div></section><section class="sec"><div class="glass pad muted" style="font-size:13px;line-height:18px">Theme follows Telegram (${esc((tg && tg.colorScheme) || document.documentElement.dataset.theme)}).</div></section></div>`;
   },
   about() {
-    return subHero('About', 'KS School · UI v3', 'avatar_640.svg') + `<div class="wrap"><section class="sec"><div class="glass pad" style="color:var(--tx2)">A private app for Ali. Public campus boards are checked by the app itself; portal and e-class data comes from your read-only sync. Nothing here is the official Kyungsung University app.</div></section></div>`;
+    return subHero('About', 'KS School · UI v3', 'avatar_640.svg') + `<div class="wrap"><section class="sec"><div class="glass pad" style="color:var(--tx2)">A student-made app for Kyungsung University students. Campus boards are read publicly; your portal and e-class data comes from your own read-only sync. It is not the official university app.</div></section><section class="sec"><div class="glass pad" style="color:var(--tx3);font-size:12px;line-height:18px">${UNOFFICIAL}<br>Built by Ali · contact through @kyungsung_updates_ali_bot</div></section></div>`;
+  },
+  account() {
+    if (!S.acct && !S.aLoading) { S.aLoading = 1; loadAccount().then(() => { S.aLoading = 0; render(); }); }
+    const a = S.acct || {}; const ec = a.eclass || {};
+    const row = (act, icon, t, s, right = '') => `<button class="row" data-act="${act}"><div class="ic">${icon}</div><div class="bd"><div class="t">${t}</div><div class="s">${s}</div></div>${right}</button>`;
+    const until = ec.until ? new Date(ec.until).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }) + ' KST' : '';
+    return subHero('Account & privacy', 'Your data, your controls', 'icon_settings_256.svg') + `<div class="wrap acct">
+      <section class="sec"><div class="glass pad in">
+        <div class="kv"><span>Student ID</span><b>${esc(a.studentId || 'not signed in')}</b></div>
+        <div class="kv"><span>Session</span><b>${esc(a.sessionExp ? 'until ' + kday(a.sessionExp) + ' KST' : sessInfo())}</b></div>
+        <div class="kv"><span>Consent given</span><b>${a.consentAt ? esc(shortDate(String(a.consentAt).slice(0, 10))) : '—'}</b></div>
+      </div></section>
+      <section class="sec">${secH('Sign-in', null)}<div class="glass rows">
+        ${row('forgetpw', I.user, 'Saved password', a.savedPassword ? 'Saved and encrypted. Used only to sync for you.' : 'Not saved. Each sync asks for it once.', a.savedPassword ? '<span class="badge ok">Saved</span>' : '<span class="badge">Not saved</span>')}
+      </div><p class="note" style="margin:8px 4px 0">Forgetting the password keeps your synced data; only future syncs will ask again.</p></section>
+      <section class="sec">${secH('E-class', null)}<div class="glass rows">
+        ${row('eclassreconnect', I.alarm, ec.connected ? 'Reconnect e-class' : 'Connect e-class', ec.connected ? 'Connected' + (until ? ' · session until ' + esc(until) : '') : 'One Authenticator code connects your assignments and grades.', `<span class="badge ${ec.connected ? 'ok' : 'cool'}">${ec.connected ? 'On' : 'Off'}</span>`)}
+        ${ec.connected ? row('eclassdisconnect', I.warn, 'Disconnect e-class', 'Delete the saved e-class session. Synced data stays.') : ''}
+      </div></section>
+      <section class="sec">${secH('Privacy', null)}<div class="glass rows">
+        ${row('consentnotice', I.flag, 'Privacy notice', 'What is stored, where, and what is never stored.')}
+        ${row('unofficial', I.flag, 'Unofficial app', UNOFFICIAL)}
+      </div></section>
+      <section class="sec"><div class="glass rows"><button class="row" data-act="signout"><div class="ic so">${I.user}</div><div class="bd"><div class="t">Sign out</div><div class="s">${esc(sessInfo())}</div></div></button></div></section>
+      <section class="sec"><button class="btn danger full" data-act="deleteaccount">Delete my account &amp; data</button><p class="note" style="text-align:center;margin-top:8px">Erases every row the app stores for you.</p></section>
+    </div>`;
   },
 };
 
@@ -556,7 +584,8 @@ let lastView = null;
 function render() {
   const focus = document.activeElement && document.activeElement.id === 'q' ? document.activeElement.selectionStart : null;
   const key = S.view + '/' + (S.sub || '');
-  view.innerHTML = VIEWS[S.view]();
+  const vfn = VIEWS[S.view] || (SUBS && SUBS[S.view]);
+  view.innerHTML = vfn();
   if (key !== lastView) { view.style.animation = 'none'; void view.offsetWidth; view.style.animation = ''; lastView = key; }
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === S.view));
   moveNavPill(); animateRings(view);
@@ -591,57 +620,328 @@ async function load(trigger) {
     S.err = e.message; hap('error');
   } finally { S.loading = false; }
   if ($('#nav').style.display !== 'none') render();
-  const op = Q.get('open'); if (op && S.data && !S.opened) { S.opened = 1; const [k, v] = op.split(':'); if (k === 'cls') classSheet(v || (D().tt[0] || {}).id); if (k === 'course') courseSheet(v || (D().perf.rows.find(r => r.asg.length) || {}).key); if (k === 'mail') compose({ course: (D().tt[0] || {}).name });
+  const op = Q.get('open'); if (op && S.data && !S.opened) { S.opened = 1; const [k, v] = op.split(':'); if (k === 'cls') classSheet(v || (D().tt[0] || {}).id); if (k === 'course') courseSheet(v || (D().perf.rows.find(r => r.asg.length) || {}).key);    if (k === 'mail') compose({ course: (D().tt[0] || {}).name }); if (k === 'privacy') openSheet(PRIVACY_HTML); if (k === 'delete') deleteSheet();
     if (k === 'item') { const it = notices()[0]; if (it) itemSheet(it); } }
   if (Q.get('asg') && S.data && !S.asgId) { const A = asgs(); const a = A.find(x => x.todo && x.it.desc) || A.find(x => x.todo) || A[0]; if (a) { S.asgId = a.key; if (Q.get('orig')) S.asgOrig = true; if (['assignment', 'submit'].includes(Q.get('tab'))) S.sub = Q.get('tab');
     if (S.sub === 'submit') { S.sm = { for: a.key, step: Q.get('step') || 'form', files: Q.get('files') ? [{ name: 'Midterm_report_final_v3_AliMuhammad.pdf', size: 2411724, type: 'application/pdf' }, { name: 'IMG_20261103_scan.jpg', size: 846233, type: 'image/jpeg' }] : [], text: Q.get('files') ? 'Answers for questions 1-4 are in the PDF. Question 5 is below.' : '', comment: '' }; } render(); } }
 }
-// ---------- sign-in ----------
+// ---------- sign-in, consent, e-class connect, account ----------
 const EYE = '<svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>', EYE_OFF = '<svg viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.2M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+const CONSENT_V = '2026-11-09';
+const UNOFFICIAL = 'Unofficial · not affiliated with Kyungsung University';
+const kclock = iso => { const d = Date.parse(iso || ''); return isNaN(d) ? '' : new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }); };
+const kday = iso => { const d = Date.parse(iso || ''); return isNaN(d) ? '' : new Date(d).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }); };
+
+const PRIVACY_HTML = `<div class="sh-hero" style="--c:#7B3FE4"><div class="k">Privacy notice · v${CONSENT_V}</div><h3>What this app does with your data</h3><p>${UNOFFICIAL}</p></div>
+  <div class="pn">
+    <h4>What is stored</h4><p>Your student ID. Your portal password <b>only when “Stay signed in” is on</b>, and then encrypted with AES-256-GCM. Your e-class session cookies, also encrypted. The timetable, grades, attendance, assignments, announcements, notices and contacts you sync, plus your settings.</p>
+    <h4>What is never stored</h4><p>Google Authenticator secrets, TOTP seeds or generated codes. The app only sends the 6-digit code you type once, to finish a sign-in. Passwords and codes are never written to logs.</p>
+    <h4>Why</h4><p>To show your own school data in English and send alerts about your own courses and deadlines.</p>
+    <h4>Where</h4><p>Cloudflare (Workers and D1) stores the data. Course and notice text may be sent to the translation provider (LG EXAONE or Cloudflare Workers AI) — never your student ID, password or cookies.</p>
+    <h4>Your controls</h4><p>Sign out, forget your saved password, or delete everything from More → Account &amp; privacy, or with <b>/delete</b> in the bot. Deletion removes every row the app keeps for you. A one-way hash (HMAC) of your student ID is kept only to stop password lockout attacks; it contains no personal data.</p>
+    <h4>Contact</h4><p>Ali, the student who made this app, through @kyungsung_updates_ali_bot.</p>
+  </div>`;
+
+// ---- consent ----
+function showConsent(note) {
+  $('#nav').style.display = 'none'; clearInterval(lockTick.h); clearInterval(startConnectTimer.h); closeSheet();
+  if (tg && tg.BackButton) tg.BackButton.hide();
+  S.consent = { agree: false, age: false, version: (S.me && S.me.consentVersion) || CONSENT_V };
+  const card = (ci, t, p) => `<div class="c-card in"><span class="ci">${ci}</span><b>${t}</b><p>${p}</p></div>`;
+  view.innerHTML = `<div class="consent in"><div class="lg-orb a"></div><div class="lg-orb b"></div>
+    <div class="c-top"><span class="badge-un">Unofficial app</span><div class="lg-mark"><span>KS</span></div>
+      <h1>Your campus,<br><span class="grad">in English.</span></h1>
+      <p>Timetable, grades, deadlines and e-class notices — for your own Kyungsung account.</p></div>
+    <div class="c-cards">
+      ${card('🔐', 'What we store', 'Your student ID, your password only if you stay signed in (encrypted), e-class cookies (encrypted) and your synced school data.')}
+      ${card('🎯', 'Why', 'To show your own data in English and alert you about your own courses.')}
+      ${card('🛡️', 'How it stays safe', 'Encrypted at rest in Cloudflare. Never logged, never sold, never shared with the university.')}
+      ${card('✋', 'Your controls', 'Sign out, forget your password, or delete everything at any time.')}
+    </div>
+    <div class="glass c-agree">
+      ${note ? `<div class="lg-note">${esc(note)}</div>` : ''}
+      <label class="c-check"><input type="checkbox" id="ckAgree"><span class="box">${I.check}</span><span>I agree to the <button type="button" class="link" data-act="consentnotice">privacy notice</button>.</span></label>
+      <label class="c-check"><input type="checkbox" id="ckAge"><span class="box">${I.check}</span><span>I am 14 or older (PIPA).</span></label>
+      <button class="btn full" id="ckGo" data-act="consentagree" disabled>Agree &amp; continue</button>
+      <p class="c-foot">${UNOFFICIAL}</p>
+    </div></div>`;
+  scrollTo({ top: 0 });
+}
+function updateConsentBtn() { const b = $('#ckGo'); if (b) b.disabled = !(S.consent && S.consent.agree && S.consent.age); }
+async function acceptConsent() {
+  if (!(S.consent && S.consent.agree && S.consent.age)) return;
+  const b = $('#ckGo'); if (b) { b.disabled = true; b.innerHTML = '<span class="spin2"></span>Saving…'; }
+  try { await api('/api/consent', { accept: true, version: S.consent.version }); if (S.me) S.me.consent = true; hap('ok'); showLogin(); }
+  catch (e) { hap('error'); toast('Could not save consent. Try again.'); if (b) { b.disabled = false; b.textContent = 'Agree & continue'; } }
+}
+
+// ---- sign-in ----
 function showLogin(why, msg) {
-  S.login = S.login || { keep: true }; $('#nav').style.display = 'none'; closeSheet(); if (tg && tg.BackButton) tg.BackButton.hide();
-  const note = msg || (why === 'session expired' ? 'Your session ended. Please sign in again.' : why === 'signed out' ? 'You signed out.' : '');
+  S.login = S.login || { keep: true };
+  if (Q.get('lock')) S.login.lockUntil = Date.now() + (+Q.get('lock') || 900) * 1000;
+  $('#nav').style.display = 'none'; closeSheet(); if (tg && tg.BackButton) tg.BackButton.hide();
+  const note = msg || (why === 'session expired' ? 'Your session ended. Please sign in again.' : why === 'signed out' ? 'You signed out.' : why === 'login_blocked' ? 'Sign-in is paused to protect your Kyungsung account.' : '');
+  const keep = S.login.keep !== false;
   view.innerHTML = `<div class="login in"><div class="lg-orb a"></div><div class="lg-orb b"></div>
-    <div class="lg-top"><div class="lg-mark"><span>KS</span></div><h1>Welcome back</h1><p>Sign in to see your classes, grades and deadlines.</p></div>
+    <div class="lg-top"><span class="badge-un">Unofficial app</span><div class="lg-mark"><span>KS</span></div>
+      <h1>Sign in with your<br><span class="grad">Kyungsung portal</span> account</h1>
+      <p>Use your own student ID and portal password. Your data stays yours.</p></div>
     <form class="glass lg-card" id="lgForm" autocomplete="on" novalidate>
       ${note ? `<div class="lg-note">${esc(note)}</div>` : ''}
-      <div class="lg-f"><label for="lgId">Student ID</label><div class="lg-in"><input id="lgId" name="username" inputmode="text" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="Your student ID" value="${esc(S.login.id || '')}" required></div></div>
+      <div class="lg-f"><label for="lgId">Student ID</label><div class="lg-in"><input id="lgId" name="username" inputmode="text" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="a20xxxxxxx" value="${esc(S.login.id || '')}" required></div></div>
       <div class="lg-f"><label for="lgPw">Password</label><div class="lg-in"><input id="lgPw" name="password" type="password" autocomplete="current-password" placeholder="Your portal password" required><button type="button" class="lg-eye" data-act="pweye" aria-label="Show password" aria-pressed="false">${EYE}</button></div></div>
-      <label class="lg-keep"><input type="checkbox" id="lgKeep" ${S.login.keep ? 'checked' : ''}><span class="box">${I.check}</span><span>Keep me signed in <small>(30 days)</small></span></label>
+      <button type="button" class="lg-switch" data-act="keeptoggle" role="switch" aria-checked="${keep}"><span class="sw ${keep ? 'on' : ''}"></span><span class="lks"><b>Stay signed in</b><small>${keep ? '30 days. Your password is encrypted so sync can run for you.' : '12 hours. Each sync will ask for your password once.'}</small></span></button>
+      <div class="lg-steps" id="lgSteps" aria-live="polite">${['Connecting', 'Signing in', 'Loading timetable & grades', 'Done'].map((s, i) => `<div class="lgs" data-step="${i}"><i></i><span>${s}</span></div>`).join('')}</div>
       <div class="lg-err" id="lgErr" role="alert" aria-live="assertive"></div>
       <button class="btn full lg-go" id="lgGo" type="submit">Sign in</button>
+      <p class="lg-policy">Kyungsung locks an account after 5 wrong passwords. After every wrong try this app pauses sign-in — 15 minutes, then 1 hour, then 24 hours — so guesses can never use up your 5 tries. <button type="button" class="link" data-open="https://portal.ks.ac.kr/user/login.do">Reset on portal.ks.ac.kr ↗</button></p>
     </form>
-    <p class="lg-foot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Checked privately by your own app. Your password is never shown, stored on this device, or sent to the university.</p></div>`;
+    <p class="lg-foot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Your password goes only to your own Kyungsung portal. It is never shown, logged or kept on this device.</p></div>`;
   const f = $('#lgForm'); f.addEventListener('submit', e => { e.preventDefault(); doLogin(); });
-  if (S.login.lockUntil > Date.now()) lockTick(); setTimeout(() => { const i = $(S.login.id ? '#lgPw' : '#lgId'); if (i && !Q.has('shot')) i.focus(); }, 350);
+  if (S.login.lockUntil > Date.now()) lockTick();
+  setTimeout(() => { const i = $(S.login.id ? '#lgPw' : '#lgId'); if (i && !Q.has('shot')) i.focus(); }, 350);
 }
 function lockTick() {
   clearInterval(lockTick.h); const b = $('#lgGo'), er = $('#lgErr');
-  const t = () => { const ms = S.login.lockUntil - Date.now(); if (!b) return; if (ms <= 0) { clearInterval(lockTick.h); b.disabled = false; b.textContent = 'Sign in'; er.textContent = ''; return; } b.disabled = true; b.textContent = `Try again in ${Math.floor(ms / 6e4)}:${String(Math.floor(ms % 6e4 / 1e3)).padStart(2, '0')}`; er.textContent = 'Too many attempts. Sign-in is paused for 15 minutes.'; };
+  const t = () => {
+    const ms = (S.login.lockUntil || 0) - Date.now(); if (!b) return;
+    if (ms <= 0) { clearInterval(lockTick.h); b.disabled = false; b.textContent = 'Sign in'; if (er) er.textContent = ''; return; }
+    b.disabled = true; b.textContent = `Try again in ${Math.floor(ms / 6e4)}:${String(Math.floor(ms % 6e4 / 1e3)).padStart(2, '0')}`;
+    if (er) er.textContent = 'Sign-in is paused to protect your Kyungsung account.';
+  };
   t(); lockTick.h = setInterval(t, 1000);
 }
 async function doLogin() {
-  const id = ($('#lgId').value || '').trim(), pwEl = $('#lgPw'), pw = pwEl.value, keep = $('#lgKeep').checked, er = $('#lgErr'), b = $('#lgGo');
-  S.login.id = id; S.login.keep = keep; er.textContent = '';
+  const id = ($('#lgId').value || '').trim(), pwEl = $('#lgPw'), pw = pwEl.value, keep = S.login.keep !== false, er = $('#lgErr'), b = $('#lgGo');
+  S.login.id = id;
+  er.textContent = '';
   if (!id || !pw) { er.textContent = !id ? 'Enter your student ID.' : 'Enter your password.'; hap('error'); $('#lgForm').classList.remove('shake'); void $('#lgForm').offsetWidth; $('#lgForm').classList.add('shake'); return; }
   b.disabled = true; b.innerHTML = '<span class="spin2"></span>Signing in…';
+  const steps = [...document.querySelectorAll('#lgSteps .lgs')];
+  const setStep = n => steps.forEach((el, i) => { el.classList.toggle('on', i === n); el.classList.toggle('done', i < n); });
+  const stepsEl = $('#lgSteps'); if (stepsEl) stepsEl.style.display = 'flex';
+  setStep(0); const t1 = setTimeout(() => setStep(1), 450); const t2 = setTimeout(() => setStep(2), 1200);
   try {
-    const r = await api('/api/login', { id, password: pw, keep }); pwEl.value = '';
-    Sess.save(r.token, r.exp); hap('ok'); S.login.lockUntil = 0; $('#nav').style.display = ''; load(true);
+    const r = await api('/api/login', { id, password: pw, keep });
+    clearTimeout(t1); clearTimeout(t2); setStep(3);
+    pwEl.value = ''; Sess.save(r.token, r.exp); hap('ok'); S.login.lockUntil = 0; $('#nav').style.display = '';
+    await load(true);
+    if (r.eclass && r.eclass.connected === false) showConnect();
   } catch (e) {
+    clearTimeout(t1); clearTimeout(t2); setStep(-1); if (stepsEl) stepsEl.style.display = 'none';
     pwEl.value = ''; hap('error'); b.disabled = false; b.textContent = 'Sign in';
     const j = e.body || {};
-    if (e.status === 429 || j.error === 'locked') { S.login.lockUntil = Date.parse(j.retryAt) || Date.now() + 15 * 6e4; lockTick(); }
-    else if (j.error === 'wrong') er.textContent = `Student ID or password is incorrect.${j.left != null ? ` ${j.left} attempt${j.left === 1 ? '' : 's'} left.` : ''}`;
-    else if (j.error === 'not_configured') er.textContent = 'Sign-in isn\'t set up on the server yet.';
+    if (e.status === 428 || j.error === 'consent_required') { showConsent('Please read and accept the privacy notice first.'); return; }
+    if (e.status === 429 || j.error === 'locked') { S.login.lockUntil = Date.parse(j.retryAt) || Date.now() + 15 * 6e4; lockTick(); return; }
+    if (j.error === 'wrong') {
+      S.login.lockUntil = Date.parse(j.retryAt) || 0;
+      er.textContent = 'Student ID or password is incorrect.';
+      if (S.login.lockUntil > Date.now()) lockTick(); else if (j.attemptsLeft != null) er.textContent += ` ${j.attemptsLeft} attempt${j.attemptsLeft === 1 ? '' : 's'} left.`;
+    }
+    else if (j.error === 'busy') er.textContent = 'A sign-in is already running. Wait a moment.';
+    else if (j.error === 'not_configured') er.textContent = "Sign-in isn't set up on the server yet.";
+    else if (j.error === 'portal_unavailable') er.textContent = j.message || 'The portal is not responding. Try again later.';
     else if (e.status === 403) { gate(e.why); return; }
-    else er.textContent = 'Couldn\'t reach the server. Check your connection and try again.';
+    else er.textContent = "Couldn't reach the server. Check your connection and try again.";
     $('#lgForm').classList.remove('shake'); void $('#lgForm').offsetWidth; $('#lgForm').classList.add('shake'); pwEl.focus();
   }
 }
 const sessInfo = () => { const m = /^v1\.\d+\.(\d+)\./.exec(Sess.t || ''); return m ? 'Session ends ' + new Date(+m[1]).toLocaleString('en-GB', { timeZone: 'Asia/Seoul', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + ' KST' : 'Signed in on this device'; };
-async function signOut() { hap('medium'); try { await api('/api/logout', {}); } catch {} Sess.clear(); S.data = null; S.celebrated = false; showLogin('signed out'); }
-function gate(why) { $('#nav').style.display = 'none'; S.loading = false; view.innerHTML = `<div class="gate in"><img src="/img/avatar_640.svg" alt=""><h2>Private app</h2><p>${why === 'not allowed' ? 'This app is private.' : 'Open this app from the Telegram bot.'}</p></div>`; }
+async function signOut() { hap('medium'); try { await api('/api/logout', {}); } catch { } Sess.clear(); S.data = null; S.acct = null; S.celebrated = false; showLogin('signed out'); }
+
+// ---- e-class one-time connect ----
+const shiftTxt = (iso) => { const ms = Date.parse(iso || '') - Date.now(); if (isNaN(ms) || ms <= 0) return 'expired'; return `${Math.floor(ms / 6e4)}:${String(Math.floor(ms % 6e4 / 1e3)).padStart(2, '0')}`; };
+function showConnect() {
+  const st = Q.get('cstep') || 'start';
+  S.connect = { step: st, busy: false, msg: '', error: '', otpExpiresAt: st === 'otp' ? new Date(Date.now() + 590e3).toISOString() : null, left: null };
+  connectRender();
+}
+function connectRender() {
+  const C = S.connect || (S.connect = { step: 'start', busy: false, msg: '', error: '' });
+  $('#nav').style.display = 'none'; closeSheet(); if (tg && tg.BackButton) tg.BackButton.hide();
+  clearInterval(startConnectTimer.h);
+  const idx = C.step === 'otp' ? 1 : C.step === 'loading' || C.step === 'done' ? 2 : 0;
+  const dots = `<div class="cx-dots">${['Connect', 'Authenticator', 'Code'].map((l, i) => `<div class="cxd ${i === idx ? 'on' : ''} ${i < idx ? 'done' : ''}"><i>${i < idx ? '✓' : i + 1}</i><span>${l}</span></div>`).join('')}</div>`;
+  let body = '';
+  if (C.step === 'start') body = `<div class="cx-top"><div class="lg-mark"><span>🔗</span></div><h1>Connect e-class once</h1><p>One Authenticator code unlocks your assignments, grades and announcements. The app never sees or stores your Authenticator secret.</p></div>
+    ${dots}
+    <div class="glass cx-tip in"><b>What happens</b><p>1. The app opens e-class through your portal session.<br>2. Google Authenticator shows a 6-digit code for Kyungsung.<br>3. You type it here once. The session is then kept warm automatically.</p></div>
+    <button class="btn full" data-act="connectstart" ${C.busy ? 'disabled' : ''}>${C.busy ? '<span class="spin2"></span>Connecting…' : 'Connect e-class'}</button>
+    <button class="btn ghost full" style="margin-top:10px" data-act="connectskip">Skip for now</button>
+    <p class="note" style="text-align:center;margin-top:12px">Skip and connect later from More → Account &amp; privacy.</p>`;
+  else if (C.step === 'otp') body = `<div class="cx-top"><div class="lg-mark"><span>🔐</span></div><h1>Enter your 6-digit code</h1><p>Open Google Authenticator and type the current code for Kyungsung e-class.</p></div>
+    ${dots}
+    <div class="cx-otp"><div class="cring"><svg viewBox="0 0 64 64"><circle class="tr" cx="32" cy="32" r="28"/><circle class="pr" data-cring cx="32" cy="32" r="28"/></svg><b data-cexp="${esc(C.otpExpiresAt || '')}" data-ctext>${esc(shiftTxt(C.otpExpiresAt))}</b></div>
+      <div class="otpwrap">${[0, 1, 2, 3, 4, 5].map(i => `<input class="otpbox" data-otpi="${i}" inputmode="numeric" autocomplete="${i === 0 ? 'one-time-code' : 'off'}" maxlength="1" aria-label="Digit ${i + 1}">`).join('')}</div></div>
+    ${C.msg ? `<div class="cx-msg ok">${esc(C.msg)}</div>` : ''}${C.error ? `<div class="cx-msg bad">${esc(C.error)}</div>` : ''}
+    <button class="btn full" data-act="connectotp" ${C.busy ? 'disabled' : ''}>${C.busy ? '<span class="spin2"></span>Checking…' : 'Verify code'}</button>
+    <button class="btn ghost full" style="margin-top:10px" data-act="connectstart" ${C.busy ? 'disabled' : ''}>Request a new code</button>
+    <p class="note" style="text-align:center;margin-top:12px">Codes change every 30 seconds. Three wrong codes stop the request to protect your e-class account.</p>`;
+  else if (C.step === 'loading') body = `<div class="cx-top"><div class="lg-mark"><span>📚</span></div><h1>Loading your e-class</h1><p>${esc(C.msg || 'Courses, assignments and announcements…')}</p></div><div class="cx-load"><span class="spin2 big"></span></div><p class="note" style="text-align:center">This happens in small steps, so it can take a moment.</p>`;
+  else if (C.step === 'done') body = `<div class="cx-top" data-confetti="1"><div class="lg-mark ok"><span>✓</span></div><h1>E-class connected</h1><p>Assignments, grades and announcements will now appear in the app. The session is refreshed automatically while it lasts.</p></div>
+    <button class="btn full" data-act="connectdone">Open my timetable</button><button class="btn ghost full" style="margin-top:10px" data-act="connectskip">Back to app</button>`;
+  else body = `<div class="cx-top"><div class="lg-mark bad"><span>!</span></div><h1>E-class paused</h1><p>${esc(C.error || 'Something went wrong.')}</p></div>
+    <button class="btn full" data-act="connectstart" ${C.busy ? 'disabled' : ''}>Try again</button><button class="btn ghost full" style="margin-top:10px" data-act="connectskip">Skip for now</button>`;
+  view.innerHTML = `<div class="connect in"><div class="lg-orb a"></div><div class="lg-orb b"></div>${body}<p class="c-foot">${UNOFFICIAL}</p></div>`;
+  if (C.step === 'otp') { startConnectTimer(); requestAnimationFrame(() => { const f = document.querySelector('[data-otpi="0"]'); if (f && !Q.has('shot')) f.focus(); }); }
+  if (C.step === 'done') setTimeout(confetti, 300);
+  scrollTo({ top: 0 });
+}
+function startConnectTimer() {
+  clearInterval(startConnectTimer.h);
+  const tick = () => {
+    const el = document.querySelector('[data-cexp]'); if (!el) return;
+    const ms = Date.parse(el.dataset.cexp || '') - Date.now(), total = 590e3;
+    const c = document.querySelector('[data-cring]');
+    if (c) { const circ = 2 * Math.PI * 28; c.style.strokeDasharray = circ; c.style.strokeDashoffset = circ * (1 - Math.max(0, Math.min(1, ms / total))); }
+    const t = document.querySelector('[data-ctext]'); if (t) t.textContent = ms <= 0 ? 'expired' : `${Math.floor(ms / 6e4)}:${String(Math.floor(ms % 6e4 / 1e3)).padStart(2, '0')}`;
+    if (ms <= 0) clearInterval(startConnectTimer.h);
+  };
+  tick(); startConnectTimer.h = setInterval(tick, 1000);
+}
+async function connectStart(password) {
+  const C = S.connect || (S.connect = { step: 'start' });
+  C.busy = true; C.error = ''; C.msg = ''; if (C.step !== 'otp') C.step = 'start';
+  connectRender();
+  try { const r = await api('/api/eclass/connect', password ? { password } : {}); applyConnect(r); }
+  catch (e) {
+    C.busy = false;
+    if (e.status === 401) { showLogin(e.why || 'signed out'); return; }
+    if (e.status === 403) { gate(e.why); return; }
+    C.step = 'error'; C.error = e.message || 'The request failed.'; connectRender();
+  }
+}
+function applyConnect(r) {
+  const C = S.connect || (S.connect = {}); C.busy = false;
+  if (r.otpExpiresAt) C.otpExpiresAt = r.otpExpiresAt;
+  if (r.status === 'needs_password' || r.error === 'needs_password') { C.step = 'start'; connectRender(); askPassword('connect'); return; }
+  if (r.throttled) { C.step = 'error'; C.error = `A new code can be requested at ${kclock(r.retryAt) || 'a later time'} KST.`; connectRender(); return; }
+  if (r.error === 'locked' || r.error === 'wrong' || r.status === 'login_blocked') { showLogin('login_blocked', r.message || ''); return; }
+  if (r.status === 'otp_needed' || r.again) { C.step = 'otp'; C.msg = r.again ? 'Code accepted. E-class asks for one more code.' : ''; C.error = ''; connectRender(); return; }
+  if (r.continue || r.status === 'eclass_loading') { C.step = 'loading'; C.msg = 'Loading your e-class courses…'; connectRender(); runConnectContinue(); return; }
+  if (r.ok) { C.step = 'done'; connectRender(); return; }
+  C.step = 'error'; C.error = r.error || 'E-class did not answer. Try again in a moment.'; connectRender();
+}
+let connectRun = false;
+async function runConnectContinue() {
+  if (connectRun) return; connectRun = true; const C = S.connect; C.busy = true;
+  try {
+    for (let i = 0; i < 15; i++) {
+      const r = await api('/api/sync/continue', {});
+      const ps = r.privateSync || (S.data && S.data.state.privateSync) || {};
+      if (r.busy) { await new Promise(x => setTimeout(x, 2500)); continue; }
+      if (r.again) { C.busy = false; C.step = 'otp'; C.msg = 'Code accepted. E-class asks for one more code.'; if (ps.otpExpiresAt) C.otpExpiresAt = ps.otpExpiresAt; connectRender(); return; }
+      if (!r.continue) {
+        C.busy = false;
+        if (r.ok === false) { C.step = 'error'; C.error = ps.message || r.error || 'E-class could not finish signing in.'; } else { C.step = 'done'; }
+        connectRender(); break;
+      }
+      C.msg = ps.message || 'Loading e-class…'; connectRender();
+    }
+  } catch (e) { C.busy = false; C.step = 'error'; C.error = e.message || 'E-class is still loading. Open the app again to continue.'; connectRender(); }
+  finally { connectRun = false; api('/api/feed').then(d => { d._v = Date.now(); S.data = d; }).catch(() => { }); }
+}
+async function submitConnectOtp() {
+  const C = S.connect || (S.connect = {}); const code = [...document.querySelectorAll('[data-otpi]')].map(i => i.value).join('');
+  if (!/^\d{6}$/.test(code)) { toast('Enter the 6-digit code'); hap('error'); return; }
+  C.busy = true; C.error = ''; C.msg = ''; connectRender();
+  try {
+    const r = await api('/api/otp', { code });
+    C.busy = false;
+    if (r.continue) { C.step = 'loading'; C.msg = 'Code accepted. Connecting e-class…'; connectRender(); runConnectContinue(); return; }
+    if (r.again) { C.step = 'otp'; C.msg = 'Code accepted. E-class asks for one more code.'; C.error = ''; connectRender(); return; }
+    if (r.stopped) { C.step = 'error'; C.error = r.error; connectRender(); return; }
+    C.step = 'otp'; C.error = (r.error || 'Code not accepted.') + (r.left != null ? ` ${r.left} attempt${r.left === 1 ? '' : 's'} left.` : ''); connectRender();
+  } catch (e) { C.busy = false; C.step = 'otp'; C.error = e.message || 'The code was not accepted.'; connectRender(); }
+}
+function resumeApp(sub) {
+  clearInterval(startConnectTimer.h); clearInterval(lockTick.h); S.connect = null; $('#nav').style.display = '';
+  if (S.data) render(); else load(false);
+  if (sub) go('more', sub);
+}
+const connectSkip = () => { hap('sel'); resumeApp(); };
+const connectDone = () => { hap('ok'); resumeApp(); go('timetable'); };
+
+// ---- password prompt ----
+function askPassword(kind) {
+  S.ppw = { kind, remember: false };
+  openSheet(`<div class="sh-hero" style="--c:#7B3FE4"><div class="k">Password needed</div><h3>${kind === 'connect' ? 'Connect e-class' : 'Sync your portal'}</h3><p>You chose not to stay signed in, so the app needs your portal password for this one request. It is used once and not stored unless you switch Remember on.</p></div>
+    <label class="fld" style="margin-top:16px"><span>Portal password</span><div class="lg-in"><input id="ppw" type="password" autocomplete="current-password" placeholder="Your portal password"><button type="button" class="lg-eye" data-act="ppweye" aria-label="Show password">${EYE}</button></div></label>
+    <button class="act" data-act="ppwtoggle" style="margin-top:14px;height:auto;padding:8px 12px;color:var(--tx)"><span class="sw ${S.ppw.remember ? 'on' : ''}" id="ppwSw"></span> Remember (encrypted)</button>
+    <div class="lg-err" id="ppwErr" role="alert"></div>
+    <button class="btn full" style="margin-top:14px" data-act="ppwgo">Continue</button>`);
+}
+async function submitPassword() {
+  const pw = ($('#ppw') || {}).value || ''; const err = $('#ppwErr');
+  if (!pw) { if (err) err.textContent = 'Enter your password.'; return; }
+  const { kind, remember } = S.ppw || {};
+  const b = document.querySelector('[data-act="ppwgo"]'); if (b) { b.disabled = true; b.innerHTML = '<span class="spin2"></span>Working…'; }
+  if (kind === 'connect') { closeSheet(); S.connect = S.connect || { step: 'start' }; connectStart(pw); return; }
+  try {
+    const r = await api('/api/sync', { password: pw, remember: !!remember });
+    if (S.data) S.data.state.privateSync = r.privateSync || S.data.state.privateSync;
+    closeSheet(); hap('ok');
+    if (r.status === 'needs_password') { askPassword('sync'); return; }
+    if (r.error === 'locked' || r.error === 'wrong') { toast(r.message || 'Sign-in is paused to protect your account.'); }
+    else if (r.ok === false) toast(r.privateSync && r.privateSync.message || 'Sync failed');
+    else toast(r.throttled ? 'Next sync allowed later' : 'Syncing…');
+    if (r.continue) runContinue();
+    render();
+  } catch (e) {
+    if (b) { b.disabled = false; b.textContent = 'Continue'; }
+    if (err) err.textContent = e.status === 429 ? 'Sign-in is paused to protect your account. Try again later.' : (e.body && e.body.message) || e.message || 'Request failed';
+  }
+}
+
+// ---- account & privacy ----
+async function loadAccount() { try { S.acct = await api('/api/account'); } catch { S.acct = S.acct || {}; } }
+async function forgetPassword() {
+  hap('medium');
+  try { await api('/api/account/forget-password', {}); if (S.acct) S.acct.savedPassword = false; toast('Saved password removed'); render(); }
+  catch { toast('Could not remove it. Try again.'); }
+}
+async function disconnectEclass() {
+  hap('medium');
+  try { await api('/api/eclass/disconnect', {}); if (S.acct) S.acct.eclass = { connected: false }; toast('E-class disconnected'); render(); }
+  catch { toast('Could not disconnect. Try again.'); }
+}
+function deleteSheet() {
+  openSheet(`<div class="sh-hero danger"><div class="k">This cannot be undone</div><h3>Delete my account &amp; data</h3><p>Every row the app stores for you is erased: student ID, saved password, e-class sessions, timetable, grades, attendance, assignments, notices, contacts and settings.</p></div>
+    <label class="fld" style="margin-top:16px"><span>Type DELETE to confirm</span><input id="delWord" autocomplete="off" autocapitalize="characters" placeholder="DELETE"></label>
+    <button class="btn danger full" data-act="delaccount" id="delGo" style="margin-top:14px" disabled>Delete everything</button>
+    <p class="note" style="margin-top:10px">Your Telegram account and the bot stay. Only this app's data is deleted. A one-way hash of your student ID is kept to stop password lockout attacks (no personal data).</p>`);
+}
+async function deleteAccount() {
+  const w = ($('#delWord') || {}).value || ''; const b = $('#delGo');
+  if (w !== 'DELETE') { toast('Type DELETE to confirm'); return; }
+  if (b) { b.disabled = true; b.innerHTML = '<span class="spin2"></span>Deleting…'; }
+  try {
+    await api('/api/account/delete', { confirm: 'DELETE' });
+    Sess.clear(); closeSheet(); S.data = null; S.acct = null; S.celebrated = false; hap('ok');
+    showConsent('Your account and data were deleted.');
+  } catch (e) { hap('error'); toast('Delete failed: ' + (e.body && e.body.error || e.message)); if (b) { b.disabled = false; b.textContent = 'Delete everything'; } }
+}
+
+// ---- gate ----
+function gate(why) {
+  $('#nav').style.display = 'none'; S.loading = false;
+  view.innerHTML = `<div class="gate in"><img src="/img/avatar_640.svg" alt=""><h2>Open from<br>@kyungsung_updates_ali_bot</h2><p>${why === 'forbidden' ? 'This app only opens with a valid Telegram session.' : 'This is a student-made mini app. Launch it from the Telegram bot to sign in.'}</p><span class="badge-un">Unofficial app</span></div>`;
+}
+
+// ---- boot ----
+async function boot() {
+  if (!initData && !DEMO) return gate();
+  let me = null;
+  try { me = await api('/api/me'); } catch (e) { if (e.status === 403) return gate(e.why); }
+  S.me = me || {};
+  if (!DEMO) { await Sess.load(); }
+  if (S.me.consent === false || Q.get('tab') === 'consent' || Q.has('consent')) return showConsent();
+  if (Q.get('tab') === 'login') return showLogin(Q.get('why') || '');
+  if (!DEMO && (!Sess.t || S.me.signedIn === false)) { if (Sess.t) Sess.clear(); return showLogin(Sess.t ? 'session expired' : ''); }
+  if (Q.get('tab') === 'connect') { await load(true); return showConnect(); }
+  await load(true);
+  if (Q.get('connect') === 'eclass') showConnect();
+}
 
 // ---------- events ----------
 document.addEventListener('click', async e => {
@@ -687,14 +987,34 @@ document.addEventListener('click', async e => {
   if (t.dataset.open) { hap('medium'); tg && tg.openLink ? tg.openLink(t.dataset.open) : open(t.dataset.open, '_blank', 'noopener'); return; }
   if (t.dataset.alert) { const k = t.dataset.alert; const v = !(S.data.state.alerts[k] !== false); S.data.state.alerts[k] = v; render(); hap('light'); try { S.data.state = (await api('/api/state', { alerts: { [k]: v } })).state; } catch { toast('Save failed'); S.data.state.alerts[k] = !v; render(); } return; }
   const a = t.dataset.act;
+  if (a === 'consentagree') { acceptConsent(); return; }
+  if (a === 'consentnotice') { openSheet(PRIVACY_HTML); return; }
+  if (a === 'keeptoggle') { S.login.keep = !(S.login.keep !== false); t.setAttribute('aria-checked', S.login.keep); const sw = t.querySelector('.sw'); if (sw) sw.classList.toggle('on', S.login.keep); const sm = t.querySelector('.lks small'); if (sm) sm.textContent = S.login.keep ? '30 days. Your password is encrypted so sync can run for you.' : '12 hours. Each sync will ask for your password once.'; hap('sel'); return; }
+  if (a === 'eclassconnect') { closeSheet(); showConnect(); return; }
+  if (a === 'connectstart') { connectStart(); return; }
+  if (a === 'connectotp') { submitConnectOtp(); return; }
+  if (a === 'connectskip') { connectSkip(); return; }
+  if (a === 'connectdone') { connectDone(); return; }
+  if (a === 'ppweye') { const i = $('#ppw'); if (!i) return; const show = i.type === 'password'; i.type = show ? 'text' : 'password'; t.innerHTML = show ? EYE_OFF : EYE; return; }
+  if (a === 'ppwtoggle') { S.ppw.remember = !S.ppw.remember; const sw = $('#ppwSw'); if (sw) sw.classList.toggle('on', S.ppw.remember); hap('sel'); return; }
+  if (a === 'ppwgo') { submitPassword(); return; }
+  if (a === 'forgetpw') { forgetPassword(); return; }
+  if (a === 'eclassreconnect') { showConnect(); return; }
+  if (a === 'eclassdisconnect') { disconnectEclass(); return; }
+  if (a === 'deleteaccount') { deleteSheet(); return; }
+  if (a === 'delaccount') { deleteAccount(); return; }
+  if (a === 'unofficial') { openSheet(`<div class="sh-hero"><div class="k">About this app</div><h3>Unofficial student app</h3><p>${UNOFFICIAL}</p></div><div class="pn" style="padding:8px 2px"><p>Made by Ali, a Kyungsung student, for other students. It is not affiliated with, endorsed by, or supported by Kyungsung University. Campus boards are read publicly; your portal and e-class data comes from your own account.</p></div>`); return; }
   if (a === 'refresh') { hap('medium'); load('force'); }
   if (a === 'syncsheet') syncSheet();
   if (a === 'pause') { const v = !S.data.state.paused; S.data.state.paused = v; render(); hap('medium'); try { S.data.state = (await api('/api/state', { paused: v })).state; toast(v ? 'Notifications paused' : 'Notifications on'); } catch { toast('Save failed'); } render(); }
-  if (a === 'sync') { hap('medium'); try { const r = await api('/api/sync', {}); S.data.state.privateSync = r.privateSync; const hm = t => t ? new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }) : ''; if (r.throttled) { hap('warning'); toast('Too soon — next sync allowed at ' + hm(r.nextAllowedAt || r.privateSync.nextAllowedAt) + ' KST' + (r.eclassConnected === false ? ' (Connect e-class available again shortly)' : '')); } else if (r.skipped) { toast('A sync is already running'); } else if (r.ok === false) { hap('error'); toast(r.privateSync.message || 'Sync failed'); } else { hap('ok'); toast(r.status === 'otp_needed' ? 'Enter your Google Authenticator code for e-class' : r.continue ? 'Portal synced. Loading e-class…' : 'Sync complete'); if (r.continue) runContinue(); } } catch { hap('error'); toast('Sync request failed'); } closeSheet(); render(); }
+  if (a === 'sync') { hap('medium'); try { const r = await api('/api/sync', {}); if (r.status === 'needs_password') { closeSheet(); askPassword('sync'); return; } S.data.state.privateSync = r.privateSync; const hm = t => t ? new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }) : ''; if (r.throttled) { hap('warning'); toast('Too soon — next sync allowed at ' + hm(r.nextAllowedAt || r.privateSync.nextAllowedAt) + ' KST' + (r.eclassConnected === false ? ' (Connect e-class available again shortly)' : '')); } else if (r.skipped) { toast('A sync is already running'); } else if (r.ok === false) { hap('error'); toast(r.privateSync.message || 'Sync failed'); } else { hap('ok'); toast(r.status === 'otp_needed' ? 'Enter your Google Authenticator code for e-class' : r.continue ? 'Portal synced. Loading e-class…' : 'Sync complete'); if (r.continue) runContinue(); } } catch { hap('error'); toast('Sync request failed'); } closeSheet(); render(); }
 });
 document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.getAttribute && e.target.getAttribute('role') === 'button') { e.preventDefault(); e.target.click(); } });
-document.addEventListener('change', e => { if (e.target.id === 'sfile') { const fs = [...e.target.files]; const bad = fs.filter(f => !DOCS.test(f.name) && !/^image\//.test(f.type)); const big = fs.filter(f => f.size > MAXF); S.sm.files = S.sm.files.concat(fs.filter(f => !bad.includes(f))).slice(0, 10); if (bad.length) toast(bad.length + ' file type not allowed'); else if (big.length) toast('A file is over 100 MB'); hap(bad.length || big.length ? 'warning' : 'light'); render(); return; } if (e.target.id === 'sortSel') { hap('sel'); S.sort = e.target.value; render(); } });
-document.addEventListener('input', e => { const sm = e.target.dataset && e.target.dataset.sm; if (sm) { S.sm[sm] = e.target.value; const b = document.querySelector('[data-act=subreview]'); if (b) b.disabled = !(S.sm.files.length || S.sm.text.trim()); return; } const m = e.target.dataset && e.target.dataset.mf; if (m) { S.mail[m] = e.target.value; return; } if (e.target.id === 'q') { S.q = e.target.value; clearTimeout(S.qt); S.qt = setTimeout(render, 140); } });
+document.addEventListener('change', e => { if (e.target.id === 'ckAgree' || e.target.id === 'ckAge') { if (S.consent) S.consent[e.target.id === 'ckAgree' ? 'agree' : 'age'] = e.target.checked; updateConsentBtn(); return; } if (e.target.id === 'sfile') { const fs = [...e.target.files]; const bad = fs.filter(f => !DOCS.test(f.name) && !/^image\//.test(f.type)); const big = fs.filter(f => f.size > MAXF); S.sm.files = S.sm.files.concat(fs.filter(f => !bad.includes(f))).slice(0, 10); if (bad.length) toast(bad.length + ' file type not allowed'); else if (big.length) toast('A file is over 100 MB'); hap(bad.length || big.length ? 'warning' : 'light'); render(); return; } if (e.target.id === 'sortSel') { hap('sel'); S.sort = e.target.value; render(); } });
+document.addEventListener('input', e => { const oi = e.target.dataset && e.target.dataset.otpi;
+  if (oi != null) { const v = (e.target.value || '').replace(/\D/g, '').slice(-1); e.target.value = v; if (v && +oi < 5) { const n = document.querySelector(`[data-otpi="${+oi + 1}"]`); if (n) n.focus(); } return; }
+  if (e.target.id === 'delWord') { const b = $('#delGo'); if (b) b.disabled = e.target.value !== 'DELETE'; return; }
+  const sm = e.target.dataset && e.target.dataset.sm; if (sm) { S.sm[sm] = e.target.value; const b = document.querySelector('[data-act=subreview]'); if (b) b.disabled = !(S.sm.files.length || S.sm.text.trim()); return; } const m = e.target.dataset && e.target.dataset.mf; if (m) { S.mail[m] = e.target.value; return; } if (e.target.id === 'q') { S.q = e.target.value; clearTimeout(S.qt); S.qt = setTimeout(render, 140); } });
 $('#sheetBg').onclick = closeSheet;
 addEventListener('resize', moveNavPill);
 (() => { let y0 = null, d = 0; const p = $('#ptr');
@@ -718,8 +1038,5 @@ if (tg) { tg.ready(); tg.expand(); try { tg.disableVerticalSwipes && tg.disableV
 setInterval(() => { if (!$('#sheet').classList.contains('open') && S.data && document.activeElement.id !== 'q' && !document.hidden) render(); }, 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.data && Date.now() - S.data._v > 5 * 6e4) load(true); });
 window.__ks = { S, render, D };
-if (!initData && !DEMO) gate();
-else if (DEMO && Q.get('tab') === 'login') showLogin(Q.get('why') || '');
-else if (DEMO) load(true);
-else Sess.load().then(t => t ? load(true) : showLogin());
+boot();
 })();

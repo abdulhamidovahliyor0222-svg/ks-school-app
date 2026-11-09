@@ -179,8 +179,10 @@ export async function guardedLogin(env, us, uid, id, pw, { saved = false, jar: u
     if (e instanceof LoginFailed) {
       const fails = g.fails + 1; const ng = { fails, until: now + BACKOFF_MS[Math.min(fails, BACKOFF_MS.length) - 1] };
       await us.put('login:guard', JSON.stringify(ng), { expirationTtl: 7 * 86400 }); await setGuard(env, sid, ng);
-      await us.put('portal:lock', fp);
-      if (saved) { const c = await us.get('cred', 'json'); if (c) await us.put('cred', JSON.stringify({ id: c.id })); } // forget a saved password the portal rejected
+      if (saved) {
+        await us.put('portal:lock', fp); // remember that the saved password is known-bad; never retry it on its own
+        const c = await us.get('cred', 'json'); if (c) await us.put('cred', JSON.stringify({ id: c.id })); // forget the rejected saved password
+      }
       return { rejected: true, guard: ng, sid };
     }
     await portalLogout(jar); e.trail = trail; throw e;
@@ -221,6 +223,9 @@ export async function handleLogin(req, env, uid, origin) {
   const id = String(b.id || '').trim(), pw = String(b.password || ''), keep = !!b.keep;
   if (!/^[A-Za-z0-9]{4,20}$/.test(id) || !pw || pw.length > 128) return json({ ok: false, error: 'invalid', message: 'Enter your student ID and portal password.' }, 400);
   if (await us.get('login:busy')) return json({ ok: false, error: 'busy', message: 'A sign-in is already running.' }, 409);
+  // Check the lockout guard BEFORE any portal request: a blocked attempt must never touch the portal at all.
+  const sid0 = await sidHash(env, id); const g0 = await guardState(env, us, sid0);
+  if (g0.until > Date.now()) return json(blockedResp(g0), 429);
   await us.put('login:busy', '1', { expirationTtl: 90 });
   try {
     const old = await us.get('portal:jar', 'json'); if (old) { await portalLogout(new Jar(old, 3)); await us.delete('portal:jar'); }
@@ -228,7 +233,7 @@ export async function handleLogin(req, env, uid, origin) {
     try { L = await guardedLogin(env, us, uid, id, pw); }
     catch (e) { await debugPut(env, us, uid, 'login', { at: new Date().toISOString(), error: String(e.message).slice(0, 200), trail: e.trail || [] }); return json({ ok: false, error: 'portal_unavailable', message: portalReason(e.message) }, 502); }
     if (L.blocked) return json(blockedResp(L.guard), 429);
-    if (L.rejected) return json({ ...blockedResp(L.guard), error: 'wrong', message: REJECT_MSG }, 401);
+    if (L.rejected) return json({ ...blockedResp(L.guard), error: 'wrong', message: REJECT_MSG, attemptsLeft: Math.max(0, 5 - L.guard.fails) }, 401);
     // signed in: bind this student ID to this Telegram user only
     const prevUid = await uidForSid(env, L.sid);
     if (prevUid && String(prevUid) !== String(uid)) await wipeUser(env, prevUid);
@@ -357,11 +362,15 @@ export async function eclassConnect(env, us, uid, origin, { password = '' } = {}
   const st = await getState(us); const ps = st.privateSync; const now = Date.now();
   if (ps.status === 'otp_needed' && Date.parse(ps.otpExpiresAt || 0) > now && await us.get('eclass:pending')) return { ok: true, status: 'otp_needed', otpExpiresAt: ps.otpExpiresAt };
   if (await us.get('eclass:flow')) return { ok: true, status: 'eclass_loading', continue: true };
+  // If there is no reusable portal session, a password is required. Ask for it before starting the 2-minute connect window,
+  // so a student typing the password on the prompt is not immediately throttled.
+  const pj0 = await us.get('portal:jar', 'json');
+  if (!pj0 && !password && !cred.pw) return { ok: false, status: 'needs_password' };
   const last = +(await us.get('eclass:connectAt') || 0);
   if (now - last < 120e3) return { ok: false, throttled: true, retryAt: new Date(last + 120e3).toISOString() };
   await us.put('eclass:connectAt', String(now), { expirationTtl: 600 });
   let s = null, jar = null;
-  const pj = await us.get('portal:jar', 'json');
+  const pj = pj0;
   if (pj) { jar = new Jar(pj, 45); try { s = await eclassStart(jar); } catch { await portalLogout(jar); await us.delete('portal:jar'); s = null; } }
   if (!s) {
     const pw = password || cred.pw; if (!pw) return { ok: false, status: 'needs_password' };
