@@ -5,7 +5,7 @@ import { makeD1, makeKV } from './d1mock.mjs';
 import crypto from 'node:crypto';
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
 const BOT = '999:TESTBOT';
-const env = { DB: makeD1(), KV: makeKV(), BOT_TOKEN: BOT, SESSION_SECRET: 'e2e-secret', CRED_KEY: Buffer.from('e'.repeat(32)).toString('base64'), ASSETS: { fetch: () => new Response('asset') }, AI: { run: async () => ({ response: 'x' }) } };
+const env = { DB: makeD1(), KV: makeKV(), BOT_TOKEN: BOT, SESSION_SECRET: 'e2e-session-secret', SID_HASH_KEY: 'e2e-sid-hash-key', PW_FP_KEY: 'e2e-pw-fp-key-long', CRED_KEY: Buffer.from('e'.repeat(32)).toString('base64'), ASSETS: { fetch: () => new Response('asset') }, AI: { run: async () => ({ response: 'x' }) } };
 const UID = '8001', ID = 'a202300009', PW = 'e2e-pass';
 let fetches = 0;
 const H = (b, s = 200, h = {}) => new Response(b, { status: s, headers: { 'content-type': 'text/html; charset=utf-8', ...h } });

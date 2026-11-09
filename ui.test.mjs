@@ -20,6 +20,37 @@ ok(!/password|otp|secret|token/i.test(src.replace(/\/\/.*/g, '')), 'logic.js con
 if (ctx.__L.score) ok(typeof ctx.__L.score(10, 3) === 'number', 'score() returns a number');
 if (ctx.__L.gpa) ok(ctx.__L.gpa([{ score: 'A+', credits: '3' }]) >= 0, 'gpa() handles a graded course');
 
+
+// ---------- static checks: design tokens, contrast, a11y, sizes ----------
+console.log('\nstatic: tokens + a11y');
+const htmlSrc = fs.readFileSync('public/index.html', 'utf8');
+const cssSrc = fs.readFileSync('public/app.css', 'utf8');
+const tokSrc = fs.readFileSync('public/tokens.css', 'utf8');
+const appSrc = fs.readFileSync('public/app.js', 'utf8');
+ok(!/maximum-scale/.test(htmlSrc), 'viewport allows pinch-zoom (no maximum-scale)');
+ok(/href="\/tokens\.css/.test(htmlSrc), 'the design token theme is loaded before app.css');
+ok(/id="sr"[^>]*aria-live="polite"/.test(htmlSrc), 'a dedicated status region is announced');
+ok(!/id="view"[^>]*aria-live/.test(htmlSrc), 'the whole view is not one aria-live region');
+ok(/aria-labelledby="sheetTitle"/.test(htmlSrc) && /id="sheet"[^>]*tabindex="-1"/.test(htmlSrc), 'the sheet is a labelled, focusable dialog');
+ok(!/wght@[^"']*900/.test(htmlSrc), 'the unused 900 font weight is not requested');
+ok(/--color-accent-mint-text:#007A5C/i.test(tokSrc), 'audited mint text #007A5C is in the theme');
+ok(/--color-warning:#9A5C00/i.test(tokSrc) && /--color-success:#0A7F58/i.test(tokSrc), 'audited warning/success values are in the theme');
+ok(/--color-danger:#C21E43/i.test(tokSrc) && /--color-info:#2459D6/i.test(tokSrc), 'audited danger/info values are in the theme');
+ok(/--color-brand-pink-strong:#C92A74/i.test(tokSrc) && /--gradient-brand:[^;]*pink-strong/.test(tokSrc), 'brand gradient ends on the audited #C92A74');
+ok(!/#7B3FE4|#FF5FA2|#FF5C7A|rgba\(123,63,228/i.test(cssSrc), 'app.css uses tokens instead of brand hex/rgba literals');
+ok(/button:focus-visible/.test(cssSrc), 'every button gets a visible focus ring');
+ok(/\.ko,\[lang="ko"\]\{[^}]*keep-all/.test(cssSrc), 'Korean originals use the Korean font stack and keep-all');
+ok(!/transition:all/.test(cssSrc), 'no transition:all (explicit properties only)');
+ok(!/font-size:(9|10|10\.5)px/.test(cssSrc), 'no text smaller than 11px');
+ok(/\.act\{[^}]*height:44px/.test(cssSrc) && /\.iconbtn\{[^}]*height:44px/.test(cssSrc), 'action + icon buttons are 44px tap targets');
+ok(/\.calh button\{[^}]*height:44px/.test(cssSrc) && /\.seg button\{[^}]*height:44px/.test(cssSrc) && /\.chip\{[^}]*height:44px/.test(cssSrc), 'calendar, segmented and chip controls are 44px');
+ok(/\(first \|\| \$\('#sheet'\)\)\.focus/.test(appSrc), 'opening a sheet moves focus into it');
+ok(/back\.focus\(\{ preventScroll: true \}\)/.test(appSrc), 'closing a sheet returns focus to the opener');
+ok(/key === 'Escape'/.test(appSrc), 'Escape closes the sheet');
+ok(/lang="ko"/.test(appSrc), 'Korean originals are marked lang="ko"');
+ok(/only when <b>Stay signed in<\/b> is on/.test(appSrc), 'sign-in footer says where the password goes and when it is saved');
+ok(/j\.hard/.test(appSrc), 'the sign-in screen handles the hard-stop response');
+
 // ---------- browser ----------
 const findChrome = () => {
   let cached = [];

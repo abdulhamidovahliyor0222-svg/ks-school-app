@@ -5,6 +5,16 @@ export const DICT = { '출석': 'Present', '지각': 'Late', '조퇴': 'Left ear
 const HAN = /[\uAC00-\uD7A3]/;
 export const hasKo = s => HAN.test(String(s || ''));
 async function h(s) { const b = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(s)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); }
+// Cache hashes for the Korean strings an item carries (used to forget a user's private text from tr_cache on delete).
+export async function trHashes(list) {
+  const out = [];
+  for (const it of list || []) {
+    if (!it) continue;
+    const strings = [...FIELDS.map(f => it[f]), ...Object.values(it.ko || {})];
+    for (const s of strings) if (typeof s === 'string' && hasKo(s)) out.push(await h(s.trim()));
+  }
+  return out;
+}
 const memo = new Map();
 async function cacheGet(env, key) {
   if (memo.has(key)) return memo.get(key);
@@ -65,12 +75,32 @@ async function llm(env, s) {
 // ---- LG K-EXAONE 2.5 (OpenAI-compatible). Key = EXAONE_API_KEY Worker secret; never logged or returned. Free tier: ~1 req/s.
 const EXAONE_URL = 'https://api.exaone.ai/v1/chat/completions', EXAONE_MODEL = 'k-exaone_v2.5', EX_BATCH = 12, EX_GAP_MS = 1050;
 let exLast = 0, exDownUntil = 0;
+// The free tier allows ~1 request/second per KEY, not per isolate. A short KV lease makes parallel isolates (different
+// students, different colos) queue behind each other instead of each thinking it is alone. Best effort by design.
+const EX_LEASE = 'tr:ex:lease';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function paceShared(env) {
+  const local = exLast + EX_GAP_MS - Date.now();
+  if (local > 0) await sleep(Math.min(local, EX_GAP_MS * 2));
+  if (env.KV) {
+    try {
+      for (let i = 0; i < 3; i++) {
+        const lease = +(await env.KV.get(EX_LEASE) || 0);
+        const gap = lease + EX_GAP_MS - Date.now();
+        if (gap <= 0) break;
+        await sleep(Math.min(gap, EX_GAP_MS));
+      }
+      await env.KV.put(EX_LEASE, String(Date.now() + EX_GAP_MS), { expirationTtl: 60 });
+    } catch { }
+  }
+  exLast = Date.now();
+}
 const EX_SYS = 'You translate Korean text from Kyungsung University (Busan, Korea) portals for international students. Translate each string in the JSON array into natural, concise English. Keep course codes, numbers, dates, times, room numbers and URLs unchanged; romanize Korean personal names (e.g. 김민수 -> Kim Min-su). Use these glossary terms: ' + GLOSS + '. Reply with ONLY a JSON array of English strings, same length and order as the input.';
 export async function exaoneBatch(env, arr) {
   if (!env.EXAONE_API_KEY || !arr.length) return null;
   const exp = Date.parse(env.EXAONE_KEY_EXPIRES || '2026-12-06T00:00:00+09:00'); if (isFinite(exp) && Date.now() > exp) return null;
   if (Date.now() < exDownUntil) return null;
-  const wait = exLast + EX_GAP_MS - Date.now(); if (wait > 0) await new Promise(r => setTimeout(r, wait)); exLast = Date.now();
+  await paceShared(env);
   try {
     const r = await fetch(EXAONE_URL, { method: 'POST', signal: AbortSignal.timeout(25000), headers: { authorization: 'Bearer ' + env.EXAONE_API_KEY, 'content-type': 'application/json' },
       body: JSON.stringify({ model: EXAONE_MODEL, messages: [{ role: 'system', content: EX_SYS }, { role: 'user', content: JSON.stringify(arr.map(s => s.slice(0, 1500))) }], max_tokens: 600 + 220 * arr.length, reasoning_effort: 'low', temperature: 0.1, stream: false }) });

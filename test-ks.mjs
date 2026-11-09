@@ -28,7 +28,7 @@ ok(decodeBody(new Uint8Array([0xbf, 0xf9]), 'text/html; charset=euc-kr') === 'ì›
 
 // ---- mocked portal + e-class ----
 const env = {
-  DB: makeD1(), KV: makeKV(), CRED_KEY: Buffer.from('c'.repeat(32)).toString('base64'), SESSION_SECRET: 'sess',
+  DB: makeD1(), KV: makeKV(), CRED_KEY: Buffer.from('c'.repeat(32)).toString('base64'), SESSION_SECRET: 'sess-for-tests', SID_HASH_KEY: 'sid-hash-key-for-tests', PW_FP_KEY: 'pw-fp-key-for-tests',
   AI: { run: async () => ({ response: 'translated' }) }, APP_ORIGIN: 'https://x.dev',
 };
 const UID = '5001', ID = 'a202300001', PW = 'pw';

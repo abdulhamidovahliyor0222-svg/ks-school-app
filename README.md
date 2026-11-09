@@ -1,6 +1,24 @@
 # ks-school-app: backend API notes (for the UI)
 
-The Worker logs into the Kyungsung portal itself, using the `KS_PORTAL_PASSWORD` secret. n8n only orchestrates.
+Every student signs in with their own Kyungsung account; the Worker stores each user's data under their verified Telegram id. n8n only orchestrates public boards.
+
+## Secrets (multi-user)
+Set with `wrangler secret put <NAME>`. `/health` reports which are present, never their values.
+
+| Secret | Purpose |
+|---|---|
+| `BOT_TOKEN` | Telegram bot token; also verifies `initData` |
+| `CRED_KEY` | Base64 32-byte AES-256-GCM key for saved passwords, e-class sessions, the session flow and grades (`items:portal`) |
+| `CRED_KEY_OLD` | Previous `CRED_KEY` while rotating; rows carrying its key id still open and are re-sealed |
+| `SESSION_SECRET` | Signs app session tokens. Required — there is no `BOT_TOKEN` fallback: sign-in fails closed (503) without it |
+| `SID_HASH_KEY` | HMAC key for the student-ID hash used by the login guard (the raw ID is never stored) |
+| `PW_FP_KEY` | HMAC key for the saved-password fingerprint (the password itself is never stored in this row) |
+| `PUSH_TOKEN` / `PRIVATE_PUSH_TOKEN` | Machine endpoints; the private token also reveals owner-only error detail |
+| `EXAONE_API_KEY` | Optional Korean→English translation |
+
+Rotating `CRED_KEY`: set `CRED_KEY_OLD` to the current value, set the new `CRED_KEY`, deploy. Rows are re-sealed with the new key as they are read; remove `CRED_KEY_OLD` afterwards. A row that cannot be opened is logged with its key name, masked user id and reason (never its content) and the account is marked `needs_password`, so the student is asked again instead of losing data silently.
+
+Lockout: 15 minutes after the first wrong password, 1 hour after the second, and a hard stop after the third (no portal request at all, app-wide for that student ID). Clear it for one student with `POST /admin/reset-login` and `{"sid":"…"}` plus the operator token. Accounts idle for six months are erased by the daily cron.
 Mini-app calls send the header `x-init-data: Telegram.WebApp.initData`.
 
 ## Private sync

@@ -1,7 +1,7 @@
 import w, { verifyInitData } from './worker.js';
 import crypto from 'node:crypto';
 const kv = new Map(); const KV = { get: async (k, t) => { const v = kv.get(k); return v == null ? null : t === 'json' ? JSON.parse(v) : v; }, put: async (k, v) => kv.set(k, v) };
-const BOT = '123:TESTTOKEN', env = { KV, BOT_TOKEN: BOT, ALLOWED_USER_ID: '42', PUSH_TOKEN: 'p'.repeat(40), PRIVATE_PUSH_TOKEN: 'q'.repeat(40), ASSETS: { fetch: () => new Response('asset') }, KS_PORTAL_ID: 'a2023690634', KS_PORTAL_PASSWORD: 'Corr3ct-Horse!' };
+const BOT = '123:TESTTOKEN', env = { KV, BOT_TOKEN: BOT, ALLOWED_USER_ID: '42', PUSH_TOKEN: 'p'.repeat(40), PRIVATE_PUSH_TOKEN: 'q'.repeat(40), ASSETS: { fetch: () => new Response('asset') }, KS_PORTAL_ID: 'a202300000', KS_PORTAL_PASSWORD: 'Corr3ct-Horse!' };
 const sent = []; globalThis.fetch = async (u, o) => { sent.push([String(u), o && o.body]); return new Response(JSON.stringify({ ok: true })); };
 function mkInit(id, age = 0) { const p = new URLSearchParams({ auth_date: String(Math.floor(Date.now() / 1000) - age), query_id: 'x', user: JSON.stringify({ id, first_name: 'Ali' }) }); const dcs = [...p.entries()].sort().map(([k, v]) => k + '=' + v).join('\n'); const sec = crypto.createHmac('sha256', 'WebAppData').update(BOT).digest(); p.set('hash', crypto.createHmac('sha256', sec).update(dcs).digest('hex')); return p.toString(); }
 const call = (path, { m = 'GET', h = {}, b } = {}) => w.fetch(new Request('https://x.dev' + path, { method: m, headers: h, body: b ? JSON.stringify(b) : undefined }), env, { waitUntil: () => {} }).then(async r => [r.status, await r.json().catch(() => null)]);
@@ -12,7 +12,7 @@ ok((await call('/api/feed', { h: { 'x-init-data': mkInit(7) } }))[1].why === 'no
 ok((await call('/api/feed', { h: { 'x-init-data': mkInit(42, 90000) } }))[1].why === 'expired', 'expired rejected');
 ok((await call('/api/feed', { h: { 'x-init-data': mkInit(42).replace('Ali', 'Bob') } }))[1].why === 'bad signature', 'tampered rejected');
 ok((await call('/api/feed', { h: IA }))[0] === 401, 'valid initData without session -> 401');
-{ const lr = await call('/api/login', { m: 'POST', h: IA, b: { id: 'a2023690634', password: 'Corr3ct-Horse!' } }); ok(lr[0] === 200 && /^v1\./.test(lr[1].token), 'login ok'); A['x-session'] = lr[1].token; }
+{ const lr = await call('/api/login', { m: 'POST', h: IA, b: { id: 'a202300000', password: 'Corr3ct-Horse!' } }); ok(lr[0] === 200 && /^v1\./.test(lr[1].token), 'login ok'); A['x-session'] = lr[1].token; }
 const SAVED_PW = env.KS_PORTAL_PASSWORD; delete env.KS_PORTAL_PASSWORD; // legacy tests below expect no portal password
 ok((await call('/api/feed', { h: A }))[0] === 200, 'valid initData + session ok');
 ok((await call('/push', { m: 'POST', b: { items: [] } }))[0] === 401, 'push needs token');
@@ -65,20 +65,20 @@ r = await call('/api/feed', { h: A }); ok(r[1].items.portal.some(i => i.email ==
   env.KS_PORTAL_PASSWORD = SAVED_PW;
   const PW = 'Corr3ct-Horse!', L = (b, h = IA) => call('/api/login', { m: 'POST', h, b });
   const raw = async (b) => { const r = await w.fetch(new Request('https://x.dev/api/login', { method: 'POST', headers: IA, body: JSON.stringify(b) }), env, { waitUntil() {} }); return r.text(); };
-  ok((await L({ id: 'a2023690634', password: PW }, {}))[0] === 403, 'login requires initData');
-  ok((await L({ id: 'a2023690634', password: PW }, { 'x-init-data': mkInit(7) }))[0] === 403, 'login rejects other telegram user');
-  const t12 = (await L({ id: 'A2023690634 ', password: PW }))[1]; const t30 = (await L({ id: 'a2023690634', password: PW, keep: true }))[1];
+  ok((await L({ id: 'a202300000', password: PW }, {}))[0] === 403, 'login requires initData');
+  ok((await L({ id: 'a202300000', password: PW }, { 'x-init-data': mkInit(7) }))[0] === 403, 'login rejects other telegram user');
+  const t12 = (await L({ id: 'a202300000 ', password: PW }))[1]; const t30 = (await L({ id: 'a202300000', password: PW, keep: true }))[1];
   const d12 = Date.parse(t12.exp) - Date.now(), d30 = Date.parse(t30.exp) - Date.now();
   ok(d12 > 11.9 * 36e5 && d12 <= 12 * 36e5 && d30 > 29.9 * 864e5 && d30 <= 30 * 864e5, '12h vs 30d session expiry');
-  let body = await raw({ id: 'a2023690634', password: PW }); ok(!body.includes(PW), 'password never echoed (success)');
-  body = await raw({ id: 'a2023690634', password: 'wrong-pw-xyz' }); ok(!body.includes('wrong-pw-xyz') && !body.includes(PW) && JSON.parse(body).left === 4, 'wrong password -> 401, not echoed, 4 left');
+  let body = await raw({ id: 'a202300000', password: PW }); ok(!body.includes(PW), 'password never echoed (success)');
+  body = await raw({ id: 'a202300000', password: 'wrong-pw-xyz' }); ok(!body.includes('wrong-pw-xyz') && !body.includes(PW) && JSON.parse(body).left === 4, 'wrong password -> 401, not echoed, 4 left');
   ok((await L({ id: 'someoneelse', password: PW }))[0] === 401, 'wrong id rejected');
-  ok((await L({ id: 'a2023690634', password: PW.slice(0, -1) }))[0] === 401, 'prefix password rejected');
-  ok((await L({ id: 'a2023690634', password: '' }))[0] === 401, 'empty password rejected');
-  const r5 = await L({ id: 'a2023690634', password: 'nope' }); ok(r5[0] === 429 && r5[1].error === 'locked' && r5[1].retryInSec === 900, '5th failure -> 15 min lockout');
-  ok((await L({ id: 'a2023690634', password: PW }))[0] === 429, 'locked even with right password');
+  ok((await L({ id: 'a202300000', password: PW.slice(0, -1) }))[0] === 401, 'prefix password rejected');
+  ok((await L({ id: 'a202300000', password: '' }))[0] === 401, 'empty password rejected');
+  const r5 = await L({ id: 'a202300000', password: 'nope' }); ok(r5[0] === 429 && r5[1].error === 'locked' && r5[1].retryInSec === 900, '5th failure -> 15 min lockout');
+  ok((await L({ id: 'a202300000', password: PW }))[0] === 429, 'locked even with right password');
   const f = JSON.parse(kv.get('auth:fail')); f.until = Date.now() - 1; kv.set('auth:fail', JSON.stringify(f));
-  ok((await L({ id: 'a2023690634', password: PW }))[0] === 200, 'login works after cooldown');
+  ok((await L({ id: 'a202300000', password: PW }))[0] === 200, 'login works after cooldown');
   ok(!kv.has('pw') && ![...kv.values()].some(v => String(v).includes(PW)), 'password not stored in KV');
   const S = t30.token, H = s => ({ ...IA, 'x-session': s });
   ok((await call('/api/feed', { h: H(S) }))[0] === 200, 'session works on feed');
