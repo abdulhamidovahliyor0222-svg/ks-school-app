@@ -2,3 +2,7 @@ node_modules/
 .dev.vars
 .wrangler/
 fixtures/
+
+# local-only caches and test screenshots
+.cache/
+shots/

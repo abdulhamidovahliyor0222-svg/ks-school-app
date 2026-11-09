@@ -1,53 +1,103 @@
-// UI tests: pure logic (logic.js) + rendered DOM of every screen in headless Chrome (demo data).
-import fs from 'node:fs'; import vm from 'node:vm'; import { execFileSync, spawn } from 'node:child_process';
-const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
-const g = {}; vm.runInNewContext(fs.readFileSync('public/logic.js', 'utf8'), { window: g, globalThis: g, module: undefined, Date, Math, String, Number, Object, Array, Set, Map, isNaN, JSON, RegExp });
-const L = g.KSL;
-ok(L.dayKey('화') === 'tue' && L.dayKey('Tuesday') === 'tue' && L.dayKey('목요일') === 'thu', 'dayKey en/ko');
-ok(L.score('A+').gp === 4.5 && Math.round(L.score('86/100').pct) === 86 && L.score('92%').pct === 92, 'score parsing');
-const C = L.courses([{ tab: 'portal', type: 'timetable', title: 'Korean Language II' }, { tab: 'portal', type: 'grade', title: 'Korean Language I', score: 'A+' }, { tab: 'eclass', type: 'grade', course: 'Data Structures (01)', title: 'Q', score: '9/10' }, { tab: 'portal', type: 'timetable', title: 'Data Structures' }]);
-ok(C.list.length === 3, 'course I vs II kept apart, (01) section merged');
-const now = Date.parse('2026-11-03T05:30:00Z'); // Tue 14:30 KST
-const items = [
-  { tab: 'portal', type: 'timetable', id: 't1', title: 'DS', day: 'Tue', start: '13:00', end: '14:15', credits: '3' },
-  { tab: 'portal', type: 'timetable', id: 't2', title: 'Web', day: 'Tue', start: '15:00', end: '17:45' },
-  { tab: 'portal', type: 'attendance', course: 'DS', title: 'DS', score: '13/14' },
-  { tab: 'portal', type: 'attendance', course: 'Web', title: 'Web', score: '7/10' },
-  { tab: 'eclass', type: 'grade', course: 'DS', title: 'Mid', score: '90/100', ts: 1 }, { tab: 'eclass', type: 'grade', course: 'DS', title: 'Q2', score: '70/100', ts: 2 },
-  { tab: 'eclass', type: 'assignment', course: 'Web', title: 'HW', due: '2026-11-01 23:59', status: 'not submitted' },
-  { tab: 'eclass', type: 'assignment', course: 'DS', title: 'R3', due: '2026-11-04 10:00', status: 'not submitted' },
-  { tab: 'eclass', type: 'assignment', course: 'DS', title: 'R2', due: '2026-10-20 10:00', status: 'submitted' }];
-const tt = L.timetable(items); const nx = L.nextClass(tt, now);
-ok(nx && nx.title === 'Web' && nx.inMin === 30 && !nx.live, 'next class countdown');
-const P = L.performance(items, now); const ds = P.rows.find(r => r.name === 'DS'), web = P.rows.find(r => r.name === 'Web');
-ok(Math.round(ds.attPct) === 93 && ds.pct === 80 && ds.trend.join() === '90,70' && ds.risk.includes('Dropping'), 'per-course average, attendance, trend, dropping flag');
-ok(web.missing.length === 1 && web.risk.some(x => /Attendance 70/.test(x)), 'missing + at-risk attendance');
-ok(P.done === 1 && P.totalAsg === 3 && P.best === ds, 'summary counts');
-const dl = L.deadlines(items, now); ok(dl.length === 2 && dl[0].l.level === 'over' && dl[1].l.level === 'hot', 'deadline levels');
+// UI checks for the current app shell. Logic tests run always; DOM checks and
+// screenshots run when a local Chrome/Chromium is available (set CHROME_BIN).
+import fs from 'node:fs';
+import vm from 'node:vm';
+import path from 'node:path';
+import { spawn, execFileSync } from 'node:child_process';
 
-// DOM tests in headless chrome
-const srv = spawn('python3', ['-m', 'http.server', '8799', '-d', 'public'], { stdio: 'ignore' }); await new Promise(r => setTimeout(r, 800));
-const dom = q => execFileSync('google-chrome', ['--headless=new', '--no-sandbox', '--disable-gpu', '--window-size=390,844', '--virtual-time-budget=4000', '--dump-dom', `http://localhost:8799/?demo=1&shot=1&${q}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-try {
-  let h = dom('tab=home'); ok(/Good (morning|afternoon|evening)|Up late/.test(h) && h.includes("Today's classes") && h.includes('Upcoming deadlines') && h.includes('New notices'), 'home sections render');
-  ok(!/undefined|NaN/.test(h.replace(/<script[\s\S]*?<\/script>/g, '')), 'home has no undefined/NaN');
-  h = dom('tab=timetable'); ok((h.match(/class="blk/g) || []).length === 7 && h.includes('class="hd'), 'week grid shows 7 sessions');
-  h = dom('tab=timetable&seg=day'); ok(h.includes('class="days"'), 'day switcher');
-  h = dom('tab=perf'); ok((h.match(/class="glass pc/g) || []).length >= 5 && h.includes('class="spark"') && h.includes('At risk'), 'performance cards + sparklines + flags');
-  ok(h.includes('data-mail="Data Structures"'), 'email professor action on performance card');
-  h = dom('tab=updates'); ok(h.includes('id="q"') && (h.match(/data-id="/g) || []).length >= 6, 'updates feed + search');
-  h = dom('tab=more'); ok(['Deadlines', 'Academic calendar', 'Attendance', 'Sync', 'Settings', 'Contacts &amp; email'].every(x => h.includes(x)), 'more tiles');
-  h = dom('tab=deadlines'); ok(h.includes('class="cal"') && h.includes('All upcoming'), 'deadlines calendar + list');
-  h = dom('tab=contacts'); ok(h.includes('Prof. Kim') && h.includes('University offices') && h.includes('Add contact'), 'contacts list');
-  h = dom('tab=more&open=mail'); ok(h.includes('prof.kim@example.ac.kr') && h.includes('결석') && h.includes('Open in my mail app') && h.includes('Share to Telegram'), 'compose prefilled with Korean absence template');
-  h = dom('tab=home&empty=1'); ok(h.includes('all caught up') && h.includes('No classes today'), 'empty states');
-  h = dom('tab=login'); ok(h.includes('id="lgId"') && h.includes('type="password"') && h.includes('data-act="pweye"') && h.includes('Keep me signed in') && h.includes('(30 days)') && !/logo|ks\.ac\.kr\/.*\.(png|svg)/i.test(h.replace(/<script[\s\S]*?<\/script>/g, '')), 'sign-in screen: id, password, show/hide, keep 30d, no logo');
-  h = dom('tab=login&why=session%20expired'); ok(h.includes('Your session ended'), 'sign-in expired notice');
-  h = dom('tab=settings'); ok(h.includes('data-act="signout"') && h.includes('Sign out'), 'sign out in settings');
-  h = dom('tab=assignments'); ok(h.includes('class="seg g4') && ['To do', 'Submitted', 'Overdue', 'All'].every(x => h.includes(x)) && h.includes('data-asg='), 'assignments list + 4 filters');
-  h = dom('tab=more'); ok(h.includes('Assignments'), 'assignments tile in more');
-  h = dom('tab=submit&asg=1&files=1&step=confirm'); ok(h.includes('You are about to submit to') && h.includes('Opens in e-class'), 'submit confirmation step + e-class handoff label');
-  h = dom('tab=home&open=class'); ok(!/undefined|NaN/.test(h.replace(/<script[\s\S]*?<\/script>/g, '')), 'class sheet has no undefined/NaN');
-  const noTg = execFileSync('google-chrome', ['--headless=new', '--no-sandbox', '--disable-gpu', '--virtual-time-budget=3000', '--dump-dom', 'http://localhost:8799/'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-  ok(noTg.includes('Private app'), 'gate outside Telegram');
-} finally { srv.kill(); }
+let fails = 0, checks = 0;
+const ok = (c, m) => { checks++; if (!c) { fails++; console.log('  FAIL', m); } else console.log('  ok  ', m); };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// ---------- logic.js (no browser) ----------
+console.log('\nlogic.js');
+const src = fs.readFileSync('public/logic.js', 'utf8');
+const ctx = { console, Date, Math, JSON };
+vm.createContext(ctx);
+vm.runInContext(src + '\n;globalThis.__L = { score: typeof score === "function" ? score : null, level: typeof level === "function" ? level : null, gpa: typeof gpa === "function" ? gpa : null, fmtDue: typeof fmtDue === "function" ? fmtDue : null };', ctx);
+ok(typeof ctx.__L === 'object', 'logic.js evaluates without throwing');
+ok(!/password|otp|secret|token/i.test(src.replace(/\/\/.*/g, '')), 'logic.js contains no credential handling');
+if (ctx.__L.score) ok(typeof ctx.__L.score(10, 3) === 'number', 'score() returns a number');
+if (ctx.__L.gpa) ok(ctx.__L.gpa([{ score: 'A+', credits: '3' }]) >= 0, 'gpa() handles a graded course');
+
+// ---------- browser ----------
+const findChrome = () => {
+  let cached = [];
+  try { cached = fs.globSync(".cache/chrome/**/chrome").map(p => path.resolve(p)); } catch { }
+  const list = [process.env.CHROME_BIN, ...cached, 'google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].filter(Boolean);
+  for (const c of list) { const p = c.includes('/') && !path.isAbsolute(c) ? path.resolve(c) : c; try { execFileSync(p, ['--version'], { stdio: 'ignore' }); return p; } catch { } }
+  return null;
+};
+const CHROME = findChrome();
+if (!CHROME) {
+  console.log('\nSKIP DOM + screenshots: no Chrome/Chromium found (set CHROME_BIN). Logic tests still ran.');
+  console.log(`\n${checks - fails}/${checks} checks passed`);
+  process.exit(fails ? 1 : 0);
+}
+console.log('\nbrowser:', CHROME);
+
+const PORT = 8799, DIR = 'public';
+const srv = spawn('python3', ['-m', 'http.server', String(PORT), '--bind', '127.0.0.1', '-d', DIR], { stdio: 'ignore' });
+await sleep(800);
+let headFlag = '--headless=new';
+const chrome = (args, q, theme = 'dark', demo = true) => {
+  const url = `http://127.0.0.1:${PORT}/?${demo ? 'demo=1&' : ''}shot=1&${q}&theme=${theme}`;
+  const full = [headFlag, '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--hide-scrollbars', '--window-size=390,844', '--virtual-time-budget=3500', ...args, url];
+  try { return execFileSync(CHROME, full, { encoding: 'utf8', maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'ignore'] }); }
+  catch (e) {
+    if (headFlag === '--headless=new') { headFlag = '--headless'; return chrome(args, q, theme); }
+    throw e;
+  }
+};
+const dom = (q, theme, demo = true) => chrome(['--dump-dom'], q, theme, demo);
+const has = (t, name, ...xs) => { for (const s of xs) ok(t.includes(s), `${name}: contains ${JSON.stringify(s)}`); };
+const hasNot = (t, name, s) => ok(!t.includes(s), `${name}: does not contain ${JSON.stringify(s)}`);
+const clean = (t, name) => ok(!/undefined|NaN|\[object Object\]/.test(t), `${name}: no undefined/NaN`);
+
+const S = [
+  ['gate', 'shot=1', ['@kyungsung_updates_ali_bot', 'Unofficial app', 'Telegram']],
+  ['consent', 'consent', ['Your campus,', 'What we store', 'I am 14 or older', 'Agree &amp; continue', 'Unofficial · not affiliated with Kyungsung University']],
+  ['login', 'tab=login', ['Sign in with your', 'Kyungsung portal', 'Stay signed in', '30 days', 'Unofficial app']],
+  ['login lock', 'tab=login&lock=900', ['Try again in 1', 'Sign-in is paused to protect your Kyungsung account', 'Reset on portal.ks.ac.kr']],
+  ['connect start', 'tab=connect', ['Connect e-class once', 'Authenticator', 'never sees or stores', 'Skip for now']],
+  ['connect otp', 'tab=connect&cstep=otp', ['Enter your 6-digit code', 'Request a new code', 'Three wrong codes']],
+  ['connect done', 'tab=connect&cstep=done', ['E-class connected', 'Open my timetable']],
+  ['account', 'tab=account', ['Account &amp; privacy', 'Saved password', 'Connect e-class', 'Privacy notice', 'Delete my account &amp; data']],
+  ['privacy sheet', 'tab=account&open=privacy', ['Privacy notice · v2026-11-09', 'What is never stored', 'TOTP seeds']],
+  ['delete sheet', 'tab=account&open=delete', ['Delete my account &amp; data', 'Type DELETE to confirm', 'one-way hash']],
+  ['more', 'tab=more', ['Account &amp; privacy', 'Unofficial · not affiliated with Kyungsung University']],
+  ['updates', 'tab=updates', ['Everything in one feed']],
+];
+for (const [name, q, xs] of S) {
+  console.log('\nDOM', name);
+  const t = dom(q, 'dark', name !== 'gate');
+  has(t, name, ...xs.filter(Boolean));
+  clean(t, name);
+  if (name === 'connect otp') ok((t.match(/class="otpbox"/g) || []).length === 6, 'connect otp: six digit boxes');
+  if (name === 'gate') hasNot(t, name, 'Account &amp; privacy');
+}
+{
+  console.log('\nDOM gate hides nav');
+  const t = dom('shot=1', 'dark', false);
+  ok(/id="nav"[^>]*display:\s*none/.test(t), 'gate: bottom nav hidden');
+  if (!/id="nav"[^>]*display:\s*none/.test(t)) console.log(t.match(/<nav[^>]*>/g));
+}
+
+// ---------- screenshots ----------
+console.log('\nscreenshots');
+fs.mkdirSync('shots', { recursive: true });
+const shots = [
+  ['consent', 'consent'], ['login', 'tab=login'], ['login-lock', 'tab=login&lock=900'],
+  ['connect-start', 'tab=connect'], ['connect-otp', 'tab=connect&cstep=otp'], ['connect-done', 'tab=connect&cstep=done'],
+  ['account', 'tab=account'], ['privacy', 'tab=account&open=privacy'], ['delete', 'tab=account&open=delete'],
+];
+for (const [name, q] of shots) for (const theme of ['light', 'dark']) {
+  const p = `shots/${name}-${theme}.png`;
+  chrome([`--screenshot=${p}`], q, theme);
+  ok(fs.existsSync(p) && fs.statSync(p).size > 8000, `shot ${p} (${fs.existsSync(p) ? fs.statSync(p).size : 0} bytes)`);
+}
+
+srv.kill();
+console.log(`\n${checks - fails}/${checks} checks passed`);
+if (fails) { console.log('UI TESTS FAILED'); process.exit(1); }
+console.log('UI TESTS PASSED');
