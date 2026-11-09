@@ -1,0 +1,130 @@
+// Pure data logic for the KS School mini app (no DOM). Shared by app.js and tests.
+(function (g) {
+'use strict';
+const PALETTE = ['#7B61FF', '#00C2A8', '#FF7A59', '#3B9BFF', '#F25FC4', '#F4B400', '#22C55E', '#FF5F7E', '#8B5CF6', '#14B8A6'];
+const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+const KDAY = { '월': 'mon', '화': 'tue', '수': 'wed', '목': 'thu', '금': 'fri', '토': 'sat', '일': 'sun' };
+const LETTER = { 'A+': 4.5, 'A0': 4.0, 'A': 4.0, 'A-': 3.7, 'B+': 3.5, 'B0': 3.0, 'B': 3.0, 'B-': 2.7, 'C+': 2.5, 'C0': 2.0, 'C': 2.0, 'C-': 1.7, 'D+': 1.5, 'D0': 1.0, 'D': 1.0, 'F': 0 };
+const LETTER_PCT = { 4.5: 97, 4.0: 92, 3.7: 89, 3.5: 87, 3.0: 82, 2.7: 79, 2.5: 77, 2.0: 72, 1.7: 69, 1.5: 67, 1.0: 62, 0: 40 };
+
+const parseDate = s => { if (!s) return null; if (s instanceof Date) return s; let x = String(s).trim().replace(/\./g, '-').replace(/-\s*$/, '').replace(/\s+/, 'T'); if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(x)) x += 'T23:59'; x = x.replace(/^(\d{4})-(\d)-/, '$1-0$2-').replace(/-(\d)T/, '-0$1T').replace(/-(\d)$/, '-0$1'); if (!/[zZ]|[+-]\d\d:?\d\d$/.test(x)) x += '+09:00'; const d = new Date(x); return isNaN(d) ? null : d; };
+const dayKey = v => { const s = String(v || '').trim().toLowerCase(); if (!s) return ''; for (const k in KDAY) if (s.includes(k)) return KDAY[k]; const d = DAYS.find(d => s.startsWith(d)); return d || ''; };
+const kstNow = (now = Date.now()) => { const d = new Date(now + 9 * 36e5); return { day: DAYS[(d.getUTCDay() + 6) % 7], mins: d.getUTCHours() * 60 + d.getUTCMinutes(), date: d.toISOString().slice(0, 10) }; };
+const toMin = t => { const m = /(\d{1,2})[:시.](\d{2})?/.exec(String(t || '')); return m ? (+m[1]) * 60 + (+(m[2] || 0)) : null; };
+const same = (a, b) => { if (a === b) return true; if (a.length < 4 || b.length < 4) return false; const [s1, l1] = a.length < b.length ? [a, b] : [b, a]; if (!l1.includes(s1)) return false; const rest = l1.replace(s1, ''); return !/^[ivx0-9]+$/.test(rest) && !/^[ivx0-9]/.test(rest); };
+const norm = s => { const t = String(s || '').toLowerCase(); const k = x => x.replace(/[^a-z0-9가-힣]/g, ''); const base = k(t.replace(/\(.*?\)|\[.*?\]/g, ''));
+  // "MOOC(Career Preparation in English)": the real name is inside the brackets, so keep it when the outside is just a short prefix
+  return base.length < 6 && /\(.+\)/.test(t) ? k(t) : base; };
+
+function courseName(it) { return it.course || (['timetable', 'grade', 'attendance'].includes(it.type) && it.tab === 'portal' ? it.title : '') || ''; }
+
+// Map every course name variant to one canonical key + colour.
+function courses(items) {
+  const names = [];
+  const add = n => { n = String(n || '').trim(); if (n && !names.some(x => norm(x) === norm(n))) names.push(n); };
+  items.filter(i => i.type === 'timetable').forEach(i => add(courseName(i)));
+  items.forEach(i => add(courseName(i)));
+  const canon = [];
+  for (const n of names) { const k = norm(n); if (!k) continue; const hit = canon.find(c => same(c.k, k)); if (!hit) canon.push({ k, name: n }); }
+  canon.forEach((c, i) => (c.color = PALETTE[i % PALETTE.length]));
+  const find = n => { const k = norm(n); if (!k) return null; return canon.find(c => c.k === k) || canon.find(c => same(c.k, k)) || null; };
+  return { list: canon, find, color: n => (find(n) || { color: '#8C87B8' }).color };
+}
+
+function timetable(items) {
+  return items.filter(i => i.type === 'timetable').map(i => ({ ...i, name: courseName(i), dk: dayKey(i.day), s: toMin(i.start), e: toMin(i.end) }))
+    .filter(i => i.dk).sort((a, b) => DAYS.indexOf(a.dk) - DAYS.indexOf(b.dk) || (a.s ?? 0) - (b.s ?? 0));
+}
+function nextClass(tt, now = Date.now()) {
+  const n = kstNow(now); const di = DAYS.indexOf(n.day);
+  for (let off = 0; off < 7; off++) {
+    const dk = DAYS[(di + off) % 7];
+    for (const c of tt.filter(c => c.dk === dk)) {
+      if (off === 0 && c.e != null && c.e <= n.mins) continue;
+      const live = off === 0 && c.s != null && c.s <= n.mins;
+      const inMin = off * 1440 + (c.s ?? 0) - n.mins;
+      return { ...c, live, inMin, off };
+    }
+  }
+  return null;
+}
+
+// Score parsing -> percentage (0-100) or letter grade points.
+function score(v) {
+  const s = String(v == null ? '' : v).trim(); if (!s) return null;
+  const L = s.toUpperCase().replace(/\s/g, ''); if (L in LETTER) return { letter: L, gp: LETTER[L], pct: LETTER_PCT[LETTER[L]] };
+  if (/^P(ASS)?$/i.test(s)) return { letter: 'P', pct: null };
+  let m = /(-?\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/.exec(s); if (m && +m[2] > 0) return { pct: Math.max(0, Math.min(100, +m[1] / +m[2] * 100)), raw: s };
+  m = /(-?\d+(?:\.\d+)?)\s*%/.exec(s); if (m) return { pct: Math.max(0, Math.min(100, +m[1])), raw: s };
+  m = /^(-?\d+(?:\.\d+)?)$/.exec(s); if (m && +m[1] <= 100) return { pct: +m[1], raw: s };
+  return null;
+}
+const attCounts = st => { const m = /present\s*(\d+)\D+late\s*(\d+)\D+early\s*(\d+)\D+absent\s*(\d+)/i.exec(String(st || '')); if (!m) return null; const [p, l, e, a] = m.slice(1).map(Number); return { present: p, late: l, early: e, absent: a, total: p + l + e + a }; };
+const attVal = st => { const s = String(st || '').toLowerCase(); if (/결석|absent|결/.test(s) && !/출석/.test(s)) return 0; if (/지각|late|조퇴|early/.test(s)) return 0.5; if (/출석|present|attend|ok|인정|excused/.test(s)) return 1; return null; };
+const submitted = it => /submit|제출|완료|done|graded|채점|turned/i.test(String(it.status || '')) && !/미제출|not|un/i.test(String(it.status || ''));
+
+function performance(items, now = Date.now()) {
+  const C = courses(items); const map = new Map();
+  // Current term = latest YYYY-N seen on timetable/attendance; older portal grades are transcript, "GPA YYYY-N" rows are term GPAs.
+  const TERM = /^(\d{4})-(\d)$/; const terms = items.filter(i => ['attendance', 'timetable'].includes(i.type) && TERM.test(i.date || '')).map(i => i.date).sort();
+  const term = terms.at(-1) || null; const gpaHist = [], transcript = [];
+  const get = n => { const c = C.find(n); if (!c) return null; if (!map.has(c.k)) map.set(c.k, { key: c.k, name: c.name, color: c.color, grades: [], att: [], asg: [], total: null, credits: null, attPct: null }); return map.get(c.k); };
+  for (const it of items) {
+    if (it.type === 'grade' && it.tab === 'portal' && (it.label === 'term' || /^GPA\s*\d{4}-\d$/i.test(it.title || ''))) { const g = parseFloat(it.score); if (!isNaN(g)) gpaHist.push({ term: it.date || String(it.title).replace(/^GPA\s*/i, ''), gpa: g, credits: +it.credits || 0 }); continue; }
+    if (it.type === 'grade' && it.tab === 'portal' && TERM.test(it.date || '') && term && it.date < term) { transcript.push({ term: it.date, title: it.title, score: it.score, credits: +it.credits || 0, sc: score(it.score) }); continue; }
+    const n = courseName(it); const r = get(n); if (!r) continue;
+    if (it.type === 'timetable') { r.tt = 1; if (it.credits) r.credits = +it.credits || r.credits; if (it.professor) r.professor = it.professor; }
+    else if (it.type === 'grade') {
+      const sc = score(it.score);
+      const courseLevel = it.tab === 'portal' && (!it.course || norm(it.title) === norm(it.course) || /total|final grade|총점|성적/i.test(it.title));
+      if (courseLevel && sc) { r.total = { ...sc, label: it.score }; if (it.credits) r.credits = +it.credits || r.credits; }
+      else r.grades.push({ title: it.title, score: it.score, sc, ts: it.ts, date: it.date || it.due });
+    } else if (it.type === 'attendance') {
+      if (it.credits && !r.credits) r.credits = +it.credits || null; if (it.professor && !r.professor && !it.ko) r.professor = it.professor;
+      const cnt = attCounts(it.status);
+      if (cnt) { r.attCnt = cnt; r.attPct = cnt.total ? cnt.present / cnt.total * 100 : null; r.att.push({ title: it.title, status: it.status, v: null, date: it.date }); continue; }
+      const sc = score(it.score) || (/%|\//.test(it.status || '') ? score(it.status) : null);
+      if (sc && sc.pct != null && (it.tab === 'portal' || /total|rate|출석률/i.test(it.title))) r.attPct = sc.pct;
+      r.att.push({ title: it.title, status: it.status || it.score || '', v: attVal(it.status), date: it.date });
+    } else if (it.type === 'assignment') {
+      const d = parseDate(it.due); const sub = submitted(it);
+      r.asg.push({ title: it.title, due: it.due, status: it.status || '', sub, missing: !sub && d && d < now, open: !sub && d && d >= now });
+    }
+  }
+  const rows = [...map.values()].filter(r => r.grades.length || r.att.length || r.asg.length || r.total || r.credits || r.tt).map(r => {
+    const vals = r.att.map(a => a.v).filter(v => v != null);
+    if (r.attPct == null && vals.length) r.attPct = vals.reduce((a, b) => a + b, 0) / vals.length * 100;
+    const pcts = r.grades.filter(g => g.sc && g.sc.pct != null);
+    r.itemAvg = pcts.length ? pcts.reduce((a, g) => a + g.sc.pct, 0) / pcts.length : null;
+    r.pct = r.total && r.total.pct != null ? r.total.pct : r.itemAvg;
+    r.trend = pcts.slice().sort((a, b) => (a.ts || 0) - (b.ts || 0)).map(g => g.sc.pct);
+    r.done = r.asg.filter(a => a.sub).length; r.missing = r.asg.filter(a => a.missing);
+    r.risk = [];
+    if (r.attPct != null && r.attPct < 80) r.risk.push('Attendance ' + Math.round(r.attPct) + '%');
+    if (r.missing.length) r.risk.push(r.missing.length + ' missing');
+    if (r.pct != null && r.pct < 70) r.risk.push('Low score');
+    if (r.trend.length >= 2 && r.trend.at(-1) < r.trend.at(-2) - 10) r.risk.push('Dropping');
+    return r;
+  });
+  const gpaRows = rows.filter(r => r.total && r.total.gp != null);
+  const cr = gpaRows.reduce((a, r) => a + (r.credits || 3), 0);
+  gpaHist.sort((a, b) => a.term < b.term ? -1 : 1);
+  const hc = gpaHist.reduce((a, g) => a + (g.credits || 0), 0);
+  const cum = gpaHist.length ? (hc ? gpaHist.reduce((a, g) => a + g.gpa * g.credits, 0) / hc : gpaHist.reduce((a, g) => a + g.gpa, 0) / gpaHist.length) : null;
+  const gpa = gpaRows.length ? gpaRows.reduce((a, r) => a + r.total.gp * (r.credits || 3), 0) / cr : cum;
+  const scored = rows.filter(r => r.pct != null);
+  const avg = scored.length ? scored.reduce((a, r) => a + r.pct, 0) / scored.length : null;
+  const att = rows.filter(r => r.attPct != null); const cnts = rows.filter(r => r.attCnt); const cT = cnts.reduce((a, r) => a + r.attCnt.total, 0);
+  const attAvg = cT ? cnts.reduce((a, r) => a + r.attCnt.present, 0) / cT * 100 : att.length ? att.reduce((a, r) => a + r.attPct, 0) / att.length : null;
+  const sorted = scored.slice().sort((a, b) => b.pct - a.pct);
+  const asgAll = rows.flatMap(r => r.asg);
+  return { rows, gpa, avg, attAvg, best: sorted[0] || null, weakest: sorted.length > 1 ? sorted.at(-1) : null, atRisk: rows.filter(r => r.risk.length), done: asgAll.filter(a => a.sub).length, totalAsg: asgAll.length, term, gpaHist, cumGpa: cum, transcript, earned: hc };
+}
+
+function left(due, now = Date.now()) { const d = parseDate(due); if (!d) return null; const ms = d - now; const a = Math.abs(ms); const days = Math.floor(a / 864e5), hrs = Math.floor(a % 864e5 / 36e5), mins = Math.floor(a % 36e5 / 6e4); return { ms, d, txt: ms < 0 ? 'Overdue' : days ? `${days}d ${hrs}h` : hrs ? `${hrs}h ${mins}m` : `${mins}m`, level: ms < 0 ? 'over' : ms < 864e5 ? 'hot' : ms < 3 * 864e5 ? 'warm' : 'cool' }; }
+function deadlines(items, now = Date.now()) { return items.filter(i => i.type === 'assignment' && i.due && !submitted(i)).map(i => ({ ...i, l: left(i.due, now) })).filter(i => i.l).sort((a, b) => a.l.d - b.l.d); }
+
+const api = { PALETTE, DAYS, parseDate, dayKey, kstNow, toMin, norm, courses, timetable, nextClass, score, attVal, attCounts, submitted, performance, left, deadlines, courseName };
+if (typeof module !== 'undefined' && module.exports) module.exports = api;
+g.KSL = api;
+})(typeof window !== 'undefined' ? window : globalThis);
