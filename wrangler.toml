@@ -20,7 +20,7 @@ id = "26069e8260fd4bbea67ec5aa73083978"
 [[d1_databases]]
 binding = "DB"
 database_name = "ks-school-users"
-database_id = "REPLACE_WITH_D1_ID"
+database_id = "470e6dce-615b-4404-9f75-57bc0b44ac6c"
 migrations_dir = "migrations"
 
 [vars]
