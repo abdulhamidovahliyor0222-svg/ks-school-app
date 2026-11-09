@@ -19,7 +19,7 @@ const hp = nextHop({ status: 200, text: readFileSync(new URL('./test-fixture-xns
 ok(hp && hp.url.startsWith('https://econtents.ks.ac.kr/index.php?module=xn_sso2013&act=procXn_sso2013LoginGateway') && hp.url.includes('callback_url='), 'xn-sso login.php → SSO gateway hop');
 
 // keep-alive is per user and only touches the saved e-class jar
-const env2 = { DB: makeD1(), KV: makeKV(), CRED_KEY: Buffer.from('c'.repeat(32)).toString('base64'), SESSION_SECRET: 's', BOT_TOKEN: '1:t', AI: { run: async () => ({ response: 'x' }) } };
+const env2 = { DB: makeD1(), KV: makeKV(), CRED_KEY: Buffer.from('c'.repeat(32)).toString('base64'), SESSION_SECRET: 'sess-for-tests', BOT_TOKEN: '1:t', AI: { run: async () => ({ response: 'x' }) } };
 const us = new UserStore(env2, '7001');
 await us.put('eclass:jar', JSON.stringify([{ n: '_normandy_session', v: 'old', d: 'canvas.ks.ac.kr', p: '/' }]), { expirationTtl: 3600 });
 const of = globalThis.fetch; let sent = 0;

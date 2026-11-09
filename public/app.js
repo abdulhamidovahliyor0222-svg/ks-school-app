@@ -19,7 +19,7 @@ if (Q.get('tab') === 'privacy') { S.view = 'more'; S.sub = 'account'; }
 
 const esc = t => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const hap = (k = 'light') => { try { const H = tg.HapticFeedback; k === 'ok' ? H.notificationOccurred('success') : k === 'error' || k === 'warning' ? H.notificationOccurred(k) : k === 'sel' ? H.selectionChanged() : H.impactOccurred(k); } catch {} };
-const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2200); };
+const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('show'); const sr = $('#sr'); if (sr) sr.textContent = m; clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2200); };
 const ago = iso => { if (!iso) return 'never'; const d = typeof iso === 'number' ? new Date(iso) : (L.parseDate(iso) || new Date(iso)); if (isNaN(d)) return String(iso); const m = Math.round((Date.now() - d) / 6e4); if (m < 1) return 'just now'; if (m < 60) return m + 'm ago'; const h = Math.round(m / 60); if (h < 24) return h + 'h ago'; return Math.round(h / 24) + 'd ago'; };
 const fmtMin = m => m == null ? '' : String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
 const fmtDue = d => d.toLocaleString('en-GB', { timeZone: 'Asia/Seoul', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -455,7 +455,7 @@ const backHero = (t, sub, art, to, label) => hero({ kick: `<button class="link b
 function asgBody(it) { // translated description with "Show original" toggle
   const ko = it.ko || {}; const orig = S.asgOrig && (ko.desc || ko.title);
   const title = orig && ko.title ? ko.title : it.title, desc = orig && ko.desc ? ko.desc : it.desc;
-  return { title, desc, toggle: ko.desc || ko.title ? `<button class="act" data-act="asgorig">${orig ? 'Show translation' : 'Show original'}</button>` : '' };
+  return { title, desc, ko: !!orig, toggle: ko.desc || ko.title ? `<button class="act" data-act="asgorig">${orig ? 'Show translation' : 'Show original'}</button>` : '' };
 }
 Object.assign(SUBS_EXTRA, {
   assignments() {
@@ -482,10 +482,10 @@ Object.assign(SUBS_EXTRA, {
       : !l ? '' : l.ms < 0 ? `<div class="cdown one"><div class="st overc"><b>Overdue</b><small>Due ${esc(fmtDue(l.d))} · ${esc(L.left(it.due) && ago(l.d.toISOString()))}</small></div></div>`
       : `<div class="cdown" id="acd">${(l.ms < 864e5 ? [[Math.floor(l.ms / 36e5), 'hours'], [Math.floor(l.ms % 36e5 / 6e4), 'min'], [Math.floor(l.ms % 6e4 / 1e3), 'sec']] : [[Math.floor(l.ms / 864e5), 'days'], [Math.floor(l.ms % 864e5 / 36e5), 'hours'], [Math.floor(l.ms % 36e5 / 6e4), 'min']]).map(([v, u]) => `<div class="st ${l.level}c"><b>${v}</b><small>${u}</small></div>`).join('')}</div>`;
     const pts = it.points || it.pointsPossible || it.points_possible;
-    const h = hero({ kick: `<button class="link back" data-back="assignments">‹ Assignments</button>`, title: `<span class="ah">${esc(b.title)}</span>`, sub: `<span class="cdot" style="background:${a.color}"></span>${esc(it.course || 'E-class')}`, art: 'icon_eclass_256.svg' });
+    const h = hero({ kick: `<button class="link back" data-back="assignments">‹ Assignments</button>`, title: `<span class="ah ${b.ko ? 'ko' : ''}" lang="${b.ko ? 'ko' : 'en'}">${esc(b.title)}</span>`, sub: `<span class="cdot" style="background:${a.color}"></span>${esc(it.course || 'E-class')}`, art: 'icon_eclass_256.svg' });
     return h + `<div class="wrap"><section class="sec"><div class="stpill ${lv}">${esc(tx)}</div>${cd}</section>
       <section class="sec"><div class="glass pad in">${kv('Due', l ? esc(fmtDue(l.d)) + ' KST' : '<span class="na">No due date</span>')}${kv('Points', pts ? esc(pts) : it.score ? esc(it.score) : '<span class="na">Not listed</span>')}${kv('Status', `<span class="badge ${lv}">${esc(a.sub ? 'Submitted' : a.over ? 'Not submitted · overdue' : 'Not submitted')}</span>`)}${kv('Course', esc(it.course || '—'))}</div></section>
-      <section class="sec">${secH('Description', null)}<div class="glass pad in">${b.desc ? `<div class="desc" style="margin:0">${esc(b.desc)}</div>` : '<p class="muted">No description in e-class.</p>'}${b.toggle ? `<div style="margin-top:12px">${b.toggle}</div>` : ''}</div></section>
+      <section class="sec">${secH('Description', null)}<div class="glass pad in">${b.desc ? `<div class="desc ${b.ko ? 'ko' : ''}" lang="${b.ko ? 'ko' : 'en'}" style="margin:0">${esc(b.desc)}</div>` : '<p class="muted">No description in e-class.</p>'}${b.toggle ? `<div style="margin-top:12px">${b.toggle}</div>` : ''}</div></section>
       <section class="sec"><div class="btnrow">${a.sub ? '' : `<button class="btn" data-sub="submit">${I.clip}Submit</button>`}${it.url ? `<button class="btn ghost" data-open="${esc(it.url)}">${I.ext}Open in e-class</button>` : ''}<button class="btn ghost" data-mail="${esc(it.course || '')}">${I.mail}Ask</button></div></section></div>`;
   },
   submit() {
@@ -521,8 +521,25 @@ async function subGo() {
 }
 
 // ---------- sheets ----------
-function openSheet(html) { $('#sheetBody').innerHTML = html; $('#sheet').classList.add('open'); $('#sheetBg').classList.add('open'); animateRings($('#sheet')); hap('light'); if (tg && tg.BackButton) tg.BackButton.show(); }
-const closeSheet = () => { $('#sheet').classList.remove('open'); $('#sheetBg').classList.remove('open'); clearInterval(openSheet.t); updateBack(); };
+let sheetReturn = null;
+const FOCUSABLE = 'button:not([disabled]),[href],input:not([disabled]),select,textarea,summary,[tabindex]:not([tabindex="-1"])';
+function openSheet(html) {
+  if (!sheetReturn) sheetReturn = document.activeElement;
+  const body = $('#sheetBody'); body.innerHTML = html;
+  const h = body.querySelector('h3'); if (h && !h.id) h.id = 'sheetTitle';
+  $('#sheet').setAttribute('aria-labelledby', h ? h.id : 'sheetTitle');
+  $('#sheet').classList.add('open'); $('#sheetBg').classList.add('open');
+  animateRings($('#sheet')); hap('light'); if (tg && tg.BackButton) tg.BackButton.show();
+  // move focus into the sheet so keyboard and screen-reader users land inside the dialog
+  requestAnimationFrame(() => { const first = body.querySelector(FOCUSABLE); try { (first || $('#sheet')).focus({ preventScroll: true }); } catch { } });
+}
+const closeSheet = () => {
+  const wasOpen = $('#sheet').classList.contains('open');
+  $('#sheet').classList.remove('open'); $('#sheetBg').classList.remove('open');
+  clearInterval(openSheet.t); updateBack();
+  // ...and return it to whatever opened the sheet
+  if (wasOpen) { const back = sheetReturn; sheetReturn = null; if (back && typeof back.focus === 'function' && document.contains(back)) { try { back.focus({ preventScroll: true }); } catch { } } }
+};
 function findItem(key) { const [tab, id] = key.split('::'); return (all()[tab] || []).find(i => i.id === id); }
 function itemSheet(it) {
   const l = it.due ? L.left(it.due) : null; const col = it.course ? D().C.color(it.course) : '#7B3FE4';
@@ -530,7 +547,7 @@ function itemSheet(it) {
   const cd = l => l.ms < 0 ? `<div style="grid-column:span 3"><b style="color:var(--red)">Overdue</b><small>${esc(l.txt)}</small></div>` : (() => { const a = l.ms; return `<div><b>${Math.floor(a / 864e5)}</b><small>days</small></div><div><b>${Math.floor(a % 864e5 / 36e5)}</b><small>hours</small></div><div><b>${Math.floor(a % 36e5 / 6e4)}</b><small>min</small></div>`; })();
   openSheet(`<div class="sh-hero" style="--c:${col}"><div class="k">${esc(LABEL[it.tab])}${it.type && it.type !== 'notice' ? ' · ' + esc(it.type) : ''}</div><h3>${esc(it.title)}</h3>${it.course || it.label ? `<p>${esc(it.course || it.label)}</p>` : ''}</div>
     ${l ? `<div class="cdown" id="cd">${cd(l)}</div>` : ''}<div class="kvs">${kv('Due', l ? fmtDue(l.d) : '')}${kv('Score', it.score)}${kv('Status', it.status)}${kv('Date', it.date)}${kv('Professor', it.professor)}${kv('Credits', it.credits)}</div>
-    ${it.desc ? `<div class="desc">${esc(it.desc)}</div>` : ''}${it.ko ? `<details class="desc" style="margin-top:12px"><summary>Show original (Korean)</summary>${Object.values(it.ko).map(v => `<div>${esc(v)}</div>`).join('')}</details>` : ''}${it.url ? `<button class="btn full" style="margin-top:20px" data-open="${esc(it.url)}">Open original ↗</button>` : ''}`);
+    ${it.desc ? `<div class="desc">${esc(it.desc)}</div>` : ''}${it.ko ? `<details class="desc" style="margin-top:12px"><summary>Show original (Korean)</summary>${Object.values(it.ko).map(v => `<div lang="ko" class="ko">${esc(v)}</div>`).join('')}</details>` : ''}${it.url ? `<button class="btn full" style="margin-top:20px" data-open="${esc(it.url)}">Open original ↗</button>` : ''}`);
   if (l && l.ms > 0) openSheet.t = setInterval(() => { const n = L.left(it.due), e = $('#cd'); if (e && n) e.innerHTML = cd(n); }, 30000);
 }
 function statTiles(r, col) {
@@ -637,7 +654,7 @@ const PRIVACY_HTML = `<div class="sh-hero" style="--c:#7B3FE4"><div class="k">Pr
     <h4>What is stored</h4><p>Your student ID. Your portal password <b>only when “Stay signed in” is on</b>, and then encrypted with AES-256-GCM. Your e-class session cookies, also encrypted. The timetable, grades, attendance, assignments, announcements, notices and contacts you sync, plus your settings.</p>
     <h4>What is never stored</h4><p>Google Authenticator secrets, TOTP seeds or generated codes. The app only sends the 6-digit code you type once, to finish a sign-in. Passwords and codes are never written to logs.</p>
     <h4>Why</h4><p>To show your own school data in English and send alerts about your own courses and deadlines.</p>
-    <h4>Where</h4><p>Cloudflare (Workers and D1) stores the data. Course and notice text may be sent to the translation provider (LG EXAONE or Cloudflare Workers AI) — never your student ID, password or cookies.</p>
+    <h4>Where</h4><p>Cloudflare (Workers and D1) stores the data. Course and notice text may be sent to the translation provider (LG EXAONE or Cloudflare Workers AI) — never your student ID, password or cookies. The app loads the Inter and Noto Sans KR fonts from Google Fonts, so Google receives your IP address when a page opens; the fonts are not used to identify you.</p>
     <h4>Your controls</h4><p>Sign out, forget your saved password, or delete everything from More → Account &amp; privacy, or with <b>/delete</b> in the bot. Deletion removes every row the app keeps for you. A one-way hash (HMAC) of your student ID is kept only to stop password lockout attacks; it contains no personal data.</p>
     <h4>Contact</h4><p>Ali, the student who made this app, through @kyungsung_updates_ali_bot.</p>
   </div>`;
@@ -694,9 +711,9 @@ function showLogin(why, msg) {
       <div class="lg-steps" id="lgSteps" aria-live="polite">${['Connecting', 'Signing in', 'Loading timetable & grades', 'Done'].map((s, i) => `<div class="lgs" data-step="${i}"><i></i><span>${s}</span></div>`).join('')}</div>
       <div class="lg-err" id="lgErr" role="alert" aria-live="assertive"></div>
       <button class="btn full lg-go" id="lgGo" type="submit">Sign in</button>
-      <p class="lg-policy">Kyungsung locks an account after 5 wrong passwords. After every wrong try this app pauses sign-in — 15 minutes, then 1 hour, then 24 hours — so guesses can never use up your 5 tries. <button type="button" class="link" data-open="https://portal.ks.ac.kr/user/login.do">Reset on portal.ks.ac.kr ↗</button></p>
+      <p class="lg-policy">Kyungsung locks an account after 5 wrong passwords. This app stops after 3: sign-in pauses for 15 minutes after the first wrong try, 1 hour after the second, and stops completely after the third, so guesses can never use up your 5 tries. <button type="button" class="link" data-open="https://portal.ks.ac.kr/user/login.do">Reset on portal.ks.ac.kr ↗</button></p>
     </form>
-    <p class="lg-foot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Your password goes only to your own Kyungsung portal. It is never shown, logged or kept on this device.</p></div>`;
+    <p class="lg-foot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span>Your password is sent only to the Kyungsung portal. It is saved, encrypted, only when <b>Stay signed in</b> is on — never shown, logged or kept on this device.</span></p></div>`;
   const f = $('#lgForm'); f.addEventListener('submit', e => { e.preventDefault(); doLogin(); });
   if (S.login.lockUntil > Date.now()) lockTick();
   setTimeout(() => { const i = $(S.login.id ? '#lgPw' : '#lgId'); if (i && !Q.has('shot')) i.focus(); }, 350);
@@ -732,6 +749,11 @@ async function doLogin() {
     pwEl.value = ''; hap('error'); b.disabled = false; b.textContent = 'Sign in';
     const j = e.body || {};
     if (e.status === 428 || j.error === 'consent_required') { showConsent('Please read and accept the privacy notice first.'); return; }
+    if (j.hard) {
+      er.textContent = j.message || 'Three wrong passwords were tried for this student ID, so sign-in is stopped until it is reset.';
+      $('#lgForm').classList.remove('shake'); void $('#lgForm').offsetWidth; $('#lgForm').classList.add('shake'); return;
+    }
+    if (j.error === 'sid_limit') { er.textContent = j.message || 'Too many different student IDs today. Try again tomorrow.'; return; }
     if (e.status === 429 || j.error === 'locked') { S.login.lockUntil = Date.parse(j.retryAt) || Date.now() + 15 * 6e4; lockTick(); return; }
     if (j.error === 'wrong') {
       S.login.lockUntil = Date.parse(j.retryAt) || 0;
@@ -906,7 +928,7 @@ async function disconnectEclass() {
   catch { toast('Could not disconnect. Try again.'); }
 }
 function deleteSheet() {
-  openSheet(`<div class="sh-hero danger"><div class="k">This cannot be undone</div><h3>Delete my account &amp; data</h3><p>Every row the app stores for you is erased: student ID, saved password, e-class sessions, timetable, grades, attendance, assignments, notices, contacts and settings.</p></div>
+  openSheet(`<div class="sh-hero danger"><div class="k">This cannot be undone</div><h3>Delete my account &amp; data</h3><p>Every row the app stores for you is erased: student ID, saved password, e-class sessions, timetable, grades, attendance, assignments, notices, contacts and settings. For your safety, deletion only works within 10 minutes of opening the app from Telegram.</p></div>
     <label class="fld" style="margin-top:16px"><span>Type DELETE to confirm</span><input id="delWord" autocomplete="off" autocapitalize="characters" placeholder="DELETE"></label>
     <button class="btn danger full" data-act="delaccount" id="delGo" style="margin-top:14px" disabled>Delete everything</button>
     <p class="note" style="margin-top:10px">Your Telegram account and the bot stay. Only this app's data is deleted. A one-way hash of your student ID is kept to stop password lockout attacks (no personal data).</p>`);
@@ -919,7 +941,7 @@ async function deleteAccount() {
     await api('/api/account/delete', { confirm: 'DELETE' });
     Sess.clear(); closeSheet(); S.data = null; S.acct = null; S.celebrated = false; hap('ok');
     showConsent('Your account and data were deleted.');
-  } catch (e) { hap('error'); toast('Delete failed: ' + (e.body && e.body.error || e.message)); if (b) { b.disabled = false; b.textContent = 'Delete everything'; } }
+  } catch (e) { hap('error'); const j = e.body || {}; toast(j.error === 'stale' ? 'Reopen the app from Telegram, then delete within 10 minutes.' : 'Delete failed. Try again.'); if (b) { b.disabled = false; b.textContent = 'Delete everything'; } }
 }
 
 // ---- gate ----
@@ -1016,6 +1038,7 @@ document.addEventListener('input', e => { const oi = e.target.dataset && e.targe
   if (e.target.id === 'delWord') { const b = $('#delGo'); if (b) b.disabled = e.target.value !== 'DELETE'; return; }
   const sm = e.target.dataset && e.target.dataset.sm; if (sm) { S.sm[sm] = e.target.value; const b = document.querySelector('[data-act=subreview]'); if (b) b.disabled = !(S.sm.files.length || S.sm.text.trim()); return; } const m = e.target.dataset && e.target.dataset.mf; if (m) { S.mail[m] = e.target.value; return; } if (e.target.id === 'q') { S.q = e.target.value; clearTimeout(S.qt); S.qt = setTimeout(render, 140); } });
 $('#sheetBg').onclick = closeSheet;
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#sheet').classList.contains('open')) { e.preventDefault(); closeSheet(); } });
 addEventListener('resize', moveNavPill);
 (() => { let y0 = null, d = 0; const p = $('#ptr');
   addEventListener('touchstart', e => { y0 = scrollY <= 0 && !$('#sheet').classList.contains('open') ? e.touches[0].clientY : null; }, { passive: true });

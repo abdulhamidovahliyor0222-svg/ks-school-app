@@ -1,15 +1,18 @@
 // Per-user storage. Every read/write is scoped to ONE verified Telegram user id; there is no API to reach another user's rows.
 // Backend: D1 (env.DB, production) or KV with a "u:<uid>:" prefix (fallback / unit tests). Same interface as a KV namespace.
-import { seal, open } from './vault.js';
+import { seal, openBox } from './vault.js';
 const UID_RE = /^[1-9]\d{0,19}$/;
-// rows holding credentials or live session cookies are sealed with AES-GCM (vault.js) before they reach storage
-export const SEALED = new Set(['cred', 'eclass:jar', 'portal:jar', 'eclass:pending', 'eclass:flow']);
+// Rows holding credentials, live session cookies or grades are sealed with AES-GCM (vault.js) before they reach storage.
+export const SEALED = new Set(['cred', 'eclass:jar', 'portal:jar', 'eclass:pending', 'eclass:flow', 'items:portal']);
 export const validUid = uid => UID_RE.test(String(uid));
+const maskUid = uid => '…' + String(uid).slice(-3);
+const TOUCH_EVERY_MS = 3600e3; // last_seen_at is refreshed at most once an hour
 
 export class UserStore {
   constructor(env, uid) {
     if (!validUid(uid)) throw new Error('invalid user id');
     this.uid = String(uid); this.env = env; this.db = env.DB || null; this.kv = env.KV; this.cache = new Map(); this.q = 0;
+    this.broken = new Set(); // sealed rows that could not be opened (e.g. after a key change); surfaced, never silent
   }
   pk(k) { return 'u:' + this.uid + ':' + k; }
   async get(k, type) {
@@ -18,22 +21,42 @@ export class UserStore {
     else {
       if (this.db) { this.q++; const r = await this.db.prepare('SELECT v, exp FROM user_kv WHERE uid = ?1 AND k = ?2').bind(this.uid, k).first(); raw = r && (!r.exp || r.exp > Date.now()) ? r.v : null; }
       else raw = await this.kv.get(this.pk(k));
-      if (raw != null && SEALED.has(k)) { let box = null; try { box = JSON.parse(raw); } catch {} const o = await open(this.env, this.uid, box); raw = o == null ? null : o.s; }
+      if (raw != null && SEALED.has(k)) raw = await this.unseal(k, raw);
       this.cache.set(k, raw);
     }
     if (raw == null) return null;
     if (type === 'json') { try { return JSON.parse(raw); } catch { return null; } }
     return raw;
   }
+  // Opens one sealed row. A decrypt failure is logged (non-secret: key name, row name, masked uid) and the row is
+  // reported through this.broken so the API can ask for the password again instead of pretending nothing is saved.
+  async unseal(k, raw) {
+    let box = null; try { box = JSON.parse(raw); } catch { }
+    if (!box || typeof box !== 'object' || !box.ct) return raw; // row written before sealing: readable, sealed on the next put
+    const o = await openBox(this.env, this.uid, box);
+    if (!o.ok) {
+      this.broken.add(k);
+      console.warn('[vault] cannot open a sealed row:', { key: k, user: maskUid(this.uid), keyId: String(box.kid || 'v1').slice(0, 8), reason: o.reason });
+      return null;
+    }
+    this.broken.delete(k);
+    const s = o.value && o.value.s != null ? o.value.s : null;
+    if (s != null && o.rotated) { try { await this.write(k, s, 0); } catch { } } // re-seal with the current key
+    return s;
+  }
+  async write(k, s, ttl) {
+    let out = s;
+    if (SEALED.has(k)) out = JSON.stringify(await seal(this.env, this.uid, { s }));
+    if (this.db) { this.q++; await this.db.prepare('INSERT INTO user_kv (uid, k, v, exp) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(uid, k) DO UPDATE SET v = excluded.v, exp = excluded.exp').bind(this.uid, k, out, ttl ? Date.now() + ttl * 1000 : null).run(); }
+    else await this.kv.put(this.pk(k), out, ttl ? { expirationTtl: ttl } : undefined);
+  }
   async put(k, v, opts = {}) {
-    let s = typeof v === 'string' ? v : JSON.stringify(v); this.cache.set(k, s);
-    if (SEALED.has(k)) s = JSON.stringify(await seal(this.env, this.uid, { s }));
+    const s = typeof v === 'string' ? v : JSON.stringify(v); this.cache.set(k, s); this.broken.delete(k);
     const ttl = opts.expirationTtl ? Math.max(60, +opts.expirationTtl) : 0;
-    if (this.db) { this.q++; await this.db.prepare('INSERT INTO user_kv (uid, k, v, exp) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(uid, k) DO UPDATE SET v = excluded.v, exp = excluded.exp').bind(this.uid, k, s, ttl ? Date.now() + ttl * 1000 : null).run(); }
-    else await this.kv.put(this.pk(k), s, ttl ? { expirationTtl: ttl } : undefined);
+    await this.write(k, s, ttl);
   }
   async delete(k) {
-    this.cache.set(k, null);
+    this.cache.set(k, null); this.broken.delete(k);
     if (this.db) { this.q++; await this.db.prepare('DELETE FROM user_kv WHERE uid = ?1 AND k = ?2').bind(this.uid, k).run(); }
     else await this.kv.delete(this.pk(k));
   }
@@ -41,9 +64,9 @@ export class UserStore {
     if (this.db) { const r = await this.db.prepare('SELECT k FROM user_kv WHERE uid = ?1').bind(this.uid).all(); return (r.results || []).map(x => x.k); }
     const out = []; let cursor; do { const r = await this.kv.list({ prefix: this.pk(''), cursor }); out.push(...r.keys.map(x => x.name.slice(this.pk('').length))); cursor = r.list_complete ? null : r.cursor; } while (cursor); return out;
   }
-  // wipes every row of this user (account deletion)
+  // wipes every row of this user (account deletion / inactivity retention)
   async wipe() {
-    this.cache.clear();
+    this.cache.clear(); this.broken.clear();
     if (this.db) {
       await this.db.batch([
         this.db.prepare('DELETE FROM user_kv WHERE uid = ?1').bind(this.uid),
@@ -60,13 +83,15 @@ export class UserStore {
 export async function touchUser(env, uid, patch = {}) {
   const now = Date.now();
   if (env.DB) {
-    await env.DB.prepare('INSERT INTO users (uid, created_at, last_seen_at) VALUES (?1, ?2, ?2) ON CONFLICT(uid) DO UPDATE SET last_seen_at = ?2').bind(String(uid), now).run();
+    // last_seen_at only moves once an hour; the row itself is still created on first use
+    await env.DB.prepare('INSERT INTO users (uid, created_at, last_seen_at) VALUES (?1, ?2, ?2) ON CONFLICT(uid) DO UPDATE SET last_seen_at = ?2 WHERE users.last_seen_at IS NULL OR users.last_seen_at < ?3').bind(String(uid), now, now - TOUCH_EVERY_MS).run();
     const cols = Object.keys(patch).filter(c => ['sid_hash', 'prefs', 'eclass_until', 'alive_at'].includes(c));
     if (cols.length) await env.DB.prepare('UPDATE users SET ' + cols.map((c, i) => c + ' = ?' + (i + 2)).join(', ') + ' WHERE uid = ?1').bind(String(uid), ...cols.map(c => patch[c] == null ? null : typeof patch[c] === 'object' ? JSON.stringify(patch[c]) : patch[c])).run();
     return;
   }
   const cur = (await env.KV.get('user:' + uid, 'json')) || { uid: String(uid), created_at: now };
-  await env.KV.put('user:' + uid, JSON.stringify({ ...cur, last_seen_at: now, ...patch }));
+  const fresh = !cur.last_seen_at || now - cur.last_seen_at >= TOUCH_EVERY_MS;
+  await env.KV.put('user:' + uid, JSON.stringify({ ...cur, ...(fresh ? { last_seen_at: now } : {}), ...patch }));
 }
 export async function getUser(env, uid) {
   if (env.DB) return env.DB.prepare('SELECT * FROM users WHERE uid = ?1').bind(String(uid)).first();
@@ -94,14 +119,23 @@ export async function listUsers(env, { eclassDue, limit = 10, olderThan } = {}) 
   for (const k of r.keys) { const u = await env.KV.get(k.name, 'json'); if (!u) continue; if (eclassDue && !(u.eclass_until > Date.now() && (!u.alive_at || u.alive_at < olderThan))) continue; out.push(u.uid); if (out.length >= limit) break; }
   return out;
 }
+// Users who have not opened the app for a long time: the daily cron wipes them (retention policy, not a request).
+export async function listInactiveUsers(env, before, limit = 5) {
+  if (env.DB) return ((await env.DB.prepare('SELECT uid FROM users WHERE COALESCE(last_seen_at, created_at) < ?1 ORDER BY COALESCE(last_seen_at, created_at) ASC LIMIT ?2').bind(before, limit).all()).results || []).map(r => r.uid);
+  const r = await env.KV.list({ prefix: 'user:' }); const out = [];
+  for (const k of r.keys) { const u = await env.KV.get(k.name, 'json'); if (u && (u.last_seen_at || u.created_at || 0) < before) { out.push(u.uid); if (out.length >= limit) break; } }
+  return out;
+}
 
 // ---- per-student-ID login guard (global, survives Telegram account switches) ----
+// `hard` means the three-strike stop is in force: no portal request for this student ID until a successful sign-in
+// elsewhere clears it or the owner resets it by hand.
 export async function getGuard(env, sidHash) {
-  if (env.DB) return (await env.DB.prepare('SELECT fails, until FROM login_guard WHERE sid_hash = ?1').bind(sidHash).first()) || { fails: 0, until: 0 };
-  return (await env.KV.get('guard:' + sidHash, 'json')) || { fails: 0, until: 0 };
+  if (env.DB) return (await env.DB.prepare('SELECT fails, until, hard FROM login_guard WHERE sid_hash = ?1').bind(sidHash).first()) || { fails: 0, until: 0, hard: 0 };
+  return (await env.KV.get('guard:' + sidHash, 'json')) || { fails: 0, until: 0, hard: 0 };
 }
 export async function setGuard(env, sidHash, g) {
-  if (env.DB) { if (!g) return env.DB.prepare('DELETE FROM login_guard WHERE sid_hash = ?1').bind(sidHash).run(); return env.DB.prepare('INSERT INTO login_guard (sid_hash, fails, until, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(sid_hash) DO UPDATE SET fails = ?2, until = ?3, updated_at = ?4').bind(sidHash, g.fails, g.until, Date.now()).run(); }
+  if (env.DB) { if (!g) return env.DB.prepare('DELETE FROM login_guard WHERE sid_hash = ?1').bind(sidHash).run(); return env.DB.prepare('INSERT INTO login_guard (sid_hash, fails, until, hard, updated_at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(sid_hash) DO UPDATE SET fails = ?2, until = ?3, hard = ?4, updated_at = ?5').bind(sidHash, g.fails || 0, g.until || 0, g.hard ? 1 : 0, Date.now()).run(); }
   if (!g) return env.KV.delete('guard:' + sidHash); return env.KV.put('guard:' + sidHash, JSON.stringify(g), { expirationTtl: 7 * 86400 });
 }
 
@@ -111,13 +145,25 @@ export async function enqueueAll(env, payload) {
   const r = await env.DB.prepare('INSERT INTO outbox (uid, payload, created_at) SELECT uid, ?1, ?2 FROM users WHERE sid_hash IS NOT NULL').bind(JSON.stringify(payload), Date.now()).run();
   return (r.meta && r.meta.changes) || 0;
 }
+// Rows are only claimed here; they stay in the table until the sender reports success (dropOutbox).
 export async function takeOutbox(env, limit = 25) {
   if (!env.DB) return [];
-  const rows = ((await env.DB.prepare('SELECT o.id, o.uid, o.payload, u.prefs FROM outbox o JOIN users u ON u.uid = o.uid ORDER BY o.id LIMIT ?1').bind(limit).all()).results) || [];
-  if (rows.length) await env.DB.prepare('DELETE FROM outbox WHERE id IN (' + rows.map(() => '?').join(',') + ')').bind(...rows.map(r => r.id)).run();
-  return rows;
+  return ((await env.DB.prepare('SELECT o.id, o.uid, o.payload, u.prefs FROM outbox o JOIN users u ON u.uid = o.uid ORDER BY o.id LIMIT ?1').bind(limit).all()).results) || [];
+}
+export async function dropOutbox(env, ids) {
+  if (!env.DB || !ids.length) return;
+  await env.DB.prepare('DELETE FROM outbox WHERE id IN (' + ids.map(() => '?').join(',') + ')').bind(...ids).run();
 }
 export async function purgeExpired(env) { if (env.DB) await env.DB.prepare('DELETE FROM user_kv WHERE exp IS NOT NULL AND exp < ?1').bind(Date.now()).run(); }
+// Removes this user's translated private strings from the shared translation cache (called before a wipe).
+export async function purgeTrHashes(env, hashes) {
+  const list = [...new Set(hashes)].filter(h => /^[0-9a-f]{40}$/.test(h));
+  for (let i = 0; i < list.length; i += 50) {
+    const part = list.slice(i, i + 50);
+    if (env.DB) await env.DB.prepare('DELETE FROM tr_cache WHERE h IN (' + part.map(() => '?').join(',') + ')').bind(...part).run();
+    else for (const h of part) await env.KV.delete('tr2:' + h);
+  }
+}
 // users with an unfinished e-class loading flow (cron continues one step for them); returns ids only
 export async function listFlowUsers(env, limit = 1) {
   if (!env.DB) return [];

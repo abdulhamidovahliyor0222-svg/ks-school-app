@@ -1,8 +1,8 @@
-import { translateItems } from './tr.js';
+import { translateItems, trHashes } from './tr.js';
 // ks-school-app (multi-user): Telegram Mini App + API for Kyungsung University students. Unofficial; not affiliated with the university.
 // Every student signs in with their OWN portal account. All private data is keyed by the Telegram user id verified from initData.
 import { portalLogout, portalLogin, scrapePortalJar, eclassStart, eclassSubmitOtp, canvasCourses, canvasAssignments, canvasAnnouncements, lmsHop, canvasAlive, Jar, LoginFailed, req as ksReq, portalReason } from './ks.js';
-import { UserStore, validUid, touchUser, getUser, uidForSid, bindSid, unbindSid, listUsers, listFlowUsers, getGuard, setGuard, enqueueAll, takeOutbox, purgeExpired } from './store.js';
+import { UserStore, validUid, touchUser, getUser, uidForSid, bindSid, unbindSid, listUsers, listFlowUsers, listInactiveUsers, getGuard, setGuard, enqueueAll, takeOutbox, dropOutbox, purgeExpired, purgeTrHashes } from './store.js';
 
 const TABS = ['news', 'scholar', 'jobs', 'eclass', 'portal'];
 const PUBLIC_TABS = ['news', 'scholar', 'jobs'], PRIVATE_TABS = ['eclass', 'portal'];
@@ -44,7 +44,10 @@ export async function verifyInitData(initData, botToken, maxAgeSec = 86400, now 
 
 // ---------- app session (per user) ----------
 const SESSION_SHORT = 12 * 3600 * 1000, SESSION_LONG = 30 * 864e5;
-async function sessionKey(env) { return env.SESSION_SECRET || hex(await hmac(String(env.BOT_TOKEN || ''), 'ks-app-session-v1')); }
+// Every purpose has its own secret. A missing secret fails closed: there is no BOT_TOKEN-derived fallback.
+const secret = (env, name) => { const v = env[name]; if (!v || String(v).length < 16) throw Object.assign(new Error(name + ' is not configured'), { config: name }); return String(v); };
+const secretsReady = env => ['SESSION_SECRET', 'SID_HASH_KEY', 'PW_FP_KEY', 'CRED_KEY'].every(k => env[k]);
+async function sessionKey(env) { return secret(env, 'SESSION_SECRET'); }
 export async function issueSession(env, us, uid, keep, now = Date.now()) {
   const epoch = (await us.get('auth:epoch')) || '0'; const exp = now + (keep ? SESSION_LONG : SESSION_SHORT);
   const body = `v1.${uid}.${exp}.${epoch}`; return { token: body + '.' + hex(await hmac(await sessionKey(env), body)), exp };
@@ -58,8 +61,8 @@ export async function checkSession(env, us, token, uid, now = Date.now()) {
   if (m[3] !== ((await us.get('auth:epoch')) || '0')) return { ok: false, why: 'signed out' };
   return { ok: true, exp: +m[2] };
 }
-const sidHash = async (env, id) => hex(await hmac(await sessionKey(env), 'sid:v1:' + String(id).trim().toLowerCase()));
-const pwFingerprint = async (env, uid, pw) => hex(await hmac(await sessionKey(env), 'pw:v1:' + uid + ':' + pw)).slice(0, 32);
+const sidHash = async (env, id) => hex(await hmac(secret(env, 'SID_HASH_KEY'), 'sid:v1:' + String(id).trim().toLowerCase()));
+const pwFingerprint = async (env, uid, pw) => hex(await hmac(secret(env, 'PW_FP_KEY'), 'pw:v1:' + uid + ':' + pw)).slice(0, 32);
 const maskId = id => { id = String(id || ''); return id.length <= 4 ? '••••' : id.slice(0, 2) + '•'.repeat(Math.max(3, id.length - 5)) + id.slice(-3); };
 
 // ---------- state ----------
@@ -67,8 +70,10 @@ async function getState(us) { const s = await us.get('state', 'json'); return fi
 function fixStale(st) { const ps = st.privateSync; if (ps.status === 'error' && ps.message === 'Portal sync failed' && ps.portal && ps.portal.error) ps.message = portalReason(ps.portal.error); if (['running', 'requested'].includes(ps.status) && Date.now() - Date.parse(ps.lastRunAt || ps.requestedAt || 0) > 3 * 60 * 1000) { ps.status = 'error'; ps.message = 'Last sync was interrupted. Tap sync to retry.'; } if (ps.status === 'eclass_loading' && Date.now() - Date.parse(ps.updatedAt || ps.lastRunAt || 0) > 75 * 60e3) { ps.status = 'error'; ps.message = 'E-class loading was interrupted. Tap sync to retry.'; } if (ps.status === 'otp_needed' && Date.now() > Date.parse(ps.otpExpiresAt || ps.lastRunAt || 0) + (ps.otpExpiresAt ? 0 : 600e3)) { ps.status = 'otp_expired'; ps.message = 'The e-class code request expired. Tap to request a new code.'; } return st; }
 const putState = (us, s) => us.put('state', JSON.stringify(s));
 async function setSync(us, patch) { const st = await getState(us); st.privateSync = { ...st.privateSync, ...patch, updatedAt: new Date().toISOString() }; await putState(us, st); return st; }
-async function getBoard(env) { return (await env.KV.get('state', 'json')) || {}; }
-const putBoard = (env, b) => env.KV.put('state', JSON.stringify(b));
+// Shared public-board bookkeeping lives under its own key so it can never collide with a user's private `state` row.
+const BOARD_KEY = 'board';
+async function getBoard(env) { return (await env.KV.get(BOARD_KEY, 'json')) || {}; }
+const putBoard = (env, b) => env.KV.put(BOARD_KEY, JSON.stringify(b));
 const storeFor = (env, us, tab) => PRIVATE_TABS.includes(tab) ? us : env.KV;
 async function getItems(store, tab) { return (await store.get('items:' + tab, 'json')) || []; }
 
@@ -96,6 +101,7 @@ async function ingest(env, us, list, privateSrc, trBudget = 80) {
     const cur = await getItems(store, tab); const ids = new Set(cur.map(i => i.id)); const fresh = [];
     await translateItems(env, byTab[tab].filter(it => !ids.has(it.id) || privateSrc), budget);
     const migrated = await translateItems(env, cur, budget);
+    if (privateSrc) await rememberTr(us, [...byTab[tab], ...cur]); // so the shared cache can forget this user's text on delete
     for (const it of byTab[tab]) {
       if (ids.has(it.id)) {
         if (privateSrc) { const i = cur.findIndex(c => c.id === it.id); if (i >= 0 && JSON.stringify({ ...cur[i], ts: 0 }) !== JSON.stringify({ ...it, ts: 0 })) cur[i] = { ...it, ts: cur[i].ts }; }
@@ -107,6 +113,17 @@ async function ingest(env, us, list, privateSrc, trBudget = 80) {
     added.push(...fresh);
   }
   return added;
+}
+
+// Remembers which shared translation-cache rows were produced from this user's private text, so deleting the account
+// can remove them from tr_cache too (bounded: 800 hashes per user).
+async function rememberTr(us, items) {
+  try {
+    const hs = await trHashes(items); if (!hs.length) return;
+    const cur = (await us.get('tr:hashes', 'json')) || [];
+    const set = new Set(cur.concat(hs));
+    await us.put('tr:hashes', JSON.stringify([...set].slice(-800)));
+  } catch { }
 }
 
 // ---------- Telegram ----------
@@ -151,34 +168,56 @@ async function checkBoards(env, origin) {
   return { added: firstRun ? 0 : added.length, baseline: firstRun ? added.length : 0, errors, queued };
 }
 export async function drainOutbox(env, origin, limit = 20) {
-  const rows = await takeOutbox(env, limit); let sent = 0;
-  for (const r of rows) { let p = {}, prefs = {}; try { p = JSON.parse(r.payload); prefs = JSON.parse(r.prefs || '{}') || {}; } catch {}
-    if (await notify(env, r.uid, origin, (p.items || []).filter(i => TAB_META[i.tab]), { paused: !!prefs.paused, alerts: prefs.alerts || {} })) sent++; }
-  return { taken: rows.length, sent };
+  const rows = await takeOutbox(env, limit); let sent = 0; const done = [];
+  for (const r of rows) { let p = {}, prefs = {}; try { p = JSON.parse(r.payload); prefs = JSON.parse(r.prefs || '{}') || {}; } catch { }
+    if (await notify(env, r.uid, origin, (p.items || []).filter(i => TAB_META[i.tab]), { paused: !!prefs.paused, alerts: prefs.alerts || {} })) { sent++; done.push(r.id); } }
+  // A row is deleted only after a successful send: a failed notification stays queued and is retried, never lost.
+  if (done.length) await dropOutbox(env, done);
+  return { taken: rows.length, sent, kept: rows.length - done.length };
 }
 
 // ---------- portal sign-in with lockout protection ----------
-// Kyungsung locks an account after 5 wrong passwords. The app never retries a rejected password by itself and makes
-// the student wait after EVERY rejection (15 min, then 1 h, then 24 h). The wait is tied to both the Telegram user and
-// the student ID, so another Telegram account cannot burn someone's attempts either.
-const BACKOFF_MS = [15 * 60e3, 60 * 60e3, 24 * 3600e3];
-async function guardState(env, us, sid) { const ug = (await us.get('login:guard', 'json')) || { fails: 0, until: 0 }; const sg = await getGuard(env, sid); return { fails: Math.max(ug.fails || 0, sg.fails || 0), until: Math.max(ug.until || 0, sg.until || 0) }; }
-const blockedResp = (g, extra = {}) => ({ ok: false, error: 'locked', status: 'login_blocked', fails: g.fails, retryAt: new Date(g.until).toISOString(), retryInSec: Math.max(1, Math.ceil((g.until - Date.now()) / 1000)), ...extra });
+// Kyungsung locks an account after 5 wrong passwords, so the app stops well before that: a short wait after the first
+// and second rejection (15 min, then 1 h) and a HARD stop after the third. A hard-stopped student ID gets no portal
+// request at all until it signs in successfully elsewhere (a good password clears the guard) or the owner resets it.
+// Strike state is tied to the student ID (global), so another Telegram account cannot burn someone's attempts.
+const BACKOFF_MS = [15 * 60e3, 60 * 60e3];
+const HARD_STOP_FAILS = 3;
+const SID_PER_DAY = 2;
+const HARD_MSG = 'Three wrong passwords were tried for this student ID, so the app stopped trying. Sign in on the Kyungsung portal directly — a successful sign-in there clears the stop — or ask the app owner to reset it.';
+async function guardState(env, us, sid) {
+  const ug = (await us.get('login:guard', 'json')) || {};
+  const mine = ug.sid === sid ? ug : { fails: 0, until: 0 }; // a strike only counts for the ID it was earned on
+  const sg = await getGuard(env, sid);
+  return { fails: Math.max(mine.fails || 0, sg.fails || 0), until: Math.max(mine.until || 0, sg.until || 0), hard: !!(mine.hard || sg.hard) };
+}
+const blockedResp = (g, extra = {}) => ({ ok: false, error: 'locked', status: 'login_blocked', hard: !!g.hard, fails: g.fails, retryAt: g.hard ? null : new Date(g.until).toISOString(), retryInSec: g.hard ? 0 : Math.max(1, Math.ceil((g.until - Date.now()) / 1000)), message: g.hard ? HARD_MSG : undefined, ...extra });
+const sidDayKey = now => 'login:sids:' + new Date(now).toISOString().slice(0, 10);
+// One Telegram account may attempt at most two DIFFERENT student IDs per day (stops ID probing across accounts).
+async function sidCap(env, us, sid, now = Date.now()) {
+  const key = sidDayKey(now); const list = (await us.get(key, 'json')) || [];
+  if (list.some(x => x && x.sid === sid)) return { blocked: false };
+  if (list.length >= SID_PER_DAY) return { blocked: true };
+  await us.put(key, JSON.stringify([...list, { sid, at: now }]), { expirationTtl: 2 * 86400 });
+  return { blocked: false };
+}
 export async function guardedLogin(env, us, uid, id, pw, { saved = false, jar: useJar = null } = {}) {
   const sid = await sidHash(env, id); const g = await guardState(env, us, sid); const now = Date.now();
-  if (g.until > now) return { blocked: true, guard: g };
+  if (g.hard || g.until > now) return { blocked: true, guard: g };
   const fp = await pwFingerprint(env, uid, pw);
   if (saved && (await us.get('portal:lock')) === fp) return { blocked: true, savedRejected: true, guard: g };
   const jar = useJar || new Jar([], 45); const trail = [];
   try {
     const { menu } = await portalLogin(jar, id, pw, m => trail.push(m));
-    if (g.fails || g.until) { await us.delete('login:guard'); await setGuard(env, sid, null); }
+    if (g.fails || g.until || g.hard) { await us.delete('login:guard'); await setGuard(env, sid, null); }
     if (await us.get('portal:lock')) await us.delete('portal:lock');
     return { jar, menu, sid, trail };
   } catch (e) {
     if (e instanceof LoginFailed) {
-      const fails = g.fails + 1; const ng = { fails, until: now + BACKOFF_MS[Math.min(fails, BACKOFF_MS.length) - 1] };
-      await us.put('login:guard', JSON.stringify(ng), { expirationTtl: 7 * 86400 }); await setGuard(env, sid, ng);
+      const fails = g.fails + 1; const hard = fails >= HARD_STOP_FAILS;
+      const ng = hard ? { fails, until: 0, hard: 1 } : { fails, until: now + BACKOFF_MS[Math.min(fails, BACKOFF_MS.length) - 1] };
+      if (hard) await us.delete('login:guard'); else await us.put('login:guard', JSON.stringify({ ...ng, sid }), { expirationTtl: 7 * 86400 });
+      await setGuard(env, sid, ng);
       if (saved) {
         await us.put('portal:lock', fp); // remember that the saved password is known-bad; never retry it on its own
         const c = await us.get('cred', 'json'); if (c) await us.put('cred', JSON.stringify({ id: c.id })); // forget the rejected saved password
@@ -200,6 +239,8 @@ export async function wipeUser(env, uid) {
   const us = new UserStore(env, uid);
   for (const k of ['portal:jar']) { const j = await us.get(k, 'json'); if (j) await portalLogout(new Jar(j, 3)); }
   const u = await getUser(env, uid); if (u && u.sid_hash) await unbindSid(env, u.sid_hash, uid);
+  const hashes = (await us.get('tr:hashes', 'json')) || [];
+  if (hashes.length) await purgeTrHashes(env, hashes); // forget this user's private strings in the shared cache
   await us.wipe();
 }
 
@@ -219,13 +260,14 @@ export async function handleLogin(req, env, uid, origin) {
   const b = await req.json().catch(() => ({}));
   const consent = await us.get('consent', 'json');
   if (!consent || consent.v !== CONSENT_VERSION) return json({ ok: false, error: 'consent_required', version: CONSENT_VERSION }, 428);
-  if (!env.CRED_KEY) return json({ ok: false, error: 'not_configured' }, 503);
+  if (!secretsReady(env)) return json({ ok: false, error: 'not_configured' }, 503);
   const id = String(b.id || '').trim(), pw = String(b.password || ''), keep = !!b.keep;
   if (!/^[A-Za-z0-9]{4,20}$/.test(id) || !pw || pw.length > 128) return json({ ok: false, error: 'invalid', message: 'Enter your student ID and portal password.' }, 400);
   if (await us.get('login:busy')) return json({ ok: false, error: 'busy', message: 'A sign-in is already running.' }, 409);
   // Check the lockout guard BEFORE any portal request: a blocked attempt must never touch the portal at all.
   const sid0 = await sidHash(env, id); const g0 = await guardState(env, us, sid0);
-  if (g0.until > Date.now()) return json(blockedResp(g0), 429);
+  if (g0.hard || g0.until > Date.now()) return json(blockedResp(g0), 429);
+  if ((await sidCap(env, us, sid0)).blocked) return json({ ok: false, error: 'sid_limit', status: 'login_blocked', message: 'For safety, one Telegram account can try two different student IDs per day. Try again tomorrow.' }, 429);
   await us.put('login:busy', '1', { expirationTtl: 90 });
   try {
     const old = await us.get('portal:jar', 'json'); if (old) { await portalLogout(new Jar(old, 3)); await us.delete('portal:jar'); }
@@ -233,7 +275,7 @@ export async function handleLogin(req, env, uid, origin) {
     try { L = await guardedLogin(env, us, uid, id, pw); }
     catch (e) { await debugPut(env, us, uid, 'login', { at: new Date().toISOString(), error: String(e.message).slice(0, 200), trail: e.trail || [] }); return json({ ok: false, error: 'portal_unavailable', message: portalReason(e.message) }, 502); }
     if (L.blocked) return json(blockedResp(L.guard), 429);
-    if (L.rejected) return json({ ...blockedResp(L.guard), error: 'wrong', message: REJECT_MSG, attemptsLeft: Math.max(0, 5 - L.guard.fails) }, 401);
+    if (L.rejected) return json({ ...blockedResp(L.guard), error: 'wrong', message: L.guard.hard ? HARD_MSG : REJECT_MSG, attemptsLeft: L.guard.hard ? 0 : Math.max(0, 5 - L.guard.fails) }, 401);
     // signed in: bind this student ID to this Telegram user only
     const prevUid = await uidForSid(env, L.sid);
     if (prevUid && String(prevUid) !== String(uid)) await wipeUser(env, prevUid);
@@ -252,6 +294,22 @@ export async function handleLogin(req, env, uid, origin) {
     const s = await issueSession(env, us, uid, keep, now);
     return json({ ok: true, token: s.token, exp: new Date(s.exp).toISOString(), keep, savedPassword: keep, eclass: { connected: eclassOn }, portal: { items: portal.items.length } });
   } finally { await us.delete('login:busy'); }
+}
+
+// Allowlist entries are origins plus path prefixes. Origin and pathname are compared (not startsWith on the whole URL),
+// so a lookalike host (canvas.ks.ac.kr.evil.tld) or a sibling path (…/courses-evil) can never be proxied.
+function allowTarget(allow, raw) {
+  let base; try { base = new URL(allow[0]); } catch { return { error: 'url not allowed' }; }
+  let t; try { t = new URL(String(raw || ''), base.origin); } catch { return { error: 'bad url' }; }
+  if (t.protocol !== 'https:' && t.protocol !== 'http:') return { error: 'bad url' };
+  if (t.username || t.password) return { error: 'bad url' };
+  const ok = allow.some(a => {
+    let b; try { b = new URL(a); } catch { return false; }
+    if (b.origin !== t.origin) return false;
+    const bp = b.pathname.replace(/\/+$/, '') || '/';
+    return t.pathname === bp || t.pathname.startsWith(bp === '/' ? '/' : bp + '/');
+  });
+  return ok ? { url: t } : { error: 'url not allowed' };
 }
 
 // ---------- private sync (per user) ----------
@@ -323,7 +381,11 @@ export async function continueEclass(env, us, uid, origin) {
 // Portal sync with the student's saved (or just-typed) password. Never prompts for an OTP: e-class refreshes only when a saved session is alive.
 export async function runPrivateSync(env, us, uid, origin, source, { force = false, password = '', remember = false } = {}) {
   const st = await getState(us); const ps = st.privateSync; const now = Date.now();
-  const cred = await us.get('cred', 'json'); if (!cred || !cred.id) return { ok: false, status: 'needs_signin' };
+  if (!secretsReady(env)) return { ok: false, status: 'error', error: 'not_configured' };
+  const cred = await us.get('cred', 'json');
+  // A sealed row we cannot open (e.g. after a key change) must ask for the password again, not look empty.
+  if (!cred && us.broken.has('cred')) { await setSync(us, { status: 'needs_password', message: 'Your saved password could not be decrypted after a security key change. Enter it again to keep syncing.' }); return { ok: false, status: 'needs_password', reason: 'undecryptable' }; }
+  if (!cred || !cred.id) return { ok: false, status: 'needs_signin' };
   if (ps.status === 'running' && now - Date.parse(ps.lastRunAt || 0) < 3 * 60 * 1000) return { ok: true, status: 'running', skipped: 'already running' };
   if (!force && ps.userRunAt && now - Date.parse(ps.userRunAt) < SYNC_EVERY_MS) return { ok: true, status: ps.status, throttled: true, nextAllowedAt: ps.nextAllowedAt, eclassConnected: !!(await us.get('eclass:jar')) };
   const pw = password || cred.pw || '';
@@ -335,7 +397,7 @@ export async function runPrivateSync(env, us, uid, origin, source, { force = fal
   try { L = await guardedLogin(env, us, uid, cred.id, pw, { saved: !password }); }
   catch (e) { await setSync(us, { status: 'error', portal: { ok: false, at: startedAt, error: String(e.message).slice(0, 200) }, message: portalReason(e.message) }); return { ok: false, status: 'error', error: String(e.message).slice(0, 200) }; }
   if (L.blocked) { const g = L.guard; await setSync(us, { status: 'login_blocked', userRunAt: ps.userRunAt || null, message: L.savedRejected ? 'Your saved password was rejected before. Sign in again with your current password.' : 'Sign-in is paused until ' + new Date(g.until).toISOString() + ' to protect your account.' }); return { ...blockedResp(g.until > now ? g : { ...g, until: now }), savedRejected: !!L.savedRejected }; }
-  if (L.rejected) { await setSync(us, { status: 'login_blocked', portal: { ok: false, at: startedAt, error: 'login rejected' }, message: REJECT_MSG + ' Sign in again with your current password.' }); return { ...blockedResp(L.guard), error: 'wrong' }; }
+  if (L.rejected) { await setSync(us, { status: 'login_blocked', portal: { ok: false, at: startedAt, error: 'login rejected' }, message: L.guard.hard ? HARD_MSG : REJECT_MSG + ' Sign in again with your current password.' }); return { ...blockedResp(L.guard), error: 'wrong' }; }
   if (password && remember) await us.put('cred', JSON.stringify({ id: cred.id, pw: password }));
   const portal = await scrapePortalJar(L.jar, L.menu);
   await debugPut(env, us, uid, 'portal', { at: startedAt, shapes: portal.shapes, errors: portal.errors });
@@ -358,7 +420,10 @@ export async function runPrivateSync(env, us, uid, origin, source, { force = fal
 // One-time e-class connection: SSO from the student's portal session to e-class; if e-class asks for Google Authenticator,
 // the student types the code in the app. The app never sees, stores or generates OTP secrets.
 export async function eclassConnect(env, us, uid, origin, { password = '' } = {}) {
-  const cred = await us.get('cred', 'json'); if (!cred || !cred.id) return { ok: false, status: 'needs_signin' };
+  if (!secretsReady(env)) return { ok: false, status: 'error', error: 'not_configured' };
+  const cred = await us.get('cred', 'json');
+  if (!cred && us.broken.has('cred')) { await setSync(us, { status: 'needs_password', message: 'Your saved password could not be decrypted after a security key change. Enter it again to connect e-class.' }); return { ok: false, status: 'needs_password', reason: 'undecryptable' }; }
+  if (!cred || !cred.id) return { ok: false, status: 'needs_signin' };
   const st = await getState(us); const ps = st.privateSync; const now = Date.now();
   if (ps.status === 'otp_needed' && Date.parse(ps.otpExpiresAt || 0) > now && await us.get('eclass:pending')) return { ok: true, status: 'otp_needed', otpExpiresAt: ps.otpExpiresAt };
   if (await us.get('eclass:flow')) return { ok: true, status: 'eclass_loading', continue: true };
@@ -447,13 +512,27 @@ export async function cronTick(env, origin, now = Date.now()) {
   return { job: 'idle' };
 }
 
+// Retention: an account with no activity for six months is erased by the daily cron, exactly like a manual delete.
+const RETENTION_MS = 180 * 864e5;
+export async function retireInactive(env, now = Date.now(), limit = 5) {
+  const ids = await listInactiveUsers(env, now - RETENTION_MS, limit); let deleted = 0;
+  for (const uid of ids) { try { await wipeUser(env, uid); deleted++; } catch (e) { console.warn('retention: could not erase an inactive account:', String(e.message).slice(0, 80)); } }
+  return { candidates: ids.length, deleted };
+}
+
 // ---------- owner migration (single-owner KV -> per-user store) ----------
 export async function migrateOwner(env) {
   const uid = env.OWNER_UID; if (!validUid(uid)) return { ok: false, error: 'OWNER_UID not set' };
   const us = new UserStore(env, uid); const moved = [];
   if (await us.get('migrated')) return { ok: true, already: true };
   const old = await env.KV.get('state', 'json');
-  if (old) { const st = { ...DEFAULT_STATE, paused: !!old.paused, alerts: { ...DEFAULT_STATE.alerts, ...(old.alerts || {}) }, privateSync: { ...DEFAULT_STATE.privateSync, ...(old.privateSync || {}), status: (old.privateSync || {}).lastSynced ? 'ok' : 'idle', message: '' }, privateBaselined: !!old.privateBaselined }; await putState(us, st); moved.push('state'); await touchUser(env, uid, { prefs: { paused: st.paused, alerts: st.alerts } }); }
+  if (old) {
+    const st = { ...DEFAULT_STATE, paused: !!old.paused, alerts: { ...DEFAULT_STATE.alerts, ...(old.alerts || {}) }, privateSync: { ...DEFAULT_STATE.privateSync, ...(old.privateSync || {}), status: (old.privateSync || {}).lastSynced ? 'ok' : 'idle', message: '' }, privateBaselined: !!old.privateBaselined };
+    await putState(us, st); moved.push('state'); await touchUser(env, uid, { prefs: { paused: st.paused, alerts: st.alerts } });
+    // The old single key also held public-board bookkeeping; that half belongs to the shared board key now.
+    const bd = await getBoard(env);
+    if (!bd.lastCheck) { const nb = { ...bd }; for (const f of ['baselined', 'lastCheck', 'lastNewAt', 'lastError', 'lastPublicTrigger']) if (old[f] !== undefined) nb[f] = old[f]; await putBoard(env, nb); }
+  }
   for (const k of ['items:eclass', 'items:portal', 'contacts']) { const v = await env.KV.get(k); if (v) { await us.put(k, v); moved.push(k); } }
   const jar = await env.KV.get('eclass:jar', 'json'); if (jar) { await saveEclassJar(env, us, uid, jar); moved.push('eclass:jar'); }
   await touchUser(env, uid);
@@ -465,7 +544,7 @@ export default {
   async scheduled(ev, env, ctx) {
     const origin = env.APP_ORIGIN || DEFAULT_ORIGIN;
     if (ev.cron === '*/5 * * * *') { ctx.waitUntil(cronTick(env, origin)); return; }
-    ctx.waitUntil((async () => { await checkBoards(env, origin); await purgeExpired(env); })());
+    ctx.waitUntil((async () => { await checkBoards(env, origin); await purgeExpired(env); await retireInactive(env); })());
   },
 
   async fetch(req, env, ctx) {
@@ -494,6 +573,14 @@ export default {
       if (p === '/n8n/state' && req.method === 'GET') { if (!bearer(req, env.PUSH_TOKEN)) return json({ error: 'unauthorized' }, 401); return json(await getBoard(env)); }
       if (p === '/admin/check' && req.method === 'POST') { if (!bearer(req, env.PUSH_TOKEN)) return json({ error: 'unauthorized' }, 401); return json(await checkBoards(env, origin)); }
       if (p === '/admin/migrate-owner' && req.method === 'POST') { if (!bearer(req, env.PUSH_TOKEN)) return json({ error: 'unauthorized' }, 401); return json(await migrateOwner(env)); }
+      if (p === '/admin/reset-login' && req.method === 'POST') { // operator only: clears the 3-strike stop for one student ID
+        if (!bearer(req, env.PUSH_TOKEN)) return json({ error: 'unauthorized' }, 401);
+        const b = await req.json().catch(() => ({})); const id = String(b.sid || b.id || '').trim();
+        if (!/^[A-Za-z0-9]{4,20}$/.test(id)) return json({ error: 'bad student id' }, 400);
+        if (!secretsReady(env)) return json({ ok: false, error: 'not_configured' }, 503);
+        await setGuard(env, await sidHash(env, id), null);
+        return json({ ok: true, reset: true });
+      }
       if (p === '/admin/debug' && req.method === 'GET') { // the owner's own debug rows only; other students' page dumps are never stored
         if (!bearer(req, env.PRIVATE_PUSH_TOKEN) || !validUid(env.OWNER_UID)) return json({ error: 'unauthorized' }, 401);
         const us = new UserStore(env, env.OWNER_UID); const o = {}; for (const k of ['login', 'portal', 'flow', 'otp']) o[k] = await us.get('debug:' + k, 'json'); return json(o);
@@ -523,7 +610,9 @@ export default {
           return json({ ok: true });
         }
         if (p === '/api/login' && req.method === 'POST') return handleLogin(req, env, uid, origin);
-        if (p === '/api/account/delete' && req.method === 'POST') { // works even when signed out: proving the Telegram identity is enough to erase your own data
+        if (p === '/api/account/delete' && req.method === 'POST') { // works signed out, but only with a FRESH Telegram proof (<= 10 min)
+          const fresh = await verifyInitData(req.headers.get('x-init-data'), env.BOT_TOKEN, 600);
+          if (!fresh.ok) return json({ ok: false, error: 'stale', message: 'For your safety, reopen the app from Telegram and delete within 10 minutes.' }, 403);
           const b = await req.json().catch(() => ({})); if (b.confirm !== 'DELETE') return json({ ok: false, error: 'confirm with "DELETE"' }, 400);
           await wipeUser(env, uid); return json({ ok: true, deleted: true });
         }
@@ -539,7 +628,7 @@ export default {
         }
         if (p === '/api/account' && req.method === 'GET') {
           const c = (await us.get('cred', 'json')) || {}; const con = (await us.get('consent', 'json')) || {}; const st = await getState(us); const u = (await getUser(env, uid)) || {};
-          return json({ studentId: maskId(c.id), savedPassword: !!c.pw, eclass: { connected: !!(await us.get('eclass:jar')), connectedAt: st.privateSync.eclassConnectedAt || null, until: u.eclass_until ? new Date(u.eclass_until).toISOString() : null }, consentAt: con.at || null, sessionExp: new Date(ss.exp).toISOString() });
+          return json({ studentId: maskId(c.id), savedPassword: !!c.pw && !us.broken.has('cred'), needsPassword: us.broken.has('cred'), eclass: { connected: !!(await us.get('eclass:jar')), connectedAt: st.privateSync.eclassConnectedAt || null, until: u.eclass_until ? new Date(u.eclass_until).toISOString() : null }, consentAt: con.at || null, sessionExp: new Date(ss.exp).toISOString() });
         }
         if (p === '/api/account/forget-password' && req.method === 'POST') { const c = await us.get('cred', 'json'); if (c) await us.put('cred', JSON.stringify({ id: c.id })); return json({ ok: true, savedPassword: false }); }
         if (p === '/api/eclass/disconnect' && req.method === 'POST') { for (const k of ['eclass:pending', 'eclass:flow']) await us.delete(k); await dropEclassJar(env, us, uid); await setSync(us, { eclass: { ok: false, not_connected: true }, eclassConnectedAt: null }); return json({ ok: true }); }
@@ -549,7 +638,7 @@ export default {
           const c = (await us.get('cred', 'json')) || {}; const ps = state.privateSync;
           const due = (!ps.userRunAt || Date.now() - Date.parse(ps.userRunAt) >= SYNC_EVERY_MS) && ps.status !== 'login_blocked';
           const connected = !!(await us.get('eclass:jar'));
-          return json({ state: { ...state, lastCheck: board.lastCheck || null, lastNewAt: board.lastNewAt || null, lastError: board.lastError }, items, me: { first_name: v.user.first_name, studentId: maskId(c.id) }, n8n: !!env.N8N_CHECK_URL, sync: { due: !!due, everyMin: 30, passwordSet: !!c.pw, passwordSaved: !!c.pw }, eclass: { connected, expired: !connected && !!((ps.eclass || {}).expired), aiConfigured: !!String(env.ECLASS_AI_PREFIXES || '').trim() } });
+          return json({ state: { ...state, lastCheck: board.lastCheck || null, lastNewAt: board.lastNewAt || null, lastError: board.lastError }, items, me: { first_name: v.user.first_name, studentId: maskId(c.id) }, n8n: !!env.N8N_CHECK_URL, sync: { due: !!due, everyMin: 30, passwordSet: !!c.pw && !us.broken.has('cred'), passwordSaved: !!c.pw && !us.broken.has('cred'), needsPassword: us.broken.has('cred') }, eclass: { connected, expired: !connected && !!((ps.eclass || {}).expired), aiConfigured: !!String(env.ECLASS_AI_PREFIXES || '').trim() } });
         }
         if (p === '/api/state' && req.method === 'POST') {
           const b = await req.json(); const st = await getState(us);
@@ -595,9 +684,10 @@ export default {
           const allow = String(env.ECLASS_AI_PREFIXES || '').split(',').map(x => x.trim()).filter(Boolean);
           if (!allow.length) return json({ ok: false, error: 'not_configured' }, 501);
           const hr = Math.floor(Date.now() / 3600e3); const cnt = +(await us.get('ai:' + hr) || 0); if (cnt >= 30) return json({ ok: false, error: 'rate_limited' }, 429); await us.put('ai:' + hr, String(cnt + 1), { expirationTtl: 3700 });
-          const b = await req.json().catch(() => ({})); let target;
-          try { target = new URL(String(b.url || ''), allow[0]).href; } catch { return json({ ok: false, error: 'bad url' }, 400); }
-          if (!allow.some(a => target.startsWith(a))) return json({ ok: false, error: 'url not allowed' }, 400);
+          const b = await req.json().catch(() => ({}));
+          const pick = allowTarget(allow, b.url);
+          if (!pick.url) return json({ ok: false, error: pick.error }, 400);
+          const target = pick.url.href;
           const saved = await us.get('eclass:jar', 'json'); if (!saved) return json({ ok: false, error: 'no_session', hint: 'connect e-class first' }, 409);
           const jar = new Jar(saved, 3); const method = ['GET', 'POST', 'PUT'].includes(b.method) ? b.method : 'POST';
           const body = b.body == null ? undefined : typeof b.body === 'string' ? b.body : JSON.stringify(b.body);
@@ -611,10 +701,12 @@ export default {
         }
         return json({ error: 'not found' }, 404);
       }
-      if (p === '/health') return json({ ok: true, configured: { bot: !!env.BOT_TOKEN, db: !!env.DB, credKey: !!env.CRED_KEY, session: !!env.SESSION_SECRET, exaone: !!env.EXAONE_API_KEY, push: !!env.PUSH_TOKEN, owner: !!env.OWNER_UID } });
+      if (p === '/health') return json({ ok: true, configured: { bot: !!env.BOT_TOKEN, db: !!env.DB, credKey: !!env.CRED_KEY, credKeyOld: !!env.CRED_KEY_OLD, session: !!env.SESSION_SECRET, sidHashKey: !!env.SID_HASH_KEY, pwFpKey: !!env.PW_FP_KEY, exaone: !!env.EXAONE_API_KEY, push: !!env.PUSH_TOKEN, owner: !!env.OWNER_UID } });
       return env.ASSETS.fetch(req);
     } catch (e) {
-      return json({ error: 'server error', detail: String(e && e.message || e).replace(/userPass=[^&\s]*/g, 'userPass=…').slice(0, 200) }, 500);
+      const detail = String(e && e.message || e).replace(/userPass=[^&\s]*/g, 'userPass=…').slice(0, 200);
+      console.error('unhandled error:', detail); // server log only; students always get a generic body
+      return json(bearer(req, env.PRIVATE_PUSH_TOKEN) ? { error: 'server error', detail } : { error: 'server error' }, 500);
     }
   },
 };

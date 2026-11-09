@@ -24,7 +24,7 @@ ok(fromCcHop({ url: 'https://canvas.ks.ac.kr/x', text: '<script>top.location.hre
 ok(redact('a?result=abc&b=1') === 'a?result=…&b=1', 'redact');
 
 // worker: lms step hitting 2FA again after the second code stops with the step name
-const env = { DB: makeD1(), KV: makeKV(), CRED_KEY: Buffer.from('c'.repeat(32)).toString('base64'), SESSION_SECRET: 's', AI: { run: async () => ({ response: 'x' }) } };
+const env = { DB: makeD1(), KV: makeKV(), CRED_KEY: Buffer.from('c'.repeat(32)).toString('base64'), SESSION_SECRET: 'sess-for-tests', SID_HASH_KEY: 'sid-hash-key-for-tests', PW_FP_KEY: 'pw-fp-key-for-tests', AI: { run: async () => ({ response: 'x' }) } };
 const us = new UserStore(env, '6001');
 globalThis.fetch = async (u) => { u = String(u); if (u.includes('/api/v1/users/self')) return new Response('', { status: 401 });
   if (!u.includes('google2fa/callback')) return H('', 302, { location: 'https://canvas.ks.ac.kr/learningx/google2fa/callback' });

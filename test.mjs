@@ -67,7 +67,7 @@ r = await call('/api/feed', { h: A }); ok(r[1].items.portal.some(i => i.email ==
   const raw = async (b) => { const r = await w.fetch(new Request('https://x.dev/api/login', { method: 'POST', headers: IA, body: JSON.stringify(b) }), env, { waitUntil() {} }); return r.text(); };
   ok((await L({ id: 'a202300000', password: PW }, {}))[0] === 403, 'login requires initData');
   ok((await L({ id: 'a202300000', password: PW }, { 'x-init-data': mkInit(7) }))[0] === 403, 'login rejects other telegram user');
-  const t12 = (await L({ id: 'A202300000 ', password: PW }))[1]; const t30 = (await L({ id: 'a202300000', password: PW, keep: true }))[1];
+  const t12 = (await L({ id: 'a202300000 ', password: PW }))[1]; const t30 = (await L({ id: 'a202300000', password: PW, keep: true }))[1];
   const d12 = Date.parse(t12.exp) - Date.now(), d30 = Date.parse(t30.exp) - Date.now();
   ok(d12 > 11.9 * 36e5 && d12 <= 12 * 36e5 && d30 > 29.9 * 864e5 && d30 <= 30 * 864e5, '12h vs 30d session expiry');
   let body = await raw({ id: 'a202300000', password: PW }); ok(!body.includes(PW), 'password never echoed (success)');

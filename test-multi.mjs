@@ -13,7 +13,7 @@ const passwords = { a202300001: PW_A, a202300002: PW_B, a202300003: PW_C };
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
 
 const env = {
-  DB: makeD1(), KV: makeKV(), BOT_TOKEN: BOT, SESSION_SECRET: 'session-secret-test', CRED_KEY,
+  DB: makeD1(), KV: makeKV(), BOT_TOKEN: BOT, SESSION_SECRET: 'session-secret-test', SID_HASH_KEY: 'sid-hash-key-for-tests', PW_FP_KEY: 'pw-fp-key-for-tests', CRED_KEY,
   PUSH_TOKEN: 'p'.repeat(40), PRIVATE_PUSH_TOKEN: 'q'.repeat(40), TG_WEBHOOK_SECRET: 'tgsecret',
   OWNER_UID: OWNER, APP_ORIGIN: 'https://x.dev',
   ASSETS: { fetch: () => new Response('asset') },
@@ -133,9 +133,12 @@ console.log('\n# encryption');
 {
   const rows = env.DB.raw.prepare('SELECT k, v FROM user_kv').all();
   const all = rows.map(r => r.v).join('\n');
-  ok(!all.includes(PW_A) && !all.includes('S1') && !all.includes('_normandy_session'), 'no password or session cookie in any D1 row');
+  // ciphertext is base64 and may contain short strings by chance; only plaintext rows can prove a leak
+  const plain = rows.filter(r => { try { const b = JSON.parse(r.v); return !(b && b.ct); } catch { return true; } }).map(r => r.v).join('\n');
+  ok(!plain.includes(PW_A) && !plain.includes('S1') && !plain.includes('_normandy_session'), 'no password or session cookie in any plaintext D1 row');
+  ok(rows.filter(r => r.k === 'eclass:jar' || r.k === 'items:portal').every(r => { try { return !!JSON.parse(r.v).ct; } catch { return false; } }), 'session cookies and grades are sealed rows');
   const cred = rows.find(r => r.k === 'cred');
-  const box = JSON.parse(cred.v); ok(box.v === 1 && box.iv && box.ct, 'cred row is an AES-GCM envelope');
+  const box = JSON.parse(cred.v); ok(box.v === 2 && box.kid && box.iv && box.ct, 'cred row is a keyed AES-GCM envelope (v2 + key id)');
   const aCred = (await store(A).get('cred', 'json'));
   ok(aCred.pw === PW_A, 'A can decrypt own cred');
   // copy A's sealed cred into B's row: AAD binds it to A, so B must not decrypt it
@@ -242,7 +245,7 @@ console.log('\n# lockout');
   const r4 = await login(C, 'a202300001', 'whatever-wrong');
   ok(r4[0] === 429 && mock.portalFetches === n2, "another Telegram account cannot burn someone else's attempts");
   // clear the guard and prove success resets it
-  env.DB.raw.prepare('UPDATE login_guard SET fails = 0, until = 0').run();
+  env.DB.raw.prepare('UPDATE login_guard SET fails = 0, until = 0, hard = 0').run();
   const usA = store(A); await usA.delete('login:guard');
   await rewindSync(A);
   const n3 = mock.portalFetches;
