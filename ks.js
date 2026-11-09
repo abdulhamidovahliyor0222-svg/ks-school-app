@@ -196,11 +196,18 @@ export async function follow(jar, url, referer, max = 6) {
   return r;
 }
 
-export async function scrapePortal(env, log = () => {}) {
-  const jar = new Jar(); const items = []; const shapes = {}; const errors = [];
+// creds = { KS_PORTAL_ID, KS_PORTAL_PASSWORD } of ONE student. A fresh cookie jar per call: cookies are never shared between users.
+export async function scrapePortal(creds, log = () => {}) {
+  if (!creds || !creds.KS_PORTAL_ID || !creds.KS_PORTAL_PASSWORD) throw new Error('no portal credentials');
+  const jar = new Jar();
   const trail = []; const lg = m => { trail.push(m); log(m); };
-  let menu; try { ({ menu } = await portalLogin(jar, env.KS_PORTAL_ID || 'a202300000', env.KS_PORTAL_PASSWORD, lg)); }
+  let menu; try { ({ menu } = await portalLogin(jar, creds.KS_PORTAL_ID, creds.KS_PORTAL_PASSWORD, lg)); }
   catch (e) { e.trail = trail; if (!(e instanceof LoginFailed)) await portalLogout(jar); throw e; }
+  return scrapePortalJar(jar, menu, lg);
+}
+// reads timetable / grades / attendance / notices with an already signed-in jar (same student only)
+export async function scrapePortalJar(jar, menu, log = () => {}) {
+  const items = []; const shapes = {}; const errors = [];
   const pages = Object.entries(PAGES).map(([k, u]) => [k, menu.includes(u.split('?')[0].split('/').pop()) || k === 'notices' ? u : u]);
   for (const [k, u] of pages) { // sequential, like a user clicking menu links
     try { let r = await follow(jar, u, k === 'notices' ? 'https://kscms.ks.ac.kr/sportal/Main.do' : MENU);
@@ -377,7 +384,8 @@ export async function scrapeCanvas(jar, log = () => {}) {
 
 export async function probe(env, list) {
   const jar = new Jar(); const trail = [];
-  try { await portalLogin(jar, env.KS_PORTAL_ID || 'a202300000', env.KS_PORTAL_PASSWORD, m => trail.push(m)); } catch (e) { e.message += ' | trail: ' + trail.join(' > ') + ' | cookies: ' + jar.c.map(c => c.d + ':' + c.n).join(','); throw e; }
+  if (!env.KS_PORTAL_ID || !env.KS_PORTAL_PASSWORD) throw new Error('no portal credentials');
+  try { await portalLogin(jar, env.KS_PORTAL_ID, env.KS_PORTAL_PASSWORD, m => trail.push(m)); } catch (e) { e.message += ' | trail: ' + trail.join(' > ') + ' | cookies: ' + jar.c.map(c => c.d + ':' + c.n).join(','); throw e; }
   const out = [{ trail }];
   for (const p of list.slice(0, 12)) { try { const r = p.follow === false ? await req(jar, p.url, { method: p.method, body: p.body, referer: p.referer || MENU, headers: p.headers || {} }) : await follow(jar, p.url, p.referer || MENU);
     out.push({ url: p.url, status: r.status, final: r.url, location: r.location, ct: r.ct, raw: r.text.slice(0, p.max || 40000) }); } catch (e) { out.push({ url: p.url, error: e.message }); } }
@@ -386,7 +394,7 @@ export async function probe(env, list) {
 export async function portalLogout(jar) { try { await req(jar, PORTAL + '/common/logout_v2.jsp', { timeout: 8000 }); } catch {} }
 
 export function portalReason(err) { err = String(err || '');
-  if (/rejected/.test(err)) return 'The portal rejected the saved password. Update it, then sync.';
+  if (/rejected/.test(err)) return 'The portal rejected the password. Sign in again with your current portal password.';
   if (/duplicate/.test(err)) return 'The portal is signed in somewhere else (it allows one session). Log out of the portal on other devices, then sync again in 30 min.';
   if (/menu not available/.test(err)) return 'Password OK, but the portal did not open its menu after sign-in (portal-side hiccup). Try again after the 30-min gap.';
   if (/agentProc/.test(err)) return 'The portal single sign-on step did not respond. Try again later.';

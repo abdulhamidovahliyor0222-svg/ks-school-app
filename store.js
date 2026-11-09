@@ -1,0 +1,125 @@
+// Per-user storage. Every read/write is scoped to ONE verified Telegram user id; there is no API to reach another user's rows.
+// Backend: D1 (env.DB, production) or KV with a "u:<uid>:" prefix (fallback / unit tests). Same interface as a KV namespace.
+import { seal, open } from './vault.js';
+const UID_RE = /^[1-9]\d{0,19}$/;
+// rows holding credentials or live session cookies are sealed with AES-GCM (vault.js) before they reach storage
+export const SEALED = new Set(['cred', 'eclass:jar', 'portal:jar', 'eclass:pending', 'eclass:flow']);
+export const validUid = uid => UID_RE.test(String(uid));
+
+export class UserStore {
+  constructor(env, uid) {
+    if (!validUid(uid)) throw new Error('invalid user id');
+    this.uid = String(uid); this.env = env; this.db = env.DB || null; this.kv = env.KV; this.cache = new Map(); this.q = 0;
+  }
+  pk(k) { return 'u:' + this.uid + ':' + k; }
+  async get(k, type) {
+    let raw;
+    if (this.cache.has(k)) raw = this.cache.get(k);
+    else {
+      if (this.db) { this.q++; const r = await this.db.prepare('SELECT v, exp FROM user_kv WHERE uid = ?1 AND k = ?2').bind(this.uid, k).first(); raw = r && (!r.exp || r.exp > Date.now()) ? r.v : null; }
+      else raw = await this.kv.get(this.pk(k));
+      if (raw != null && SEALED.has(k)) { let box = null; try { box = JSON.parse(raw); } catch {} const o = await open(this.env, this.uid, box); raw = o == null ? null : o.s; }
+      this.cache.set(k, raw);
+    }
+    if (raw == null) return null;
+    if (type === 'json') { try { return JSON.parse(raw); } catch { return null; } }
+    return raw;
+  }
+  async put(k, v, opts = {}) {
+    let s = typeof v === 'string' ? v : JSON.stringify(v); this.cache.set(k, s);
+    if (SEALED.has(k)) s = JSON.stringify(await seal(this.env, this.uid, { s }));
+    const ttl = opts.expirationTtl ? Math.max(60, +opts.expirationTtl) : 0;
+    if (this.db) { this.q++; await this.db.prepare('INSERT INTO user_kv (uid, k, v, exp) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(uid, k) DO UPDATE SET v = excluded.v, exp = excluded.exp').bind(this.uid, k, s, ttl ? Date.now() + ttl * 1000 : null).run(); }
+    else await this.kv.put(this.pk(k), s, ttl ? { expirationTtl: ttl } : undefined);
+  }
+  async delete(k) {
+    this.cache.set(k, null);
+    if (this.db) { this.q++; await this.db.prepare('DELETE FROM user_kv WHERE uid = ?1 AND k = ?2').bind(this.uid, k).run(); }
+    else await this.kv.delete(this.pk(k));
+  }
+  async keys() {
+    if (this.db) { const r = await this.db.prepare('SELECT k FROM user_kv WHERE uid = ?1').bind(this.uid).all(); return (r.results || []).map(x => x.k); }
+    const out = []; let cursor; do { const r = await this.kv.list({ prefix: this.pk(''), cursor }); out.push(...r.keys.map(x => x.name.slice(this.pk('').length))); cursor = r.list_complete ? null : r.cursor; } while (cursor); return out;
+  }
+  // wipes every row of this user (account deletion)
+  async wipe() {
+    this.cache.clear();
+    if (this.db) {
+      await this.db.batch([
+        this.db.prepare('DELETE FROM user_kv WHERE uid = ?1').bind(this.uid),
+        this.db.prepare('DELETE FROM outbox WHERE uid = ?1').bind(this.uid),
+        this.db.prepare('DELETE FROM users WHERE uid = ?1').bind(this.uid),
+      ]); return;
+    }
+    for (const k of await this.keys()) await this.kv.delete(this.pk(k));
+    await this.kv.delete('user:' + this.uid);
+  }
+}
+
+// ---- users index (fan-out, keep-alive scheduling, student-id binding) ----
+export async function touchUser(env, uid, patch = {}) {
+  const now = Date.now();
+  if (env.DB) {
+    await env.DB.prepare('INSERT INTO users (uid, created_at, last_seen_at) VALUES (?1, ?2, ?2) ON CONFLICT(uid) DO UPDATE SET last_seen_at = ?2').bind(String(uid), now).run();
+    const cols = Object.keys(patch).filter(c => ['sid_hash', 'prefs', 'eclass_until', 'alive_at'].includes(c));
+    if (cols.length) await env.DB.prepare('UPDATE users SET ' + cols.map((c, i) => c + ' = ?' + (i + 2)).join(', ') + ' WHERE uid = ?1').bind(String(uid), ...cols.map(c => patch[c] == null ? null : typeof patch[c] === 'object' ? JSON.stringify(patch[c]) : patch[c])).run();
+    return;
+  }
+  const cur = (await env.KV.get('user:' + uid, 'json')) || { uid: String(uid), created_at: now };
+  await env.KV.put('user:' + uid, JSON.stringify({ ...cur, last_seen_at: now, ...patch }));
+}
+export async function getUser(env, uid) {
+  if (env.DB) return env.DB.prepare('SELECT * FROM users WHERE uid = ?1').bind(String(uid)).first();
+  return env.KV.get('user:' + uid, 'json');
+}
+export async function uidForSid(env, sidHash) {
+  if (env.DB) { const r = await env.DB.prepare('SELECT uid FROM users WHERE sid_hash = ?1').bind(sidHash).first(); return r ? r.uid : null; }
+  return env.KV.get('sid:' + sidHash);
+}
+export async function bindSid(env, uid, sidHash) {
+  if (env.DB) { await env.DB.prepare('UPDATE users SET sid_hash = NULL WHERE sid_hash = ?1 AND uid != ?2').bind(sidHash, String(uid)).run(); return touchUser(env, uid, { sid_hash: sidHash }); }
+  await env.KV.put('sid:' + sidHash, String(uid)); return touchUser(env, uid, { sid_hash: sidHash });
+}
+export async function unbindSid(env, sidHash, uid) {
+  if (!sidHash) return;
+  if (env.DB) return env.DB.prepare('UPDATE users SET sid_hash = NULL WHERE sid_hash = ?1 AND uid = ?2').bind(sidHash, String(uid)).run();
+  if ((await env.KV.get('sid:' + sidHash)) === String(uid)) await env.KV.delete('sid:' + sidHash);
+}
+export async function listUsers(env, { eclassDue, limit = 10, olderThan } = {}) {
+  if (env.DB) {
+    if (eclassDue) return ((await env.DB.prepare('SELECT uid FROM users WHERE eclass_until > ?1 AND (alive_at IS NULL OR alive_at < ?2) ORDER BY alive_at ASC LIMIT ?3').bind(Date.now(), olderThan, limit).all()).results || []).map(r => r.uid);
+    return ((await env.DB.prepare('SELECT uid FROM users LIMIT ?1').bind(limit).all()).results || []).map(r => r.uid);
+  }
+  const r = await env.KV.list({ prefix: 'user:' }); const out = [];
+  for (const k of r.keys) { const u = await env.KV.get(k.name, 'json'); if (!u) continue; if (eclassDue && !(u.eclass_until > Date.now() && (!u.alive_at || u.alive_at < olderThan))) continue; out.push(u.uid); if (out.length >= limit) break; }
+  return out;
+}
+
+// ---- per-student-ID login guard (global, survives Telegram account switches) ----
+export async function getGuard(env, sidHash) {
+  if (env.DB) return (await env.DB.prepare('SELECT fails, until FROM login_guard WHERE sid_hash = ?1').bind(sidHash).first()) || { fails: 0, until: 0 };
+  return (await env.KV.get('guard:' + sidHash, 'json')) || { fails: 0, until: 0 };
+}
+export async function setGuard(env, sidHash, g) {
+  if (env.DB) { if (!g) return env.DB.prepare('DELETE FROM login_guard WHERE sid_hash = ?1').bind(sidHash).run(); return env.DB.prepare('INSERT INTO login_guard (sid_hash, fails, until, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(sid_hash) DO UPDATE SET fails = ?2, until = ?3, updated_at = ?4').bind(sidHash, g.fails, g.until, Date.now()).run(); }
+  if (!g) return env.KV.delete('guard:' + sidHash); return env.KV.put('guard:' + sidHash, JSON.stringify(g), { expirationTtl: 7 * 86400 });
+}
+
+// ---- outbox (public news fan-out) ----
+export async function enqueueAll(env, payload) {
+  if (!env.DB) return 0;
+  const r = await env.DB.prepare('INSERT INTO outbox (uid, payload, created_at) SELECT uid, ?1, ?2 FROM users WHERE sid_hash IS NOT NULL').bind(JSON.stringify(payload), Date.now()).run();
+  return (r.meta && r.meta.changes) || 0;
+}
+export async function takeOutbox(env, limit = 25) {
+  if (!env.DB) return [];
+  const rows = ((await env.DB.prepare('SELECT o.id, o.uid, o.payload, u.prefs FROM outbox o JOIN users u ON u.uid = o.uid ORDER BY o.id LIMIT ?1').bind(limit).all()).results) || [];
+  if (rows.length) await env.DB.prepare('DELETE FROM outbox WHERE id IN (' + rows.map(() => '?').join(',') + ')').bind(...rows.map(r => r.id)).run();
+  return rows;
+}
+export async function purgeExpired(env) { if (env.DB) await env.DB.prepare('DELETE FROM user_kv WHERE exp IS NOT NULL AND exp < ?1').bind(Date.now()).run(); }
+// users with an unfinished e-class loading flow (cron continues one step for them); returns ids only
+export async function listFlowUsers(env, limit = 1) {
+  if (!env.DB) return [];
+  return ((await env.DB.prepare("SELECT uid FROM user_kv WHERE k = 'eclass:flow' AND (exp IS NULL OR exp > ?1) LIMIT ?2").bind(Date.now(), limit).all()).results || []).map(r => r.uid);
+}
