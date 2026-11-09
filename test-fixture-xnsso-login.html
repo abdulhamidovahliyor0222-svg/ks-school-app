@@ -1,0 +1,92 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html lang="ko" xml:lang="ko" xmlns="http://www.w3.org/1999/xhtml" class="ko">
+<head>
+    <meta http-equiv="Content-Type" content="text/html; charset=UTF-8"/>
+    <meta name="viewport" content="width=300, initial-scale=1"/>
+    <meta name="imagetoolbar" content="no"/>
+    <meta http-equiv="imagetoolbar" content="no"/>
+    <title>경성대학교 로그인</title>
+    <!--[if lt IE 10]>
+        <meta http-equiv="X-UA-Compatible" content="IE=8" />
+    <![endif]-->
+    <link rel="stylesheet" href="customs/resources/xe.min.css" type="text/css" charset="UTF-8" media="all"/>
+    <link rel="stylesheet" href="customs/resources/xn.common.css" type="text/css" charset="UTF-8" media="all"/>
+    <link rel="stylesheet" href="customs/resources/jquery-ui.css" type="text/css" charset="UTF-8" media="all"/>
+    <link rel="stylesheet" href="customs/resources/default.css" type="text/css" charset="UTF-8" media="all"/>
+    <link rel="stylesheet" href="customs/resources/content_manager_mobile_login-1.css" type="text/css" charset="UTF-8" media="all"/>
+    <link rel="stylesheet" href="customs/resources/social/social.css" type="text/css" charset="UTF-8" media="all"/>
+
+</head>
+<body>
+<div id="header">
+    <h1 class="header_logo"><img src="customs/resources/login_logo.png" alt="login logo"/></h1>
+</div>
+<script language="javascript" type="text/javascript">
+    function getCookie(name) {
+        var v = document.cookie.match('(^|;) ?' + name + '=([^;]*)(;|$)');
+        return v ? v[2] : null;
+    }
+
+    function keyDown(e) {
+        var intKey = e.keyCode ? e.keyCode : e.whichCode;
+        if (intKey == 13) { //enter 키 입력시 로그인 가능
+            OnLogon();
+        }
+    }
+
+    function OnLogon() {
+        if (document.forms["form1"].login_user_id.value == "") {
+            alert("사용자 ID를 입력하세요");
+            return;
+        }
+        if (document.forms["form1"].login_user_password.value == "") {
+            alert("사용자의 로그온 비밀번호를 입력하세요");
+            return;
+        }
+
+                document.getElementById("login_form1_csrf_token").value = getCookie("xn_sso_csrf_token_for_this_login");
+
+        document.forms["form1"].action = "https://eclass.ks.ac.kr/xn-sso/gw-cb.php?from=&site=&login_type=&return_url=";
+        document.forms["form1"].target = "_top";
+        document.forms["form1"].submit();
+    }
+</script>
+<div id="login_wapper">
+    <div class="login">
+		<div class="login_title">로그인</div>
+
+		<div id="integrated_login_link_area">
+			<div class="integrated_login_btn">
+                <a href="https://econtents.ks.ac.kr/index.php?module=xn_sso2013&act=procXn_sso2013LoginGateway&from=web_redirect&login_type=sso&auto_login=false&sso_only=true&callback_url=https%3A%2F%2Feclass.ks.ac.kr%2Fxn-sso%2Fgw-cb.php%3Ffrom%3D%26site%3D%26login_type%3D%26return_url%3D"><span>통합로그인</span></a>
+            </div>
+		</div>
+
+		<div class="division_line_wrap">
+			<span class="division_line"></span>
+            <span class="division_text">or</span>
+            <span class="division_line"></span>
+		</div>
+
+        <div id="general_login_link_area">
+			<div class="login_btn">
+                <a href="https://eclass.ks.ac.kr/xn-sso/customs/pages/login-general.php"><span>일반로그인</span></a>
+            </div>
+		</div>
+    </div>
+
+    <div class="footer">
+        <div class="ft_top">
+            <div class="priv_privacy">
+                <a href="https://kscms.ks.ac.kr/kor/CMS/Board/Board.do?mCode=MN010&mode=view&mgr_seq=8&board_seq=138555" target="_blank" style="color: #702632;">개인정보처리방침</a>
+                <!--
+                &nbsp&nbsp&nbsp
+                <a href="#" target="_blank" style="color: #000000;">이메일무단수집거부</a>
+                -->
+            </div>
+        </div> <!-- class=ft_top -->
+        <p>COPYRIGHT ⓒ 2018 KYUNGSUNG UNIVERSITY. ALL RIGHTS RESERVED.</p>
+    </div> <!-- class=footer -->
+</div>
+
+</body>
+</html>
