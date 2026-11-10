@@ -144,6 +144,47 @@ export function parseSportalBoard(html) {
 // ---------- page snapshots for parser tuning (headers only) ----------
 export function shape(html) { return { len: html.length, title: (/<title>([^<]*)/i.exec(html) || [])[1] || '', tables: tables(html).slice(0, 6).map(rows => rows.slice(0, 2).map(r => r.map(c => c.t.slice(0, 20)))) }; }
 
+// Student name from a portal / sugang / menu page. English name wins over Korean.
+const looksLikeId = s => /^[A-Za-z]?\d{5,}$/.test(s) || /^\d{8,}$/.test(s);
+const looksLikeNameKo = s => /^[\uac00-\ud7a3]{2,6}(?:\s+[\uac00-\ud7a3]{1,6})?$/.test(s);
+const looksLikeNameEn = s => /^[A-Za-z][A-Za-z .'\-]{1,60}$/.test(s) && /[A-Za-z]{2,}/.test(s) && !looksLikeId(s);
+export function parsePortalProfile(html) {
+  const h = String(html || '');
+  let nameEn = '', nameKo = '';
+  const take = (en, ko) => {
+    en = txt(en || '').trim(); ko = txt(ko || '').trim();
+    if (!nameEn && looksLikeNameEn(en)) nameEn = en;
+    if (!nameKo && looksLikeNameKo(ko)) nameKo = ko;
+  };
+  const labelRe = /<t[hd][^>]*>\s*(영문\s*성명|영문명|영문이름|English\s*Name|Name\s*\(Eng(?:lish)?\)|한글\s*성명|한글명|성명|이름|Student\s*Name|Name)\s*<\/t[hd]>\s*<t[hd][^>]*>([\s\S]*?)<\/t[hd]>/gi;
+  let m;
+  while ((m = labelRe.exec(h))) {
+    const lab = txt(m[1]).replace(/\s+/g, '');
+    const val = txt(m[2]);
+    if (/영문|English|Eng/i.test(lab)) take(val, '');
+    else take('', val);
+  }
+  const text = txt(h);
+  const pair = (re, into) => { const x = re.exec(text); if (x) into(x[1]); };
+  pair(/영문(?:성명|명|이름)\s*[:：]\s*([A-Za-z][A-Za-z .'\-]{1,60})/, v => take(v, ''));
+  pair(/(?:English\s*Name|Name\s*\(Eng(?:lish)?\))\s*[:：]\s*([A-Za-z][A-Za-z .'\-]{1,60})/i, v => take(v, ''));
+  pair(/(?:한글(?:성명|명)|성명|이름)\s*[:：]\s*([\uac00-\ud7a3]{2,12})/, v => take('', v));
+  const js = (re, into) => { const x = re.exec(h); if (x) into(x[1]); };
+  js(/\b(?:eng(?:lish)?Nm|engName|userEngNm|ename|eng_nm)\s*=\s*['"]([^'"]+)['"]/i, v => take(v, ''));
+  js(/\b(?:userNm|userName|stuNm|stdNm|kname|korNm|korName|kor_nm|user_nm)\s*=\s*['"]([^'"]+)['"]/i, v => {
+    if (looksLikeNameEn(v)) take(v, ''); else take('', v);
+  });
+  if (!nameKo) {
+    const g = /([가-힣]{2,6})\s*님/.exec(text);
+    if (g && !/학생|교수|관리|사용자/.test(g[1])) take('', g[1]);
+  }
+  return { nameEn: nameEn || '', nameKo: nameKo || '' };
+}
+export function mergeProfile(a = {}, b = {}) {
+  return { nameEn: a.nameEn || b.nameEn || '', nameKo: a.nameKo || b.nameKo || '' };
+}
+
+
 // ---------- portal login chain ----------
 export class LoginFailed extends Error {}
 const PORTAL = 'https://portal.ks.ac.kr';
@@ -208,6 +249,7 @@ export async function scrapePortal(creds, log = () => {}) {
 // reads timetable / grades / attendance / notices with an already signed-in jar (same student only)
 export async function scrapePortalJar(jar, menu, log = () => {}) {
   const items = []; const shapes = {}; const errors = [];
+  let profile = parsePortalProfile(menu || '');
   const pages = Object.entries(PAGES).map(([k, u]) => [k, menu.includes(u.split('?')[0].split('/').pop()) || k === 'notices' ? u : u]);
   for (const [k, u] of pages) { // sequential, like a user clicking menu links
     try { let r = await follow(jar, u, k === 'notices' ? 'https://kscms.ks.ac.kr/sportal/Main.do' : MENU);
@@ -215,11 +257,12 @@ export async function scrapePortalJar(jar, menu, log = () => {}) {
       shapes[k] = { status: r.status, url: r.url, ...shape(r.text), raw: r.text.slice(0, 60000) };
       if (r.status >= 400) throw new Error('HTTP ' + r.status);
       if (/logout_v2|login\.do/.test(r.text.slice(0, 600))) throw new Error('session lost');
+      profile = mergeProfile(profile, parsePortalProfile(r.text));
       const parsed = k === 'timetable' ? parseTimetable(r.text) : k === 'grades' ? parseGrades(r.text) : k === 'attendance' ? parseAttendance(r.text) : parseSportalBoard(r.text);
       if (!parsed.length) errors.push(k + ': nothing parsed'); items.push(...parsed); log(k + ' ' + parsed.length);
     } catch (e) { errors.push(k + ': ' + e.message); }
   }
-  return { items, errors, shapes, jar };
+  return { items, errors, shapes, jar, profile };
 }
 
 // ---------- e-class (Canvas) ----------

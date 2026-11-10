@@ -15,7 +15,7 @@ const tabAlias = Q.get('tab') === 'grades' ? 'perf' : Q.get('tab');
 const S = { data: null, me: null, acct: null, consent: null, connect: null, ppw: null, aLoading: 0, view: VIEWS_OK.includes(tabAlias) ? tabAlias : 'home', sub: Q.get('sub') || null, seg: {}, q: '', loading: true, err: null, sort: 'score', calSel: null, calMonth: null, celebrated: false, refresh: null };
 if (Q.get('seg') === 'day') S.seg.tt = 'day';
 if (Q.get('seg')) S.seg.asg = Q.get('seg') === 'day' ? undefined : Q.get('seg');
-if (['deadlines', 'calendar', 'attendance', 'settings', 'sync', 'contacts', 'compose', 'assignments', 'assignment', 'submit', 'account'].includes(Q.get('tab'))) { S.view = 'more'; S.sub = Q.get('tab'); }
+if (['deadlines', 'calendar', 'attendance', 'settings', 'sync', 'contacts', 'compose', 'assignments', 'assignment', 'submit', 'account', 'invite'].includes(Q.get('tab'))) { S.view = 'more'; S.sub = Q.get('tab'); }
 if (Q.get('tab') === 'ai') { S.view = 'more'; S.sub = null; }
 if (Q.get('tab') === 'privacy') { S.view = 'more'; S.sub = 'account'; }
 if (Q.get('tab') === 'refresh') { S.view = Q.get('from') === 'more' ? 'more' : 'home'; if (!Q.get('open')) Q.set('open', 'refresh:' + (Q.get('rs') || 'busy')); }
@@ -130,7 +130,7 @@ function banners() {
 function classRow(c, i, live) {
   const col = D().C.color(c.name); const n = D().now;
   const prog = live && c.s != null && c.e ? Math.max(0, Math.min(100, (n.mins - c.s) / (c.e - c.s) * 100)) : null;
-  return `<div role="button" tabindex="0" class="row ${live ? 'live' : ''} in" style="animation-delay:${i * 40}ms" data-cls="${esc(c.id)}"><span class="stripe" style="background:${col};color:${col}"></span><div class="time">${fmtMin(c.s) || esc(c.start)}<small>${fmtMin(c.e) || esc(c.end || '')}</small>${live ? '<span class="nowpill">NOW</span>' : ''}</div><div class="bd"><div class="t">${esc(c.name)}</div><div class="s">${esc([c.room && 'Room ' + c.room, c.professor].filter(Boolean).join(' · ') || 'Room TBA')}</div>${prog != null ? `<div class="prog"><i style="width:${prog}%"></i></div>` : ''}</div><button class="mailbtn" data-mail="${esc(c.name)}" aria-label="Email professor">${I.mail}</button></div>`;
+  return `<div role="button" tabindex="0" class="row ${live ? 'live' : ''} in" style="animation-delay:${i * 40}ms" data-cls="${esc(c.id)}"><span class="stripe" style="background:${col};color:${col}"></span><div class="time">${fmtMin(c.s) || esc(c.start)}<small>${fmtMin(c.e) || esc(c.end || '')}</small>${live ? '<span class="nowpill">NOW</span>' : ''}</div><div class="bd"><div class="t">${esc(c.name)}</div><div class="s">${esc([c.room && roomText(c.room), c.professor].filter(Boolean).join(' · ') || 'Room TBA')}</div>${prog != null ? `<div class="prog"><i style="width:${prog}%"></i></div>` : ''}</div><button class="mailbtn" data-mail="${esc(c.name)}" aria-label="Email professor">${I.mail}</button></div>`;
 }
 function dlRow(it, i) {
   const col = D().C.color(it.course);
@@ -172,6 +172,10 @@ const ICO = {
   refresh: '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.8L4 8"/><path d="M4 3.5V8h4.5"/><path d="M4 13a8 8 0 0 0 14.3 4.8L20 16"/><path d="M20 20.5V16h-4.5"/></svg>',
   gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
   mail: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m3.5 7 8.5 6 8.5-6"/></svg>',
+  share: '<svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></svg>',
+  copy: '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+  qr: '<svg viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 14h2v2h-2zM16 16h2v2h-2zM18 18h2v2h-2zM14 18h2v2h-2z"/></svg>',
+  users: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><circle cx="17" cy="9" r="2.5"/><path d="M16 20a5 5 0 0 1 6-5"/></svg>',
   flag: '<svg viewBox="0 0 24 24"><path d="M5 4v16M5 4h14l-3 5 3 5H5"/></svg>',
   grades: '<svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/></svg>',
   chev: '<svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg>',
@@ -193,7 +197,7 @@ function pageHead({ title, sub, back, extra = '', refresh = true }) {
 }
 const VIEWS = {
   home() {
-    const d = D(); const name = (S.data && S.data.me && S.data.me.first_name) || 'there';
+    const d = D(); const name = studentName('there');
     const nx = d.next; const wk = weekOfTerm();
     const dateStr = new Date().toLocaleDateString('en-GB', { timeZone: 'Asia/Seoul', weekday: 'short', day: 'numeric', month: 'short' });
     const due7 = d.dl.filter(x => x.l.ms > 0 && x.l.ms < 7 * 864e5);
@@ -204,7 +208,7 @@ const VIEWS = {
     else if (nx) {
       const cd = nx.live ? Math.max(0, nx.e - d.now.mins) : nx.inMin;
       const when = nx.live ? 'In class now' : (cd < 120 ? 'in ' + Math.max(1, Math.round(cd)) + ' min' : (nx.off === 0 ? 'today' : DNAME[nx.dk]));
-      nextCard = `<button class="next" data-cls="${esc(nx.id)}" style="width:calc(100% - 40px);text-align:left;color:var(--color-on-brand)"><div class="l"><div class="k" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span>Next class · ${esc(when)}</span>${nx.room ? `<span class="room">Room ${esc(nx.room)}</span>` : ''}</div><div class="n">${esc(nx.name)}</div><div class="m">${fmtMin(nx.s)} – ${fmtMin(nx.e)}${nx.professor ? ' · ' + esc(nx.professor) : ''}</div></div></button>`;
+      nextCard = `<button class="next" data-cls="${esc(nx.id)}" style="width:calc(100% - 40px);text-align:left;color:var(--color-on-brand)"><div class="l"><div class="k" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span>Next class · ${esc(when)}</span>${nx.room ? `<span class="room">${esc(roomText(nx.room))}</span>` : ''}</div><div class="n">${esc(nx.name)}</div><div class="m">${fmtMin(nx.s)} – ${fmtMin(nx.e)}${nx.professor ? ' · ' + esc(nx.professor) : ''}</div></div></button>`;
     }
     const hero = `<header class="home-hero"><span class="blob b1"></span><span class="blob b2"></span>
       <button class="iconbtn${spin}" data-act="refreshdata" aria-label="Refresh my data" style="position:absolute;top:calc(10px + var(--tg-safe-top,0px));right:16px;z-index:2">${I.refresh}</button>
@@ -223,7 +227,7 @@ const VIEWS = {
     const allN = nn.length ? nn : notices().slice(0, 3);
     const newCard = `<div class="card tight"><div class="card-h"><span class="title">New for you</span>${nn.length ? `<span class="badge tint-brand">${nn.length} new</span>` : `<button class="link" data-go="updates">See all</button>`}</div>
       ${S.loading && !S.data ? `<div class="wrap" style="padding:8px 16px 16px">${skel(2, 56)}</div>` : allN.length ? allN.map(it => `<button class="lrow" data-id="${esc(it.tab)}::${esc(it.id)}">${tileIcon('bell', 'tint-info')}<div class="main"><div class="t">${esc(it.title)}</div><div class="s">${esc([it.course || it.label || LABEL[it.tab], it.tr ? 'Translated from Korean' : '', shortDate(it.date)].filter(Boolean).join(' · '))}</div></div><span class="ic chev">${ICO.chev}</span></button>`).join('') : `<div class="empty-card"><p>Notices from the portal and e-class land here.</p></div>`}</div>`;
-    return hero + stats + banners() + `<div class="stack">${dueCard}${newCard}<button class="btn ghost full" data-act="refreshdata" style="color:var(--color-brand-text)">Refresh my data</button></div>`;
+    return hero + stats + banners() + `<div class="stack">${dueCard}${inviteHomeCard()}${newCard}<button class="btn ghost full" data-act="refreshdata" style="color:var(--color-brand-text)">Refresh my data</button></div>`;
   },
 
   timetable() {
@@ -242,7 +246,7 @@ const VIEWS = {
       for (let i = 0; i < list.length; i++) {
         const c = list[i], next = list[i + 1];
         const live = nx && nx.live && nx.id === c.id;
-        rows += `<button class="tt-row" data-cls="${esc(c.id)}" style="width:100%;background:none;padding:0;margin-top:10px"><div class="tt-time"><b>${fmtMin(c.s) || esc(c.start || '')}</b><span>${fmtMin(c.e) || esc(c.end || '')}</span></div><div class="tt-card${live ? ' now' : ''}" style="--c:${d.C.color(c.name)}"><div class="row-x between"><span class="nm">${esc(c.name)}</span>${live ? '<span class="badge tint-mint">Now</span>' : ''}</div><span class="md">${esc([c.room && 'Room ' + c.room, c.professor].filter(Boolean).join(' · ') || 'Room TBA')}</span></div></button>`;
+        rows += `<button class="tt-row" data-cls="${esc(c.id)}" style="width:100%;background:none;padding:0;margin-top:10px"><div class="tt-time"><b>${fmtMin(c.s) || esc(c.start || '')}</b><span>${fmtMin(c.e) || esc(c.end || '')}</span></div><div class="tt-card${live ? ' now' : ''}" style="--c:${d.C.color(c.name)}"><div class="row-x between"><span class="nm">${esc(c.name)}</span>${live ? '<span class="badge tint-mint">Now</span>' : ''}</div><span class="md">${esc([c.room && roomText(c.room), c.professor].filter(Boolean).join(' · ') || 'Room TBA')}</span></div></button>`;
         if (next && c.e != null && next.s != null && next.s - c.e >= 60) {
           const gap = next.s - c.e; const hh = Math.floor(gap / 60), mm = gap % 60;
           rows += `<div class="lunch">Break · ${hh ? hh + ' h ' : ''}${mm ? mm + ' min' : ''}</div>`;
@@ -256,7 +260,7 @@ const VIEWS = {
     const hrs = Array.from({ length: en - st + 1 }, (_, i) => st + i);
     let html = `<div class="glass grid in" style="--cols:${days.length}"><div class="hd"></div>${days.map(k => `<div class="hd ${k === d.now.day ? 'today' : ''}">${DNAME[k]}</div>`).join('')}`;
     html += `<div class="hrs" style="height:${H + 12}px">${hrs.map(hh => `<span style="top:${(hh - st) * PX + 8}px">${hh}</span>`).join('')}</div>`;
-    html += days.map(k => `<div class="col ${k === d.now.day ? 'today' : ''}" style="height:${H + 12}px">${hrs.map(hh => `<div class="hl" style="top:${(hh - st) * PX + 8}px"></div>`).join('')}${d.tt.filter(c => c.dk === k).map((c, i) => { const s = c.s ?? 540, e = c.e ?? s + 75; return `<button class="blk in" data-cls="${esc(c.id)}" style="--c:${d.C.color(c.name)};top:${y(s) + 1}px;height:${Math.max(28, y(e) - y(s) - 2)}px;animation-delay:${i * 50}ms"><span>${esc(shortCourse(c.name))}</span>${y(e) - y(s) > 54 ? `<small>${esc(c.room || '')}</small>` : ''}</button>`; }).join('')}</div>`).join('');
+    html += days.map(k => `<div class="col ${k === d.now.day ? 'today' : ''}" style="height:${H + 12}px">${hrs.map(hh => `<div class="hl" style="top:${(hh - st) * PX + 8}px"></div>`).join('')}${d.tt.filter(c => c.dk === k).map((c, i) => { const s = c.s ?? 540, e = c.e ?? s + 75; return `<button class="blk in" data-cls="${esc(c.id)}" style="--c:${d.C.color(c.name)};top:${y(s) + 1}px;height:${Math.max(28, y(e) - y(s) - 2)}px;animation-delay:${i * 50}ms"><span>${esc(shortCourse(c.name))}</span>${y(e) - y(s) > 54 ? `<small>${esc(c.room ? roomText(c.room) : '')}</small>` : ''}</button>`; }).join('')}</div>`).join('');
     const nm = d.now.mins; const ti = days.indexOf(d.now.day);
     if (ti >= 0 && nm >= st * 60 && nm <= en * 60) html += `<div class="nowline" style="top:${38 + y(nm)}px"></div>`;
     html += '</div>';
@@ -273,11 +277,17 @@ const VIEWS = {
     if (S.loading && !S.data) return head + `<div class="stack">${skel(3, 150)}</div>`;
     if (!P.rows.length) return head + `<div class="stack"><div class="card empty-card"><div class="h3">No grades yet</div><p>Grades show up here after you sign in and refresh your data.</p><button class="btn full" data-act="refreshdata">Refresh my data</button></div></div>`;
     const hero = `<div class="gpa-hero"><span class="kicker">Semester GPA</span><div class="row-x between" style="align-items:flex-end"><span class="big">${esc(gpa)}${P.gpa != null ? '<small> / 4.5</small>' : ''}</span>${P.gpaHist && P.gpaHist.length >= 2 ? `<span class="badge" style="background:var(--color-on-brand);color:var(--color-success)">${(P.gpaHist.at(-1).gpa - P.gpaHist.at(-2).gpa) >= 0 ? '▲' : '▼'} ${Math.abs(P.gpaHist.at(-1).gpa - P.gpaHist.at(-2).gpa).toFixed(2)}</span>` : ''}</div><div class="meta"><span>${credits} credits</span>${P.cumGpa != null ? `<span>Cumulative ${P.cumGpa.toFixed(2)}</span>` : ''}<span>${P.rows.length} courses</span></div></div>`;
-    const letter = r => (r.total && r.total.label) || (r.pct != null ? String(Math.round(r.pct)) : '—');
+    const letter = r => {
+      if (r.total && r.total.label) return r.total.label;
+      if (r.pct != null) return String(Math.round(r.pct));
+      if (r.attPct != null) return 'Att ' + Math.round(r.attPct) + '%';
+      return 'Not graded yet';
+    };
+    const letterCls = r => (r.total && r.total.label) || r.pct != null ? 'h3' : 'grade-empty';
     const tintFor = r => { const p = r.pct; if (p == null) return 'tint-brand'; if (p >= 90) return 'tint-success'; if (p >= 80) return 'tint-info'; if (p >= 70) return 'tint-warning'; return 'tint-danger'; };
     const rows = P.rows.slice().sort(sorter(S.sort));
     const list = `<div class="card tight"><div class="card-h"><span class="title">Courses</span><span class="sm">Updated ${esc(ago((S.data && S.data.state.privateSync || {}).lastSynced))}</span></div>
-      ${rows.map(r => `<button class="lrow" data-course="${esc(r.key)}">${tileIcon('grades', tintFor(r))}<div class="main"><div class="t">${esc(r.name)}</div><div class="s">${esc([r.credits ? r.credits + ' cr' : '', r.total && r.total.raw ? r.total.raw : (r.pct != null ? Math.round(r.pct) + '/100' : '')].filter(Boolean).join(' · ') || 'Course')}</div></div><span class="h3" style="color:var(--color-brand-text)">${esc(letter(r))}</span></button>`).join('')}</div>`;
+      ${rows.map(r => `<button class="lrow" data-course="${esc(r.key)}">${tileIcon('grades', tintFor(r))}<div class="main"><div class="t">${esc(r.name)}</div><div class="s">${esc([r.credits ? r.credits + ' cr' : '', r.total && r.total.raw ? r.total.raw : (r.pct != null ? Math.round(r.pct) + '/100' : '')].filter(Boolean).join(' · ') || 'Course')}</div></div><span class="${letterCls(r)}" style="color:var(--color-brand-text);font-size:${letter(r) === 'Not graded yet' ? '11px' : ''};max-width:7.5rem;text-align:right">${esc(letter(r))}</span></button>`).join('')}</div>`;
     const flags = [];
     if (P.best) flags.push(`<button class="flag g" data-course="${esc(P.best.key)}">▲ Best · ${esc(P.best.name)} ${Math.round(P.best.pct)}</button>`);
     if (P.weakest && P.weakest !== P.best) flags.push(`<button class="flag b" data-course="${esc(P.weakest.key)}">▼ Weakest · ${esc(P.weakest.name)} ${Math.round(P.weakest.pct)}</button>`);
@@ -312,6 +322,7 @@ const VIEWS = {
     const row = (go, icon, tint, title, sub, right = '') => `<button class="lrow" ${go.startsWith('act:') ? `data-act="${go.slice(4)}"` : go.includes(':') ? `data-go="${go}"` : `data-sub="${go}"`}>${tileIcon(icon, tint)}<div class="main"><div class="t">${title}</div><div class="s">${sub}</div></div>${right || `<span class="ic chev">${ICO.chev}</span>`}</button>`;
     const head = pageHead({ title: 'More', sub: 'Assignments, account and refresh' });
     return head + banners() + `<div class="stack">
+      ${inviteMoreCard()}
       <div class="card tight more-list">
         ${row('act:eclassconnect', 'link', connected ? 'tint-success' : 'tint-warning', connected ? 'Reconnect e-class' : 'Connect e-class', connected ? 'Connected · tap to reconnect with a new code' : 'One Authenticator code unlocks assignments and notices', connected ? '<span class="badge tint-success">On</span>' : '<span class="badge tint-warning">Off</span>')}
         ${row('act:refreshdata', 'refresh', 'tint-brand', 'Refresh my data', s.txt || 'Pull portal, e-class and campus boards now')}
@@ -399,6 +410,7 @@ const SUBS = {
     const until = ec.until ? new Date(ec.until).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }) + ' KST' : '';
     return subHero('Account & privacy', 'Your data, your controls', 'icon_settings_256.svg') + `<div class="wrap acct">
       <section class="sec"><div class="glass pad in">
+        <div class="kv"><span>Name</span><b>${esc(a.name || studentName('—'))}</b></div>
         <div class="kv"><span>Student ID</span><b>${esc(a.studentId || 'not signed in')}</b></div>
         <div class="kv"><span>Session</span><b>${esc(a.sessionExp ? 'until ' + kday(a.sessionExp) + ' KST' : sessInfo())}</b></div>
         <div class="kv"><span>Consent given</span><b>${a.consentAt ? esc(shortDate(String(a.consentAt).slice(0, 10))) : '—'}</b></div>
@@ -419,6 +431,92 @@ const SUBS = {
     </div>`;
   },
 };
+
+// ---------- invite friends ----------
+function invData() { return S.invite || (S.data && S.data.invite) || null; }
+function inviteHomeCard() {
+  const v = invData(); if (!S.data || !v || !v.link) return '';
+  const n = v.joined || 0;
+  const line = n ? `${n} ${n === 1 ? 'friend' : 'friends'} joined${v.badge ? ' · ' + esc(v.badge) : ''}` : 'Classmates get timetable, grades and notices in English.';
+  return `<div class="card invite-mini">
+    <div class="im-ic">${ICO.users}</div>
+    <div class="im-tx"><b>Invite classmates</b><span>${line}</span></div>
+    <button class="btn-chip" data-act="inviteshare" aria-label="Share your invite on Telegram">Share</button>
+    <button class="im-more" data-sub="invite" aria-label="Open invite friends">${ICO.chev || '›'}</button>
+  </div>`;
+}
+function inviteMoreCard() {
+  const v = invData(); const n = (v && v.joined) || 0;
+  return `<button class="card invite-cta" data-sub="invite">
+    <span class="ic-tile">${ICO.users}</span>
+    <span class="cta-tx"><b>Invite friends</b><span>${n ? `${n} joined${v.badge ? ' · ' + esc(v.badge) : ''}` : 'Share one link with your class · EN + 한국어'}</span></span>
+    <span class="cta-go">Share</span>
+  </button>`;
+}
+function ladderHtml(v) {
+  const MS = [[1, 'Campus starter'], [3, 'Connector'], [5, 'Ambassador'], [10, 'Captain'], [20, 'Campus legend']];
+  const n = (v && v.joined) || 0;
+  return `<ol class="ladder">${MS.map(([at, lab]) => {
+    const on = n >= at; const next = !on && (!v.next || v.next.at === at);
+    return `<li class="${on ? 'on' : ''}${next ? ' next' : ''}"><span class="dot">${on ? '✓' : at}</span><span class="lb"><b>${esc(lab)}</b><small>${at} ${at === 1 ? 'friend' : 'friends'}</small></span></li>`;
+  }).join('')}</ol>`;
+}
+async function loadInvite(force) {
+  if (S.invite && S.invite.qr && !force) return S.invite;
+  try { S.invite = await api('/api/invite'); }
+  catch (e) { S.invite = S.invite || (S.data && S.data.invite) || null; S.inviteErr = e.message || 'Could not load your link'; }
+  return S.invite;
+}
+function shareInvite() {
+  const v = invData(); if (!v || !v.link) { toast('Your invite link is still loading'); return; }
+  hap('medium');
+  const text = v.shareText || ('KS School Updates — Kyungsung in English\n' + v.link);
+  const short = 'Kyungsung timetable, grades & notices in English · 경성대 시간표·성적·공지 영어로';
+  const u = `https://t.me/share/url?url=${encodeURIComponent(v.link)}&text=${encodeURIComponent(short)}`;
+  try {
+    if (tg && typeof tg.shareMessage === 'function' && v.preparedId) { tg.shareMessage(v.preparedId); return; }
+    if (tg && tg.openTelegramLink) { tg.openTelegramLink(u); return; }
+  } catch {}
+  if (navigator.share) { navigator.share({ title: 'KS School Updates', text, url: v.link }).catch(() => {}); return; }
+  open(u, '_blank', 'noopener');
+}
+async function copyInvite(withText) {
+  const v = invData(); if (!v || !v.link) { toast('Your invite link is still loading'); return; }
+  const val = withText ? (v.shareText || v.link) : v.link;
+  try { await navigator.clipboard.writeText(val); hap('ok'); toast(withText ? 'Message copied — paste in KakaoTalk' : 'Link copied'); }
+  catch {
+    const ta = document.createElement('textarea'); ta.value = val; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); toast(withText ? 'Message copied' : 'Link copied'); hap('ok'); } catch { toast('Copy failed — long-press the link'); } ta.remove();
+  }
+}
+async function qrSheet() {
+  const v = await loadInvite(true);
+  if (!v || !v.qr) { toast('QR code unavailable right now'); return; }
+  openSheet(`<div class="sh-hero"><div class="k">Invite with QR</div><h3 id="sheetTitle">Scan to join KS School</h3><p>Post it on a class board, a slide, or KakaoTalk. Opens the Telegram bot.</p></div>
+    <div class="qr-box" role="img" aria-label="QR code for your invite link">${v.qr}</div>
+    <p class="qr-link">${esc(v.link)}</p>
+    <div class="btnrow"><button class="btn" data-act="invitecopy">${ICO.copy}Copy link</button><button class="btn ghost" data-act="inviteshare">${ICO.share}Share</button></div>`);
+}
+function maybeInvitePrompt(afterSignIn) {
+  try { if (localStorage.getItem('ks_invite_prompted')) return; } catch {}
+  if (Q.has('shot') && !Q.has('prompt')) return;
+  setTimeout(async () => {
+    const v = await loadInvite(false);
+    if (!v || !v.link) return;
+    try { localStorage.setItem('ks_invite_prompted', String(Date.now())); } catch {}
+    openSheet(`<div class="sh-hero invite-hero"><div class="k">${afterSignIn ? 'You are all set' : 'Share KS School'}</div><h3 id="sheetTitle">Bring your classmates</h3><p>Your timetable and grades are synced. Friends at Kyungsung get the same — in English, free.</p></div>
+      <div class="inv-msg"><b>EN</b> Kyungsung timetable, grades, deadlines and campus news in English.<br><b>KO</b> 경성대 시간표·성적·과제 마감·캠퍼스 소식을 영어로.</div>
+      <button class="btn full" data-act="inviteshare">${ICO.share}Share on Telegram</button>
+      <div class="btnrow" style="margin-top:10px"><button class="btn ghost" data-act="invitecopytext">${ICO.copy}Copy for KakaoTalk</button><button class="btn ghost" data-act="inviteqr">${ICO.qr}QR code</button></div>
+      <button class="link" style="margin:14px auto 0;display:block" data-act="closesheet">Maybe later</button>`);
+  }, afterSignIn ? 900 : 300);
+}
+function claimStartRef() {
+  let raw = '';
+  try { raw = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || Q.get('tgWebAppStartParam') || Q.get('ref') || Q.get('startapp') || ''; } catch {}
+  if (!raw || DEMO) return;
+  api('/api/invite/claim', { code: raw }).catch(() => {});
+}
 
 // ---------- contacts & email ----------
 const OFFICES = [
@@ -455,7 +553,7 @@ const TPL = {
 };
 function applyTpl(tpl, lang) {
   const m = S.mail; m.tpl = tpl; m.lang = lang; if (!tpl) return;
-  const n = (S.data && S.data.me && S.data.me.first_name) || 'Ali';
+  const n = studentName('Student');
   const p = m.prof || (lang === 'ko' ? '' : '') || (lang === 'ko' ? '교수' : ''); const c = m.course || (lang === 'ko' ? '수업명' : 'Course');
   const pn = (m.prof || '').replace(/^prof(essor)?\.?\s*/i, '') || (lang === 'ko' ? '' : '[name]');
   [m.subject, m.body] = TPL[tpl][lang](c, lang === 'ko' ? (pn ? pn : '') : pn, n);
@@ -539,6 +637,47 @@ function asgBody(it) { // translated description with "Show original" toggle
   return { title, desc, ko: !!orig, toggle: ko.desc || ko.title ? `<button class="act" data-act="asgorig">${orig ? 'Show translation' : 'Show original'}</button>` : '' };
 }
 Object.assign(SUBS_EXTRA, {
+  invite() {
+    if (!S.invite && !S.inviteLoading) { S.inviteLoading = 1; loadInvite(true).then(() => { S.inviteLoading = 0; if (S.sub === 'invite') render(); }); }
+    const v = invData() || {};
+    const n = v.joined || 0, sn = v.signedIn || 0;
+    const head = pageHead({ title: 'Invite friends', sub: 'Grow KS School across campus', back: true, refresh: false });
+    const nextTxt = v.next ? `${v.next.left} more ${v.next.left === 1 ? 'friend' : 'friends'} to <b>${esc(v.next.label)}</b>` : 'Every milestone unlocked. Thank you!';
+    const progress = v.next ? Math.round(100 * (n - (v.earned && v.earned.length ? v.earned[v.earned.length - 1].at : 0)) / Math.max(1, v.next.at - (v.earned && v.earned.length ? v.earned[v.earned.length - 1].at : 0))) : 100;
+    return head + `<div class="stack">
+      <section class="invite-hero-card">
+        <span class="blob b1"></span><span class="blob b2"></span>
+        <div class="ih-kicker">Invite classmates</div>
+        <h2>Kyungsung, in English.<br><span>함께 쓰면 더 편해요.</span></h2>
+        <p>Share your link. When a friend opens the bot and signs in, it counts here. Only the count is shown — never their name or data.</p>
+        <div class="ih-stats">
+          <div><b>${n}</b><span>${n === 1 ? 'friend joined' : 'friends joined'}</span></div>
+          <div><b>${sn}</b><span>signed in</span></div>
+          <div><b>${esc(v.badge || '—')}</b><span>your badge</span></div>
+        </div>
+      </section>
+      <div class="card invite-actions">
+        <button class="btn full big" data-act="inviteshare">${ICO.share}Share on Telegram</button>
+        <div class="ia-row">
+          <button class="btn ghost" data-act="invitecopy">${ICO.copy}Copy link</button>
+          <button class="btn ghost" data-act="inviteqr">${ICO.qr}QR code</button>
+        </div>
+        <button class="btn ghost full" data-act="invitecopytext">${ICO.copy}Copy message for KakaoTalk</button>
+        <div class="link-pill" title="${esc(v.link || '')}"><span>${esc(v.link || 'Loading your link…')}</span></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><span class="title">Milestones</span><span class="sm">${nextTxt}</span></div>
+        <div class="mbar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.max(0, Math.min(100, progress))}"><i style="width:${Math.max(4, Math.min(100, progress))}%"></i></div>
+        ${ladderHtml(v)}
+        <p class="note" style="margin-top:12px">Badges are just for fun — no money or prizes. Unofficial student app.</p>
+      </div>
+      <div class="card inv-preview">
+        <div class="card-h"><span class="title">What friends see</span></div>
+        <pre>${esc(v.shareText || '')}</pre>
+      </div>
+    </div>`;
+  },
+
   assignments() {
     const A0 = asgs(); const A = S.asgCourse ? A0.filter(a => a.ck === S.asgCourse) : A0;
     const cName = S.asgCourse && (D().C.list.find(c => c.k === S.asgCourse) || {}).name;
@@ -646,7 +785,7 @@ function classSheet(id) {
   const sessions = d.tt.filter(x => L.norm(x.name) === L.norm(c.name)).map(x => DNAME[x.dk] + ' ' + fmtMin(x.s)).join(', ');
   const nextDl = d.dl.find(x => x.l.ms > 0 && d.C.find(x.course) === d.C.find(c.name));
   const kv = (k, v) => v ? `<div class="kv"><span>${k}</span><b>${esc(v)}</b></div>` : '';
-  openSheet(`<div class="sh-hero" style="--c:${col}"><div class="k">${DNAME[c.dk]} · ${fmtMin(c.s)}–${fmtMin(c.e)}</div><h3>${esc(c.name)}</h3><p>${c.room ? 'Room ' + esc(c.room) : 'Room TBA'}</p></div>
+  openSheet(`<div class="sh-hero" style="--c:${col}"><div class="k">${DNAME[c.dk]} · ${fmtMin(c.s)}–${fmtMin(c.e)}</div><h3>${esc(c.name)}</h3><p>${esc(roomText(c.room))}</p></div>
   ${r ? statTiles(r, col) : ''}
   <div class="kvs">${kv('Professor', c.professor)}${kv('Credits', c.credits)}${kv('Sessions', sessions)}${kv('Next deadline', nextDl ? nextDl.title + ' · ' + nextDl.l.txt : '')}</div>
   <div class="btnrow"><button class="btn" data-mail="${esc(c.name)}">${I.mail}Email</button><button class="btn ghost" data-asgc="${esc(r ? r.key : L.norm(c.name))}">${I.doc}Assignments</button>${r ? `<button class="btn ghost" data-course="${esc(r.key)}">Performance</button>` : ''}</div>`);
@@ -707,7 +846,7 @@ async function load(trigger) {
     if (trigger) {
       api('/api/check', { force: trigger === 'force' }).then(r => { if (r && !r.throttled && r.added) setTimeout(() => load(false), 6000); }).catch(() => {});
     }
-    const d = await api('/api/feed'); d._v = Date.now(); S.data = d; S.err = DEMO && Q.has('fail') ? 'network timeout (fetch /api/feed took longer than 10 s)' : null;
+    const d = await api('/api/feed'); d._v = Date.now(); maybeSwitchStudent(d.me && d.me.studentId); S.data = d; if (d.invite) S.invite = { ...S.invite, ...d.invite }; S.err = DEMO && Q.has('fail') ? 'network timeout (fetch /api/feed took longer than 10 s)' : null;
     const ps = d.state.privateSync || {}; const stale = !ps.lastSynced || Date.now() - new Date(ps.lastSynced) > 30 * 6e4;
     if (ps.status === 'eclass_loading' && !contRun) setTimeout(runContinue, 300);
     if (trigger && stale && !['requested', 'running', 'eclass_loading'].includes(ps.status)) api('/api/sync', {}).then(r => { if (r && r.privateSync) { S.data.state.privateSync = r.privateSync; render(); } }).catch(() => {});
@@ -718,7 +857,7 @@ async function load(trigger) {
     S.err = e.message; hap('error');
   } finally { S.loading = false; }
   if ($('#nav').style.display !== 'none') render();
-  const op = Q.get('open'); if (op && S.data && !S.opened) { S.opened = 1; const [k, v] = op.split(':'); if (k === 'cls') classSheet(v || (D().tt[0] || {}).id); if (k === 'course') courseSheet(v || (D().perf.rows.find(r => r.asg.length) || {}).key);    if (k === 'mail') compose({ course: (D().tt[0] || {}).name }); if (k === 'privacy') openSheet(PRIVACY_HTML); if (k === 'delete') deleteSheet();
+  const op = Q.get('open'); if (op && S.data && !S.opened) { S.opened = 1; const [k, v] = op.split(':'); if (k === 'cls') classSheet(v === 'next' && D().next ? D().next.id : (v || (D().tt[0] || {}).id)); if (k === 'invite-qr') qrSheet(); if (k === 'course') courseSheet(v || (D().perf.rows.find(r => r.asg.length) || {}).key);    if (k === 'mail') compose({ course: (D().tt[0] || {}).name }); if (k === 'privacy') openSheet(PRIVACY_HTML); if (k === 'delete') deleteSheet();
     if (k === 'item') { const it = notices()[0]; if (it) itemSheet(it); } if (k === 'refresh') showRefreshPreset(v || Q.get('rs') || 'busy'); }
   if (Q.get('asg') && S.data && !S.asgId) { const A = asgs(); const a = A.find(x => x.todo && x.it.desc) || A.find(x => x.todo) || A[0]; if (a) { S.asgId = a.key; if (Q.get('orig')) S.asgOrig = true; if (['assignment', 'submit'].includes(Q.get('tab'))) S.sub = Q.get('tab');
     if (S.sub === 'submit') { S.sm = { for: a.key, step: Q.get('step') || 'form', files: Q.get('files') ? [{ name: 'Midterm_report_final_v3_AliMuhammad.pdf', size: 2411724, type: 'application/pdf' }, { name: 'IMG_20261103_scan.jpg', size: 846233, type: 'image/jpeg' }] : [], text: Q.get('files') ? 'Answers for questions 1-4 are in the PDF. Question 5 is below.' : '', comment: '' }; } render(); } }
@@ -822,8 +961,12 @@ async function doLogin() {
   try {
     const r = await api('/api/login', { id, password: pw, keep });
     clearTimeout(t1); clearTimeout(t2); setStep(3);
-    pwEl.value = ''; Sess.save(r.token, r.exp); hap('ok'); S.login.lockUntil = 0; $('#nav').style.display = '';
+    pwEl.value = '';
+    S.data = null; S.acct = null; S.contacts = null;
+    Sess.save(r.token, r.exp); hap('ok'); S.login.lockUntil = 0; $('#nav').style.display = '';
+    if (r.me && r.me.studentId) rememberSid(r.me.studentId);
     await load(true);
+    if (r.invitePrompt) maybeInvitePrompt(true);
     if (r.eclass && r.eclass.connected === false) showConnect();
   } catch (e) {
     clearTimeout(t1); clearTimeout(t2); setStep(-1); if (stepsEl) stepsEl.style.display = 'none';
@@ -850,7 +993,7 @@ async function doLogin() {
   }
 }
 const sessInfo = () => { const m = /^v1\.\d+\.(\d+)\./.exec(Sess.t || ''); return m ? 'Session ends ' + new Date(+m[1]).toLocaleString('en-GB', { timeZone: 'Asia/Seoul', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + ' KST' : 'Signed in on this device'; };
-async function signOut() { hap('medium'); try { await api('/api/logout', {}); } catch { } Sess.clear(); S.data = null; S.acct = null; S.celebrated = false; showLogin('signed out'); }
+async function signOut() { hap('medium'); try { await api('/api/logout', {}); } catch { } Sess.clear(); clearClientCaches(); showLogin('signed out'); }
 
 // ---- e-class one-time connect ----
 const shiftTxt = (iso) => { const ms = Date.parse(iso || '') - Date.now(); if (isNaN(ms) || ms <= 0) return 'expired'; return `${Math.floor(ms / 6e4)}:${String(Math.floor(ms % 6e4 / 1e3)).padStart(2, '0')}`; };
@@ -1033,7 +1176,7 @@ async function refreshData() {
       }
     }
     step('Refreshing boards and your saved data', 'busy');
-    const d = await api('/api/feed'); d._v = Date.now(); S.data = d;
+    const d = await api('/api/feed'); d._v = Date.now(); maybeSwitchStudent(d.me && d.me.studentId); S.data = d; if (d.invite) S.invite = { ...S.invite, ...d.invite };
     const ps = (d.state && d.state.privateSync) || {};
     const items = d.items || {};
     const res = S.refresh.result || {};
@@ -1129,6 +1272,7 @@ async function boot() {
   let me = null;
   try { me = await api('/api/me'); } catch (e) { if (e.status === 403) return gate(e.why); }
   S.me = me || {};
+  claimStartRef();
   if (!DEMO) { await Sess.load(); }
   if (S.me.consent === false || Q.get('tab') === 'consent' || Q.has('consent')) return showConsent();
   if (Q.get('tab') === 'login') return showLogin(Q.get('why') || '');
@@ -1136,6 +1280,8 @@ async function boot() {
   if (Q.get('tab') === 'connect') { await load(true); return showConnect(); }
   await load(true);
   if (Q.get('connect') === 'eclass') showConnect();
+  else if (Q.get('open') === 'invite') maybeInvitePrompt(false);
+  else if (S.data && (S.data.state.privateSync || {}).lastSynced && S.sub !== 'invite' && Q.get('tab') !== 'invite') maybeInvitePrompt(false);
 }
 
 // ---------- events ----------
@@ -1185,6 +1331,10 @@ document.addEventListener('click', async e => {
   if (a === 'consentagree') { acceptConsent(); return; }
   if (a === 'consentnotice') { openSheet(PRIVACY_HTML); return; }
   if (a === 'keeptoggle') { S.login.keep = !(S.login.keep !== false); t.setAttribute('aria-checked', S.login.keep); const sw = t.querySelector('.sw'); if (sw) sw.classList.toggle('on', S.login.keep); const sm = t.querySelector('.lks small'); if (sm) sm.textContent = S.login.keep ? '30 days. Your password is encrypted so sync can run for you.' : '12 hours. Each sync will ask for your password once.'; hap('sel'); return; }
+  if (a === 'inviteshare') { shareInvite(); return; }
+  if (a === 'invitecopy') { copyInvite(false); return; }
+  if (a === 'invitecopytext') { copyInvite(true); return; }
+  if (a === 'inviteqr') { qrSheet(); return; }
   if (a === 'eclassconnect') { closeSheet(); showConnect(); return; }
   if (a === 'connectstart') { connectStart(); return; }
   if (a === 'connectotp') { submitConnectOtp(); return; }

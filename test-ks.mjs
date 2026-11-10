@@ -2,7 +2,8 @@
 import { runPrivateSync, eclassConnect, submitOtp, continueEclass } from './worker.js';
 import { UserStore } from './store.js';
 import { makeD1, makeKV } from './d1mock.mjs';
-import { parseTimetable, parseGrades, parseAttendance, parseSportalBoard, Jar, decodeBody, iframeLogin, portalReason } from './ks.js';
+import { parseTimetable, parseGrades, parseAttendance, parseSportalBoard, parsePortalProfile, Jar, decodeBody, iframeLogin, portalReason } from './ks.js';
+import { friendlyPersonName, formatRoom, displayName, parseRefCode, inviteLadder, inviteLinks } from './names.js';
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
 
 // ---- parsers ----
@@ -14,6 +15,27 @@ ok(parseTimetable(list)[0].professor === '김교수', 'list timetable');
 ok(parseGrades(`<table><tr><th>년도</th><th>교과목명</th><th>학점</th><th>등급</th><th>평점</th></tr><tr><td>2026-1</td><td>운영체제</td><td>3</td><td>A+</td><td>4.5</td></tr></table>`)[0].score === 'A+ · 4.5', 'grades');
 ok(parseAttendance(`<table><tr><th>교과목명</th><th>출석</th><th>결석</th><th>지각</th></tr><tr><td>운영체제</td><td>10</td><td>1</td><td>0</td></tr></table>`)[0].status.includes('absent 1'), 'attendance');
 ok(parseSportalBoard(`<a href='?mCode=MN026-031&mode=view&mgr_seq=1&board_seq=99'>공지 <b>A</b></a></td><td class="date">2026.11.01</td>`)[0].id === 'sp|99', 'sportal board');
+
+{
+  const p = parsePortalProfile('<table><tr><th>학번</th><td>202312345</td><th>성명</th><td>박민준</td><th>영문명</th><td>PARK MINJUN</td></tr></table>');
+  ok(p.nameKo === '박민준' && p.nameEn === 'PARK MINJUN', 'profile from labelled table');
+  const p2 = parsePortalProfile('<div>박민준님 환영합니다</div><script>var userNm="박민준"; var engNm="PARK MINJUN";</script>');
+  ok(p2.nameKo === '박민준' && p2.nameEn === 'PARK MINJUN', 'profile from menu greeting + JS');
+  ok(!parsePortalProfile('<th>학번</th><td>a202312345</td>').nameEn && !parsePortalProfile('<th>학번</th><td>a202312345</td>').nameKo, 'student id is not a name');
+  ok(friendlyPersonName('PARK MINJUN', '박민준', 'Sardor') === 'Minjun', 'Korean-order English name -> given name');
+  ok(friendlyPersonName('MINJUN PARK', '', 'Sardor') === 'Minjun', 'Western-order English name -> given name');
+  ok(friendlyPersonName('TOSHMETOV SARDOR', '', 'X') === 'Sardor', 'all-caps family given -> given name');
+  ok(friendlyPersonName('', '박민준', 'Sardor') === '박민준', 'Korean name when no English');
+  ok(friendlyPersonName('', '', 'Sardor') === 'Sardor', 'Telegram fallback');
+  ok(displayName({ first_name: 'Sardor', name: 'Minjun' }) === 'Minjun', 'displayName prefers portal name');
+  ok(formatRoom('Bldg.30 #702') === 'Bldg 30 · Room 702', 'format Bldg.30 #702');
+  ok(formatRoom('Bldg.30 #402') === 'Bldg 30 · Room 702'.replace('702','402'), 'format Bldg.30 #402');
+  ok(formatRoom('9-301') === 'Bldg 9 · Room 301', 'format 9-301');
+  ok(parseRefCode('ref_ab23cd45') === 'ab23cd45' && !parseRefCode('ref_OWNUID01'), 'ref code shape');
+  ok(inviteLinks('ab23cd45').link.includes('start=ref_ab23cd45'), 'invite deep link');
+  ok(inviteLadder(2).badge === 'Campus starter' && inviteLadder(2).next.at === 3, 'milestone ladder');
+}
+
 const j = new Jar(); j.set('bandi.ks.ac.kr', 'a=1; Domain=.ks.ac.kr; Path=/'); j.set('portal.ks.ac.kr', 'b=2; Path=/');
 ok(j.header('https://apps.ks.ac.kr/x') === 'a=1' && j.header('https://portal.ks.ac.kr/') === 'a=1; b=2', 'cookie jar domains');
 ok(decodeBody(new Uint8Array([0xbf, 0xf9]), 'text/html; charset=euc-kr') === '월', 'euc-kr decode');
