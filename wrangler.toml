@@ -6,7 +6,7 @@ workers_dev = true
 [assets]
 directory = "./public"
 binding = "ASSETS"
-run_worker_first = ["/", "/index.html", "/api/*", "/push", "/push/*", "/n8n/*", "/admin/*", "/private/*", "/tg/*", "/health"]
+run_worker_first = ["/", "/index.html", "/api/*", "/push", "/push/*", "/n8n/*", "/admin/*", "/private/*", "/tg/*", "/health", "/i", "/i/*"]
 
 [triggers]
 crons = ["0 23,4,10 * * *", "*/5 * * * *"]  # boards 08:00, 13:00, 19:00 KST (+ expired-row purge); every 5 min: one e-class flow step OR notification batch OR keep-alive batch
@@ -26,11 +26,14 @@ migrations_dir = "migrations"
 [vars]
 APP_ORIGIN = "https://ks-school-app.allen-ali.workers.dev"
 EXAONE_KEY_EXPIRES = "2026-12-06T00:00:00+09:00"
+# Change this and redeploy to rename the bot in every invite link. If unset, the Worker uses getMe.
+BOT_USERNAME = "korean_universities_bot"
+BOT_USERNAME_OLD = "kyungsung_updates_ali_bot"
 # OWNER_UID = Ali's Telegram user id (for the one-time data migration + owner-only debug). Set as a var at deploy time.
 
 [ai]
 binding = "AI"
 
 # Secrets (names only; set with `npx wrangler secret put NAME`, never in this file):
-#   BOT_TOKEN, SESSION_SECRET, CRED_KEY (base64 32 bytes), EXAONE_API_KEY, PUSH_TOKEN, PRIVATE_PUSH_TOKEN, TG_WEBHOOK_SECRET
+#   BOT_TOKEN (new bot), BOT_TOKEN_OLD (kyungsung_updates_ali_bot, transition), SESSION_SECRET, CRED_KEY (base64 32 bytes), EXAONE_API_KEY, PUSH_TOKEN, PRIVATE_PUSH_TOKEN, TG_WEBHOOK_SECRET
 # KS_PORTAL_ID / KS_PORTAL_PASSWORD / ALLOWED_USER_ID / ALI_CHAT_ID are no longer used; delete after migration.

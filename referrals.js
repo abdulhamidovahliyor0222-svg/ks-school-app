@@ -1,11 +1,12 @@
 // Invite-friends: opaque referral codes, join/sign-in counts, no personal data of referred users.
 import { friendlyPersonName, inviteLadder, inviteLinks, inviteShareText, parseRefCode } from './names.js';
 import { qrSvg } from './qr.js';
+import { parsePortalProfile, mergeProfile } from './ks.js';
 
 const ALPH = 'abcdefghjkmnpqrstuvwxyz23456789';
 
-function randCode() {
-  const b = new Uint8Array(8);
+function randCode(len = 6) {
+  const b = new Uint8Array(len);
   crypto.getRandomValues(b);
   return [...b].map(x => ALPH[x % ALPH.length]).join('');
 }
@@ -34,9 +35,9 @@ export async function inviteCounts(env, code) {
   return { joined: Number(r && r.joined) || 0, signedIn: Number(r && r.signedIn) || 0 };
 }
 
-export async function inviteSummary(env, uid) {
+export async function inviteSummary(env, uid, { username } = {}) {
   const code = await ensureInvite(env, uid);
-  const links = inviteLinks(code);
+  const links = inviteLinks(code, username);
   const counts = await inviteCounts(env, code);
   const ladder = inviteLadder(counts.joined);
   let qr = '';
@@ -44,8 +45,9 @@ export async function inviteSummary(env, uid) {
   return {
     code,
     link: links.link,
+    pretty: links.pretty,
     startapp: links.startapp,
-    shareText: inviteShareText(links.link),
+    shareText: inviteShareText(links.link, username),
     joined: counts.joined,
     signedIn: counts.signedIn,
     ...ladder,
@@ -90,10 +92,36 @@ export async function handleBotStart(env, fromId, text) {
 }
 
 export function welcomeHtml(invited) {
-  const intro = invited
-    ? 'A classmate invited you to <b>KS School Updates</b> — your Kyungsung timetable, grades, deadlines and campus news in English.\n\n친구가 경성대 소식을 영어로 보는 앱으로 초대했습니다.'
-    : '🎓 <b>KS School Updates</b>\nYour timetable, grades, e-class deadlines and campus news in English.';
-  return intro + '\n\n<i>Unofficial student app, not affiliated with Kyungsung University.</i>';
+  return startWelcomeCaption(invited);
+}
+
+export function startWelcomeCaption(invited) {
+  const hello = invited
+    ? 'A classmate invited you to <b>Korean Universities</b> — your school life in English, starting with Kyungsung University.'
+    : 'Welcome to <b>Korean Universities</b> — your school life in English, starting with Kyungsung University.';
+  return [
+    hello,
+    '',
+    '• Timetable and classrooms',
+    '• Grades and GPA',
+    '• Assignments and deadlines',
+    '• Campus notices, in English',
+    '',
+    'Free, made by an international student. Sign in with your own portal account — your data stays private.',
+    '',
+    '<i>Unofficial student app, not affiliated with Kyungsung University. More universities coming.</i>',
+  ].join('\n');
+}
+
+export function movedToNewBotHtml(username) {
+  const handle = '@' + String(username || 'korean_universities_bot').replace(/^@/, '');
+  return [
+    'We moved! This app is now <b>Korean Universities</b>, starting with Kyungsung University.',
+    '',
+    `Open ${handle} to keep your timetable, grades and notices.`,
+    '',
+    `경성대 앱이 ${handle} 으로 이전했어요. 새 봇을 열어주세요.`,
+  ].join('\n');
 }
 
 export async function savePortalProfile(us, profile) {
@@ -104,18 +132,45 @@ export async function savePortalProfile(us, profile) {
   const cur = (await us.get('profile', 'json')) || {};
   const next = { nameEn: nameEn || cur.nameEn || '', nameKo: nameKo || cur.nameKo || '', at: new Date().toISOString() };
   next.name = friendlyPersonName(next.nameEn, next.nameKo, '') || '';
+  if (profile.source || cur.source) next.source = profile.source || cur.source;
   await us.put('profile', JSON.stringify(next));
   return next;
 }
 
+export async function backfillPortalProfile(us) {
+  if (!us) return null;
+  const cur = (await us.get('profile', 'json')) || {};
+  if (cur.nameEn || cur.nameKo || cur.name) return cur;
+  const debug = await us.get('debug:portal', 'json');
+  const shapes = debug && debug.shapes;
+  if (!shapes || typeof shapes !== 'object') return cur;
+  let profile = { nameEn: '', nameKo: '' };
+  let source = '';
+  for (const page of ['attendance', 'grades', 'timetable', 'menu', 'notices']) {
+    const rec = shapes[page];
+    const raw = typeof rec === 'string' ? rec : rec && rec.raw;
+    if (typeof raw !== 'string' || raw.length < 40) continue;
+    const parsed = parsePortalProfile(raw);
+    const before = profile.nameEn || profile.nameKo;
+    profile = mergeProfile(profile, parsed);
+    if (!before && (parsed.nameEn || parsed.nameKo)) source = page;
+    if (profile.nameEn && profile.nameKo) break;
+  }
+  if (profile.nameEn || profile.nameKo) return savePortalProfile(us, { ...profile, source: source || 'debug' });
+  return cur;
+}
+
 export async function readDisplayProfile(us, telegramFirst) {
-  const p = (us && await us.get('profile', 'json')) || {};
-  const name = friendlyPersonName(p.nameEn, p.nameKo, telegramFirst || '');
+  let p = (us && await us.get('profile', 'json')) || {};
+  if (!(p.nameEn || p.nameKo || p.name)) p = (await backfillPortalProfile(us)) || p;
+  const name = friendlyPersonName(p.nameEn, p.nameKo, '') || String(p.name || '').trim();
+  // first_name is the greeting name only. Never fill it with the Telegram first name.
   return {
-    name: name || telegramFirst || '',
-    first_name: name || telegramFirst || '',
+    name: name || '',
+    first_name: name || '',
     telegram_first_name: telegramFirst || '',
     name_en: p.nameEn || null,
     name_ko: p.nameKo || null,
+    source: p.source || null,
   };
 }

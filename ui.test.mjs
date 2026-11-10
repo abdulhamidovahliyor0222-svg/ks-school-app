@@ -86,7 +86,7 @@ const hasNot = (t, name, s) => ok(!t.includes(s), `${name}: does not contain ${J
 const clean = (t, name) => ok(!/undefined|NaN|\[object Object\]/.test(t), `${name}: no undefined/NaN`);
 
 const S = [
-  ['gate', 'shot=1', ['@kyungsung_updates_ali_bot', 'Unofficial app', 'Telegram']],
+  ['gate', 'shot=1', ['@korean_universities_bot', 'Unofficial app', 'Telegram']],
   ['consent', 'consent', ['Your data, your call', 'What we store', 'I am 14 or older', 'Agree &amp; continue', 'Unofficial · not affiliated with Kyungsung University']],
   ['login', 'tab=login', ['Sign in with your', 'Kyungsung portal', 'Stay signed in', '30 days', 'Unofficial app']],
   ['login lock', 'tab=login&lock=900', ['Try again in 1', 'Sign-in is paused to protect your Kyungsung account', 'Reset on portal.ks.ac.kr']],
@@ -101,7 +101,7 @@ const S = [
   ['home', 'tab=home', ['Due soon', 'New for you', 'Refresh my data', 'Connect e-class', 'Minjun', 'Invite classmates']],
   ['more', 'tab=more', ['Account &amp; privacy', 'Connect e-class', 'Refresh my data', 'Unofficial · not affiliated with Kyungsung University', 'Invite friends', '2 joined', 'Campus starter']],
   ['invite', 'tab=invite', ['Invite friends', 'Share on Telegram', 'Copy link', 'QR code', 'Milestones', 'Campus starter', 'friends joined', 'What friends see']],
-  ['invite qr', 'tab=invite&open=invite-qr', ['Scan to join KS School', 'Copy link']],
+  ['invite qr', 'tab=invite&open=invite-qr', ['Scan to join Korean Universities', 'Copy link']],
   ['grades', 'tab=grades', ['Career Exploration', 'Att 100%', 'Independent Study', 'Not graded yet']],
   ['class sheet', 'tab=home&open=cls:p2', ['Linear Algebra', 'Bldg 30 · Room 702']],
   ['timetable', 'tab=timetable', ['Bldg 30 · Room 702', 'Bldg 9 · Room 301']],

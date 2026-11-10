@@ -21,6 +21,13 @@ if (Q.get('tab') === 'privacy') { S.view = 'more'; S.sub = 'account'; }
 if (Q.get('tab') === 'refresh') { S.view = Q.get('from') === 'more' ? 'more' : 'home'; if (!Q.get('open')) Q.set('open', 'refresh:' + (Q.get('rs') || 'busy')); }
 
 const esc = t => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function botUsername() {
+  const fromInv = S.invite && S.invite.username;
+  const fromWin = typeof window !== 'undefined' && window.__KS_BOT_USERNAME;
+  const fromMeta = typeof document !== 'undefined' && document.querySelector('meta[name="ks-bot"]') && document.querySelector('meta[name="ks-bot"]').content;
+  return String(fromInv || fromWin || fromMeta || 'korean_universities_bot').replace(/^@/, '');
+}
+function botHandle() { return '@' + botUsername(); }
 const hap = (k = 'light') => { try { const H = tg.HapticFeedback; k === 'ok' ? H.notificationOccurred('success') : k === 'error' || k === 'warning' ? H.notificationOccurred(k) : k === 'sel' ? H.selectionChanged() : H.impactOccurred(k); } catch {} };
 const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('show'); const sr = $('#sr'); if (sr) sr.textContent = m; clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2200); };
 const ago = iso => { if (!iso) return 'never'; const d = typeof iso === 'number' ? new Date(iso) : (L.parseDate(iso) || new Date(iso)); if (isNaN(d)) return String(iso); const m = Math.round((Date.now() - d) / 6e4); if (m < 1) return 'just now'; if (m < 60) return m + 'm ago'; const h = Math.round(m / 60); if (h < 24) return h + 'h ago'; return Math.round(h / 24) + 'd ago'; };
@@ -82,12 +89,15 @@ function D() {
 function portalMe() { return (S.data && S.data.me) || (S.me && S.me.me) || S.me || {}; }
 function studentName(fallback) {
   const me = portalMe();
-  const n = L.displayName ? L.displayName(me, fallback) : (me.name || me.first_name || '');
-  return n || fallback || 'there';
+  const n = L.displayName ? L.displayName(me, '') : (me.name || '');
+  const tg = me.telegram_first_name || '';
+  if (n && n !== tg) return n;
+  return fallback || 'Student';
 }
 function roomText(raw) { return (L.formatRoom ? L.formatRoom(raw) : '') || raw || ''; }
 function clearClientCaches() {
   S.data = null; S.invite = null; S.acct = null; S.contacts = null; S.asgId = null; S.err = null; memo.key = null;
+  if (S.me) { delete S.me.me; delete S.me.name; delete S.me.name_en; delete S.me.name_ko; delete S.me.first_name; }
   try {
     const keep = new Set(['ks_invite_prompted']);
     const keys = [];
@@ -221,7 +231,7 @@ function pageHead({ title, sub, back, extra = '', refresh = true }) {
 }
 const VIEWS = {
   home() {
-    const d = D(); const name = studentName('there');
+    const d = D(); const name = studentName('Student');
     const nx = d.next; const wk = weekOfTerm();
     const dateStr = new Date().toLocaleDateString('en-GB', { timeZone: 'Asia/Seoul', weekday: 'short', day: 'numeric', month: 'short' });
     const due7 = d.dl.filter(x => x.l.ms > 0 && x.l.ms < 7 * 864e5);
@@ -425,7 +435,7 @@ const SUBS = {
       </div></section><section class="sec">${secH('Account', null)}<div class="glass rows"><button class="row" data-act="signout"><div class="ic so">${I.user}</div><div class="bd"><div class="t" style="color:var(--red)">Sign out</div><div class="s">${esc(sessInfo())}</div></div></button></div></section><section class="sec"><div class="glass pad muted" style="font-size:13px;line-height:18px">Theme follows Telegram (${esc((tg && tg.colorScheme) || document.documentElement.dataset.theme)}).</div></section></div>`;
   },
   about() {
-    return subHero('About', 'KS School · UI v3', 'avatar_640.svg') + `<div class="wrap"><section class="sec"><div class="glass pad" style="color:var(--tx2)">A student-made app for Kyungsung University students. Campus boards are read publicly; your portal and e-class data comes from your own read-only sync. It is not the official university app.</div></section><section class="sec"><div class="glass pad" style="color:var(--tx3);font-size:12px;line-height:18px">${UNOFFICIAL}<br>Built by Ali · contact through @kyungsung_updates_ali_bot</div></section></div>`;
+    return subHero('About', 'Korean Universities', 'avatar_640.svg') + `<div class="wrap"><section class="sec"><div class="glass pad" style="color:var(--tx2)">Korean Universities — a free app for international students in Korea, starting with Kyungsung University. Campus boards are read publicly; your portal and e-class data comes from your own read-only sync. It is not the official university app.</div></section><section class="sec"><div class="glass pad" style="color:var(--tx3);font-size:12px;line-height:18px">${UNOFFICIAL}<br>Built by Ali · contact through ${botHandle()}</div></section></div>`;
   },
   account() {
     if (!S.acct && !S.aLoading) { S.aLoading = 1; loadAccount().then(() => { S.aLoading = 0; render(); }); }
@@ -491,22 +501,27 @@ async function loadInvite(force) {
   catch (e) { S.invite = S.invite || (S.data && S.data.invite) || null; S.inviteErr = e.message || 'Could not load your link'; }
   return S.invite;
 }
+function prettyInvite(v) {
+  if (!v) return '';
+  return v.pretty || String(v.link || '').replace(/^https:\/\//i, '');
+}
 function shareInvite() {
   const v = invData(); if (!v || !v.link) { toast('Your invite link is still loading'); return; }
   hap('medium');
-  const text = v.shareText || ('KS School Updates — Kyungsung in English\n' + v.link);
-  const short = 'Kyungsung timetable, grades & notices in English · 경성대 시간표·성적·공지 영어로';
-  const u = `https://t.me/share/url?url=${encodeURIComponent(v.link)}&text=${encodeURIComponent(short)}`;
+  const text = v.shareText || ('Hey! I\'m using Korean Universities, a free Telegram app for international students in Korea, starting with Kyungsung University.\n\nTry it:\n' + prettyInvite(v));
+  // Telegram's share sheet shows text first, then the url param — so the link stays last.
+  const body = text.replace(/\n(?:https:\/\/)?t\.me\/\S+\s*$/i, '').trim();
+  const u = `https://t.me/share/url?url=${encodeURIComponent(v.link)}&text=${encodeURIComponent(body)}`;
   try {
     if (tg && typeof tg.shareMessage === 'function' && v.preparedId) { tg.shareMessage(v.preparedId); return; }
     if (tg && tg.openTelegramLink) { tg.openTelegramLink(u); return; }
   } catch {}
-  if (navigator.share) { navigator.share({ title: 'KS School Updates', text, url: v.link }).catch(() => {}); return; }
+  if (navigator.share) { navigator.share({ title: 'Korean Universities', text }).catch(() => {}); return; }
   open(u, '_blank', 'noopener');
 }
 async function copyInvite(withText) {
   const v = invData(); if (!v || !v.link) { toast('Your invite link is still loading'); return; }
-  const val = withText ? (v.shareText || v.link) : v.link;
+  const val = withText ? (v.shareText || prettyInvite(v)) : prettyInvite(v);
   try { await navigator.clipboard.writeText(val); hap('ok'); toast(withText ? 'Message copied — paste in KakaoTalk' : 'Link copied'); }
   catch {
     const ta = document.createElement('textarea'); ta.value = val; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
@@ -516,9 +531,9 @@ async function copyInvite(withText) {
 async function qrSheet() {
   const v = await loadInvite(true);
   if (!v || !v.qr) { toast('QR code unavailable right now'); return; }
-  openSheet(`<div class="sh-hero"><div class="k">Invite with QR</div><h3 id="sheetTitle">Scan to join KS School</h3><p>Post it on a class board, a slide, or KakaoTalk. Opens the Telegram bot.</p></div>
+  openSheet(`<div class="sh-hero"><div class="k">Invite with QR</div><h3 id="sheetTitle">Scan to join Korean Universities</h3><p>Post it on a class board, a slide, or KakaoTalk. Opens the Telegram bot.</p></div>
     <div class="qr-box" role="img" aria-label="QR code for your invite link">${v.qr}</div>
-    <p class="qr-link">${esc(v.link)}</p>
+    <p class="qr-link">${esc(prettyInvite(v) || v.link)}</p>
     <div class="btnrow"><button class="btn" data-act="invitecopy">${ICO.copy}Copy link</button><button class="btn ghost" data-act="inviteshare">${ICO.share}Share</button></div>`);
 }
 function maybeInvitePrompt(afterSignIn) {
@@ -528,7 +543,7 @@ function maybeInvitePrompt(afterSignIn) {
     const v = await loadInvite(false);
     if (!v || !v.link) return;
     try { localStorage.setItem('ks_invite_prompted', String(Date.now())); } catch {}
-    openSheet(`<div class="sh-hero invite-hero"><div class="k">${afterSignIn ? 'You are all set' : 'Share KS School'}</div><h3 id="sheetTitle">Bring your classmates</h3><p>Your timetable and grades are synced. Friends at Kyungsung get the same — in English, free.</p></div>
+    openSheet(`<div class="sh-hero invite-hero"><div class="k">${afterSignIn ? 'You are all set' : 'Share Korean Universities'}</div><h3 id="sheetTitle">Bring your classmates</h3><p>Your timetable and grades are synced. Friends at Kyungsung University get the same — in English, free. More universities coming.</p></div>
       <div class="inv-msg"><b>EN</b> Kyungsung timetable, grades, deadlines and campus news in English.<br><b>KO</b> 경성대 시간표·성적·과제 마감·캠퍼스 소식을 영어로.</div>
       <button class="btn full" data-act="inviteshare">${ICO.share}Share on Telegram</button>
       <div class="btnrow" style="margin-top:10px"><button class="btn ghost" data-act="invitecopytext">${ICO.copy}Copy for KakaoTalk</button><button class="btn ghost" data-act="inviteqr">${ICO.qr}QR code</button></div>
@@ -665,7 +680,7 @@ Object.assign(SUBS_EXTRA, {
     if (!S.invite && !S.inviteLoading) { S.inviteLoading = 1; loadInvite(true).then(() => { S.inviteLoading = 0; if (S.sub === 'invite') render(); }); }
     const v = invData() || {};
     const n = v.joined || 0, sn = v.signedIn || 0;
-    const head = pageHead({ title: 'Invite friends', sub: 'Grow KS School across campus', back: true, refresh: false });
+    const head = pageHead({ title: 'Invite friends', sub: 'Grow Korean Universities — starting at Kyungsung', back: true, refresh: false });
     const nextTxt = v.next ? `${v.next.left} more ${v.next.left === 1 ? 'friend' : 'friends'} to <b>${esc(v.next.label)}</b>` : 'Every milestone unlocked. Thank you!';
     const progress = v.next ? Math.round(100 * (n - (v.earned && v.earned.length ? v.earned[v.earned.length - 1].at : 0)) / Math.max(1, v.next.at - (v.earned && v.earned.length ? v.earned[v.earned.length - 1].at : 0))) : 100;
     return head + `<div class="stack">
@@ -687,7 +702,7 @@ Object.assign(SUBS_EXTRA, {
           <button class="btn ghost" data-act="inviteqr">${ICO.qr}QR code</button>
         </div>
         <button class="btn ghost full" data-act="invitecopytext">${ICO.copy}Copy message for KakaoTalk</button>
-        <div class="link-pill" title="${esc(v.link || '')}"><span>${esc(v.link || 'Loading your link…')}</span></div>
+        <div class="link-pill" title="${esc(v.link || '')}"><span>${esc(prettyInvite(v) || v.link || 'Loading your link…')}</span></div>
       </div>
       <div class="card">
         <div class="card-h"><span class="title">Milestones</span><span class="sm">${nextTxt}</span></div>
@@ -889,7 +904,7 @@ async function load(trigger) {
 // ---------- sign-in, consent, e-class connect, account ----------
 const EYE = '<svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>', EYE_OFF = '<svg viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.2M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
 const CONSENT_V = '2026-11-09';
-const UNOFFICIAL = 'Unofficial · not affiliated with Kyungsung University';
+const UNOFFICIAL = 'Unofficial · starting with Kyungsung University · not affiliated with the university';
 const kclock = iso => { const d = Date.parse(iso || ''); return isNaN(d) ? '' : new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }); };
 const kday = iso => { const d = Date.parse(iso || ''); return isNaN(d) ? '' : new Date(d).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }); };
 
@@ -900,7 +915,7 @@ const PRIVACY_HTML = `<div class="sh-hero" style="--c:#7B3FE4"><div class="k">Pr
     <h4>Why</h4><p>To show your own school data in English and send alerts about your own courses and deadlines.</p>
     <h4>Where</h4><p>Cloudflare (Workers and D1) stores the data. Course and notice text may be sent to the translation provider (LG EXAONE or Cloudflare Workers AI) — never your student ID, password or cookies. The app loads the Inter and Noto Sans KR fonts from Google Fonts, so Google receives your IP address when a page opens; the fonts are not used to identify you.</p>
     <h4>Your controls</h4><p>Sign out, forget your saved password, or delete everything from More → Account &amp; privacy, or with <b>/delete</b> in the bot. Deletion removes every row the app keeps for you. A one-way hash (HMAC) of your student ID is kept only to stop password lockout attacks; it contains no personal data.</p>
-    <h4>Contact</h4><p>Ali, the student who made this app, through @kyungsung_updates_ali_bot.</p>
+    <h4>Contact</h4><p>Ali, the student who made this app, through ${botHandle()}.</p>
   </div>`;
 
 // ---- consent ----
@@ -1287,7 +1302,7 @@ async function deleteAccount() {
 // ---- gate ----
 function gate(why) {
   $('#nav').style.display = 'none'; S.loading = false;
-  view.innerHTML = `<div class="gate in"><img src="/img/avatar_640.svg" alt=""><h2>Open from<br>@kyungsung_updates_ali_bot</h2><p>${why === 'forbidden' ? 'This app only opens with a valid Telegram session.' : 'This is a student-made mini app. Launch it from the Telegram bot to sign in.'}</p><span class="badge-un">Unofficial app</span></div>`;
+  view.innerHTML = `<div class="gate in"><img src="/img/avatar_640.svg" alt=""><h2>Open from<br>${botHandle()}</h2><p>${why === 'forbidden' ? 'This app only opens with a valid Telegram session.' : 'This is a student-made mini app. Launch it from the Telegram bot to sign in.'}</p><span class="badge-un">Unofficial app</span></div>`;
 }
 
 // ---- boot ----

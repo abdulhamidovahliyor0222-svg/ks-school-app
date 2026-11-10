@@ -3,7 +3,8 @@ import { translateItems, trHashes } from './tr.js';
 // Every student signs in with their OWN portal account. All private data is keyed by the Telegram user id verified from initData.
 import { portalLogout, portalLogin, scrapePortalJar, eclassStart, eclassSubmitOtp, canvasCourses, canvasAssignments, canvasAnnouncements, lmsHop, canvasAlive, Jar, LoginFailed, req as ksReq, portalReason } from './ks.js';
 import { UserStore, validUid, touchUser, getUser, uidForSid, bindSid, unbindSid, listUsers, listFlowUsers, listInactiveUsers, getGuard, setGuard, enqueueAll, takeOutbox, dropOutbox, purgeExpired, purgeTrHashes } from './store.js';
-import { ensureInvite, inviteSummary, claimReferral, markReferredSignedIn, handleBotStart, welcomeHtml, savePortalProfile, readDisplayProfile } from './referrals.js';
+import { ensureInvite, inviteSummary, claimReferral, markReferredSignedIn, handleBotStart, welcomeHtml, startWelcomeCaption, movedToNewBotHtml, startPayload, savePortalProfile, readDisplayProfile } from './referrals.js';
+import { BOT_USERNAME as FALLBACK_BOT_USERNAME, BOT_USERNAME_OLD, inviteLinks, inviteShareText, parseRefCode, prettyInviteLink } from './names.js';
 
 const TABS = ['news', 'scholar', 'jobs', 'eclass', 'portal'];
 const PUBLIC_TABS = ['news', 'scholar', 'jobs'], PRIVATE_TABS = ['eclass', 'portal'];
@@ -22,7 +23,14 @@ async function staticAsset(req, env) {
   const h = new Headers(res.headers);
   h.set('Cache-Control', html ? 'no-store, no-cache, must-revalidate, max-age=0' : 'public, max-age=0, must-revalidate');
   if (html) h.set('Pragma', 'no-cache');
-  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+  if (!html) return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+  let body = await res.text();
+  try {
+    const user = await resolveBotUsername(env);
+    const tag = `<meta name="ks-bot" content="${user}"><script>window.__KS_BOT_USERNAME=${JSON.stringify(user)};</script>`;
+    body = body.includes('</head>') ? body.replace('</head>', tag + '</head>') : tag + body;
+  } catch {}
+  return new Response(body, { status: res.status, statusText: res.statusText, headers: h });
 }
 const enc = new TextEncoder();
 async function hmac(key, msg) {
@@ -50,6 +58,27 @@ export async function verifyInitData(initData, botToken, maxAgeSec = 86400, now 
   let user; try { user = JSON.parse(p.get('user') || '{}'); } catch { return { ok: false, why: 'bad user' }; }
   if (!validUid(user.id)) return { ok: false, why: 'bad user' };
   return { ok: true, user };
+}
+
+// Accept initData signed by the current bot, or (during the move) the previous bot.
+export async function verifyInitDataEnv(initData, env, maxAgeSec = 86400, now = Date.now()) {
+  const tokens = [];
+  if (env && env.BOT_TOKEN) tokens.push(['new', env.BOT_TOKEN]);
+  if (env && env.BOT_TOKEN_OLD && env.BOT_TOKEN_OLD !== env.BOT_TOKEN) tokens.push(['old', env.BOT_TOKEN_OLD]);
+  if (!tokens.length) return { ok: false, why: 'not configured' };
+  let last = { ok: false, why: 'not configured' };
+  for (const [bot, tok] of tokens) {
+    const v = await verifyInitData(initData, tok, maxAgeSec, now);
+    if (v.ok) return { ...v, bot };
+    last = v;
+  }
+  return last;
+}
+
+async function markNewBotStarted(us) {
+  if (!us) return;
+  if (await us.get('bot:new_started')) return;
+  await us.put('bot:new_started', new Date().toISOString());
 }
 
 // ---------- app session (per user) ----------
@@ -138,19 +167,240 @@ async function rememberTr(us, items) {
 
 // ---------- Telegram ----------
 const escH = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-async function tg(env, method, body) {
-  if (!env.BOT_TOKEN) return { ok: false, description: 'no BOT_TOKEN' };
-  const r = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+async function tg(env, method, body, token) {
+  const tok = token || (env && env.BOT_TOKEN);
+  if (!tok) return { ok: false, description: 'no BOT_TOKEN' };
+  const r = await fetch(`https://api.telegram.org/bot${tok}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   return r.json().catch(() => ({ ok: false }));
+}
+
+async function tgForm(env, method, form, token) {
+  const tok = token || (env && env.BOT_TOKEN);
+  if (!tok) return { ok: false, description: 'no BOT_TOKEN' };
+  const r = await fetch(`https://api.telegram.org/bot${tok}/${method}`, { method: 'POST', body: form });
+  return r.json().catch(() => ({ ok: false }));
+}
+
+// One config value for every invite/share link. Set BOT_USERNAME and redeploy to rename the bot.
+let cachedBotUsername = '';
+let botProfileOk = false;
+export async function resolveBotUsername(env) {
+  const fromEnv = String((env && env.BOT_USERNAME) || '').replace(/^@/, '').trim();
+  if (fromEnv) return fromEnv;
+  if (cachedBotUsername) return cachedBotUsername;
+  try {
+    const me = await tg(env, 'getMe', {});
+    const u = me && me.ok && me.result && me.result.username;
+    if (u) { cachedBotUsername = String(u).replace(/^@/, ''); return cachedBotUsername; }
+  } catch {}
+  return FALLBACK_BOT_USERNAME;
+}
+
+const BOT_SHORT_DESC = {
+  en: 'Your uni timetable, grades & notices in English — for international students in Korea. Free · Starting at Kyungsung.',
+  ko: '유학생을 위한 영어 시간표·성적·공지 앱. 무료 · 경성대부터 시작.',
+};
+// Shown before /start: English paragraph + one Korean line (max 512).
+const BOT_DESC_TEXT = 'Korean Universities is a free Telegram app for international students in Korea. Check your timetable, grades/GPA, e-class assignments and campus notices in English. It was made by an international student. Each student signs in with their own university portal account, and your data stays private — never shared with other students.\n\n경성대를 시작으로, 시간표·성적·공지를 영어로 볼 수 있는 무료 앱입니다. 본인 포털로만 로그인하며 데이터는 비공개로 보관됩니다.';
+const BOT_DISPLAY_NAME = 'Korean Universities';
+
+export async function ensureBotProfile(env, origin, { photo = false } = {}) {
+  const out = {};
+  out.name = await tg(env, 'setMyName', { name: BOT_DISPLAY_NAME });
+  // Same short EN text is the About text Ali asked for (≤120). Korean clients get a short KO line.
+  const short = [['', BOT_SHORT_DESC.en], ['en', BOT_SHORT_DESC.en], ['ko', BOT_SHORT_DESC.ko]];
+  for (const [lang, text] of short) {
+    const body = { short_description: text }; if (lang) body.language_code = lang;
+    out['short_' + (lang || 'default')] = await tg(env, 'setMyShortDescription', body);
+  }
+  // Everyone sees the bilingual description, including Korean-language clients.
+  for (const lang of ['', 'en', 'ko']) {
+    const body = { description: BOT_DESC_TEXT }; if (lang) body.language_code = lang;
+    out['desc_' + (lang || 'default')] = await tg(env, 'setMyDescription', body);
+  }
+  if (photo) out.photo = await setBotProfilePhoto(env, origin);
+  cachedBotUsername = '';
+  out.username = await resolveBotUsername(env);
+  return out;
+}
+
+async function setBotProfilePhoto(env, origin) {
+  const base = String(origin || (env && env.APP_ORIGIN) || DEFAULT_ORIGIN).replace(/\/$/, '');
+  const urls = [base + '/promo/avatar_640.jpg', base + '/promo/avatar_640.png'];
+  let buf = null, type = 'image/jpeg', name = 'avatar.jpg';
+  for (const u of urls) {
+    try {
+      const r = await fetch(u);
+      if (!r.ok) continue;
+      type = (r.headers.get('content-type') || '').split(';')[0].trim() || (u.endsWith('.png') ? 'image/png' : 'image/jpeg');
+      buf = await r.arrayBuffer();
+      if (buf && buf.byteLength > 1000) { name = u.endsWith('.png') ? 'avatar.png' : 'avatar.jpg'; break; }
+      buf = null;
+    } catch { buf = null; }
+  }
+  if (!buf) return { ok: false, description: 'avatar not on /promo/avatar_640.jpg yet — set in BotFather or rerun setup' };
+  // Bot API requires a static JPG for InputProfilePhotoStatic.
+  if (type.includes('png')) return { ok: false, description: 'avatar is PNG; convert to JPG and rerun setup, or set it in BotFather' };
+  const form = new FormData();
+  form.append('photo', JSON.stringify({ type: 'static', photo: 'attach://avatar' }));
+  form.append('avatar', new Blob([buf], { type: 'image/jpeg' }), 'avatar.jpg');
+  return tgForm(env, 'setMyProfilePhoto', form);
+}
+
+async function maybeEnsureBotProfile(env) {
+  if (botProfileOk || !env || !env.BOT_TOKEN) return;
+  try {
+    if (env.KV) {
+      const already = await env.KV.get('bot:profile:v2');
+      if (already) { botProfileOk = true; return; }
+    }
+    await ensureBotProfile(env);
+    if (env.KV) await env.KV.put('bot:profile:v2', new Date().toISOString(), { expirationTtl: 30 * 86400 });
+    botProfileOk = true;
+  } catch {}
+}
+
+async function prepareInviteShare(env, origin, code, username, uid) {
+  const links = inviteLinks(code, username);
+  const base = String(origin || (env && env.APP_ORIGIN) || DEFAULT_ORIGIN).replace(/\/$/, '');
+  const photo = base + '/promo/share-1200x630.jpg';
+  const caption = inviteShareText(links.link, username).slice(0, 1024);
+  const r = await tg(env, 'savePreparedInlineMessage', {
+    user_id: Number(uid),
+    allow_user_chats: true,
+    allow_bot_chats: true,
+    allow_group_chats: true,
+    allow_channel_chats: true,
+    result: {
+      type: 'photo',
+      id: 'invite',
+      photo_url: photo,
+      thumbnail_url: photo,
+      photo_width: 1200,
+      photo_height: 630,
+      title: 'Korean Universities',
+      description: 'Free unofficial app for timetable, grades and notices. Starting with Kyungsung University.',
+      caption,
+    },
+  });
+  return (r && r.ok && r.result && r.result.id) ? String(r.result.id) : '';
+}
+
+async function invitePayload(env, uid, origin) {
+  const username = await resolveBotUsername(env);
+  const inv = await inviteSummary(env, uid, { username });
+  let preparedId = '';
+  try { preparedId = await prepareInviteShare(env, origin, inv.code, username, uid); } catch {}
+  try { await maybeEnsureBotProfile(env); } catch {}
+  return { ...inv, preparedId, username };
+}
+
+function escOg(s) {
+  return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+async function inviteOgPage(env, origin, raw) {
+  const username = await resolveBotUsername(env);
+  const code = parseRefCode(raw) || parseRefCode(String(raw || '').replace(/^\//, ''));
+  const links = code ? inviteLinks(code, username) : inviteLinks('', username);
+  const start = code ? links.start : ('https://t.me/' + username);
+  const img = String(origin || DEFAULT_ORIGIN).replace(/\/$/, '') + '/promo/share-1200x630.png';
+  const title = 'Korean Universities';
+  const desc = 'A free Telegram app for international students in Korea. Timetable, grades/GPA and school notices in English, starting with Kyungsung University. Unofficial — not affiliated with the university.';
+  const html = `<!doctype html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${escOg(title)}</title>
+<meta name="description" content="${escOg(desc)}">
+<meta property="og:type" content="website">
+<meta property="og:title" content="${escOg(title)}">
+<meta property="og:description" content="${escOg(desc)}">
+<meta property="og:image" content="${escOg(img)}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${escOg(title)}">
+<meta name="twitter:description" content="${escOg(desc)}">
+<meta name="twitter:image" content="${escOg(img)}">
+<meta http-equiv="refresh" content="0;url=${escOg(start)}">
+<link rel="stylesheet" href="/tokens.css">
+</head><body style="font-family:system-ui,sans-serif;padding:48px 24px;text-align:center;background:#0B0820;color:#fff">
+<p>Opening <b>Korean Universities</b> in Telegram…</p>
+<p><a href="${escOg(start)}" style="color:#9ad">${escOg(prettyInviteLink(start))}</a></p>
+</body></html>`;
+  return new Response(html, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=300' } });
 }
 const itemsText = items => { const lines = items.slice(0, 5).map(i => `${TAB_META[i.tab][0]} <b>${escH(String(i.title).slice(0, 90))}</b>${i.due ? ' · ⏰ ' + escH(i.due) : ''}`); return `🎓 <b>${items.length} new</b>\n\n${lines.join('\n')}${items.length > 5 ? `\n…and ${items.length - 5} more` : ''}`; };
 // private chat id == Telegram user id, so a student's notifications only ever go to that student
 async function notify(env, uid, origin, added, prefs) {
   const items = added.filter(i => (prefs.alerts || {})[i.tab] !== false);
-  if (prefs.paused || !items.length || !env.BOT_TOKEN || !validUid(uid)) return false;
-  const r = await tg(env, 'sendMessage', { chat_id: Number(uid), parse_mode: 'HTML', disable_web_page_preview: true, text: itemsText(items),
-    reply_markup: { inline_keyboard: [[{ text: '📱 Open in app', web_app: { url: origin + '/?tab=' + items[0].tab } }]] } });
-  return !!r.ok;
+  if (prefs.paused || !items.length || !validUid(uid) || !(env.BOT_TOKEN || env.BOT_TOKEN_OLD)) return false;
+  const us = new UserStore(env, uid);
+  const startedNew = !!(await us.get('bot:new_started'));
+  const text = itemsText(items);
+  const openApp = { text: '📱 Open in app', web_app: { url: origin + '/?tab=' + items[0].tab } };
+  if ((startedNew || !env.BOT_TOKEN_OLD) && env.BOT_TOKEN) {
+    const r = await tg(env, 'sendMessage', { chat_id: Number(uid), parse_mode: 'HTML', disable_web_page_preview: true, text,
+      reply_markup: { inline_keyboard: [[openApp]] } });
+    if (r.ok) return true;
+  }
+  // Until they /start the new bot, keep delivering on the old one and point them to the move.
+  if (env.BOT_TOKEN_OLD) {
+    const username = await resolveBotUsername(env);
+    const moved = text + `\n\n➡️ We moved to @${username}. Open it to keep getting updates.`;
+    const r = await tg(env, 'sendMessage', {
+      chat_id: Number(uid), parse_mode: 'HTML', disable_web_page_preview: true, text: moved,
+      reply_markup: { inline_keyboard: [[{ text: 'Open @' + username, url: 'https://t.me/' + username }]] },
+    }, env.BOT_TOKEN_OLD);
+    return !!r.ok;
+  }
+  return false;
+}
+
+async function handleNewStart(env, origin, m) {
+  const appOrigin = (env.APP_ORIGIN || origin || DEFAULT_ORIGIN).replace(/\/$/, '');
+  const us = new UserStore(env, m.from.id);
+  try { await markNewBotStarted(us); } catch {}
+  const del = /^\/delete\b/.test(m.text || '');
+  const invited = del ? null : await handleBotStart(env, m.from.id, m.text || '');
+  const openUrl = appOrigin + (del ? '/?tab=privacy' : '/');
+  const markup = { inline_keyboard: [[{ text: del ? '⚙️ Open Account & privacy' : 'Open app 📲', web_app: { url: openUrl } }]] };
+  if (del) {
+    await tg(env, 'sendMessage', { chat_id: m.chat.id, parse_mode: 'HTML', text: '🗑 To delete your account and every piece of data the app stores for you, open the app → More → Account &amp; privacy → <b>Delete my account &amp; data</b>.', reply_markup: markup });
+    return;
+  }
+  const caption = startWelcomeCaption(!!(invited && invited.ok));
+  const photo = appOrigin + '/promo/share-1200x630.jpg';
+  const sent = await tg(env, 'sendPhoto', { chat_id: m.chat.id, photo, caption, parse_mode: 'HTML', reply_markup: markup });
+  if (!sent.ok) await tg(env, 'sendMessage', { chat_id: m.chat.id, parse_mode: 'HTML', text: caption, reply_markup: markup });
+}
+
+async function handleLegacyStart(env, origin, m) {
+  const invited = await handleBotStart(env, m.from.id, m.text || '');
+  const username = await resolveBotUsername(env);
+  const payload = startPayload(m.text || '');
+  const code = parseRefCode(payload) || parseRefCode(m.text || '') || (invited && invited.code) || '';
+  const start = code ? `https://t.me/${username}?start=${code}` : `https://t.me/${username}`;
+  await tg(env, 'sendMessage', {
+    chat_id: m.chat.id, parse_mode: 'HTML', disable_web_page_preview: true,
+    text: movedToNewBotHtml(username),
+    reply_markup: { inline_keyboard: [[{ text: 'Open @' + username, url: start }]] },
+  }, env.BOT_TOKEN_OLD || env.BOT_TOKEN);
+}
+
+async function setupLegacyBot(env, origin) {
+  const tok = env.BOT_TOKEN_OLD;
+  if (!tok || tok === env.BOT_TOKEN) return { ok: false, description: 'no BOT_TOKEN_OLD' };
+  const appOrigin = String(origin || env.APP_ORIGIN || DEFAULT_ORIGIN).replace(/\/$/, '');
+  const username = await resolveBotUsername(env);
+  const hook = env.TG_WEBHOOK_SECRET
+    ? await tg(env, 'setWebhook', { url: appOrigin + '/tg/legacy', secret_token: env.TG_WEBHOOK_SECRET, allowed_updates: ['message'] }, tok)
+    : { ok: false, description: 'no TG_WEBHOOK_SECRET' };
+  const short = 'We moved to @' + username + '. Open that bot to keep using the app.';
+  const desc = 'KS School Updates has moved to @' + username + ' (Korean Universities). Open the new bot to keep your timetable, grades and notices in English.\n\n경성대 앱이 @' + username + ' 으로 이전했습니다. 새 봇을 열어주세요.';
+  await tg(env, 'setMyShortDescription', { short_description: short }, tok);
+  await tg(env, 'setMyDescription', { description: desc }, tok);
+  await tg(env, 'setMyCommands', { commands: [{ command: 'start', description: 'Open the new bot' }] }, tok);
+  return hook;
 }
 
 // ---------- public campus boards (shared by everyone) ----------
@@ -559,6 +809,7 @@ export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url); const p = url.pathname; const origin = url.origin;
     try {
+      if (req.method === 'GET' && (p === '/i' || p.startsWith('/i/'))) return inviteOgPage(env, origin, p.slice(3));
       // ---- machine endpoints (token auth) ----
       if (p === '/push' && req.method === 'POST') { // public campus items from n8n (never private tabs)
         if (!bearer(req, env.PUSH_TOKEN)) return json({ error: 'unauthorized' }, 401);
@@ -570,14 +821,12 @@ export default {
         const queued = b.notify === false ? 0 : await publicAdded(env, origin, added);
         return json({ ok: true, added: added.length, queued });
       }
-      if (p === '/tg/webhook' && req.method === 'POST') {
+      if ((p === '/tg/webhook' || p === '/tg/legacy') && req.method === 'POST') {
         if (!env.TG_WEBHOOK_SECRET || !safeEq(req.headers.get('x-telegram-bot-api-secret-token') || '', env.TG_WEBHOOK_SECRET)) return new Response('no', { status: 401 });
         const u = await req.json().catch(() => ({})); const m = u.message;
         if (m && m.chat && m.chat.type === 'private' && m.from) {
-          const del = /^\/delete\b/.test(m.text || '');
-          const invited = del ? null : await handleBotStart(env, m.from.id, m.text || '');
-          const openUrl = origin + (del ? '/?tab=privacy' : '/');
-          await tg(env, 'sendMessage', { chat_id: m.chat.id, parse_mode: 'HTML', text: del ? '🗑 To delete your account and every piece of data the app stores for you, open the app → More → Account &amp; privacy → <b>Delete my account &amp; data</b>.' : welcomeHtml(!!(invited && invited.ok)), reply_markup: { inline_keyboard: [[{ text: del ? '⚙️ Open Account & privacy' : '📱 Open app', web_app: { url: openUrl } }]] } });
+          if (p === '/tg/legacy') await handleLegacyStart(env, origin, m);
+          else await handleNewStart(env, origin, m);
         }
         return new Response('ok');
       }
@@ -598,17 +847,24 @@ export default {
       }
       if (p === '/admin/setup' && req.method === 'POST') {
         if (!bearer(req, env.PUSH_TOKEN)) return json({ error: 'unauthorized' }, 401);
-        const menu = await tg(env, 'setChatMenuButton', { menu_button: { type: 'web_app', text: '🎓 Open app', web_app: { url: origin + '/' } } }); // default for every user
+        const appOrigin = env.APP_ORIGIN || origin;
+        const menu = await tg(env, 'setChatMenuButton', { menu_button: { type: 'web_app', text: 'Open app 📲', web_app: { url: appOrigin + '/' } } });
         const cmds = await tg(env, 'setMyCommands', { commands: [{ command: 'start', description: 'Open the school app' }, { command: 'delete', description: 'Delete my account & data' }] });
-        const hook = env.TG_WEBHOOK_SECRET ? await tg(env, 'setWebhook', { url: origin + '/tg/webhook', secret_token: env.TG_WEBHOOK_SECRET, allowed_updates: ['message'] }) : { ok: false, description: 'no TG_WEBHOOK_SECRET' };
-        return json({ menu: menu.ok, commands: cmds.ok, webhook: hook.ok, errs: [menu.description, cmds.description, hook.description].filter(Boolean) });
+        const hook = env.TG_WEBHOOK_SECRET ? await tg(env, 'setWebhook', { url: appOrigin + '/tg/webhook', secret_token: env.TG_WEBHOOK_SECRET, allowed_updates: ['message'] }) : { ok: false, description: 'no TG_WEBHOOK_SECRET' };
+        if (env.KV) try { await env.KV.delete('bot:profile:v2'); await env.KV.delete('bot:profile:v1'); } catch {}
+        botProfileOk = false;
+        const profile = await ensureBotProfile(env, appOrigin, { photo: true });
+        const legacy = await setupLegacyBot(env, appOrigin);
+        const profileErrs = Object.values(profile).filter(v => v && typeof v === 'object' && v.ok === false).map(v => v.description).filter(Boolean);
+        return json({ menu: menu.ok, commands: cmds.ok, webhook: hook.ok, bot: profile.username, photo: !!(profile.photo && profile.photo.ok), legacy: legacy && legacy.ok, errs: [menu.description, cmds.description, hook.description, ...(legacy && legacy.description ? [legacy.description] : []), ...profileErrs].filter(Boolean) });
       }
 
       // ---- mini app API: Telegram initData identifies the user; nothing here can name another user ----
       if (p.startsWith('/api/') || p.startsWith('/private/')) {
-        const v = await verifyInitData(req.headers.get('x-init-data'), env.BOT_TOKEN);
+        const v = await verifyInitDataEnv(req.headers.get('x-init-data'), env);
         if (!v.ok) return json({ error: 'forbidden', why: v.why }, 403);
         const uid = String(v.user.id); const us = new UserStore(env, uid);
+        if (v.bot === 'new') try { await markNewBotStarted(us); } catch {}
         // endpoints that work before sign-in
         if (p === '/api/me' && req.method === 'GET') {
           const c = await us.get('consent', 'json'); const ss = await checkSession(env, us, req.headers.get('x-session'), uid);
@@ -616,7 +872,7 @@ export default {
           return json({ consent: !!(c && c.v === CONSENT_VERSION), consentVersion: CONSENT_VERSION, signedIn: ss.ok, configured: !!env.CRED_KEY, me });
         }
         if (p === '/api/invite' && req.method === 'GET') {
-          return json(await inviteSummary(env, uid));
+          return json(await invitePayload(env, uid, origin));
         }
         if (p === '/api/invite/claim' && req.method === 'POST') {
           const b = await req.json().catch(() => ({}));
@@ -632,7 +888,7 @@ export default {
         }
         if (p === '/api/login' && req.method === 'POST') return handleLogin(req, env, uid, origin);
         if (p === '/api/account/delete' && req.method === 'POST') { // works signed out, but only with a FRESH Telegram proof (<= 10 min)
-          const fresh = await verifyInitData(req.headers.get('x-init-data'), env.BOT_TOKEN, 600);
+          const fresh = await verifyInitDataEnv(req.headers.get('x-init-data'), env, 600);
           if (!fresh.ok) return json({ ok: false, error: 'stale', message: 'For your safety, reopen the app from Telegram and delete within 10 minutes.' }, 403);
           const b = await req.json().catch(() => ({})); if (b.confirm !== 'DELETE') return json({ ok: false, error: 'confirm with "DELETE"' }, 400);
           await wipeUser(env, uid); return json({ ok: true, deleted: true });
@@ -661,8 +917,8 @@ export default {
           const due = (!ps.userRunAt || Date.now() - Date.parse(ps.userRunAt) >= SYNC_EVERY_MS) && ps.status !== 'login_blocked';
           const connected = !!(await us.get('eclass:jar'));
           const me = { ...(await readDisplayProfile(us, v.user.first_name)), studentId: maskId(c.id) };
-          const invite = await inviteSummary(env, uid);
-          return json({ state: { ...state, lastCheck: board.lastCheck || null, lastNewAt: board.lastNewAt || null, lastError: board.lastError }, items, me, invite: { code: invite.code, link: invite.link, startapp: invite.startapp, shareText: invite.shareText, joined: invite.joined, signedIn: invite.signedIn, badge: invite.badge, badgeId: invite.badgeId, next: invite.next, earned: invite.earned }, n8n: !!env.N8N_CHECK_URL, sync: { due: !!due, everyMin: 30, passwordSet: !!c.pw && !us.broken.has('cred'), passwordSaved: !!c.pw && !us.broken.has('cred'), needsPassword: us.broken.has('cred') }, eclass: { connected, expired: !connected && !!((ps.eclass || {}).expired), aiConfigured: !!String(env.ECLASS_AI_PREFIXES || '').trim() } });
+          const invite = await invitePayload(env, uid, origin);
+          return json({ state: { ...state, lastCheck: board.lastCheck || null, lastNewAt: board.lastNewAt || null, lastError: board.lastError }, items, me, invite: { code: invite.code, link: invite.link, pretty: invite.pretty, startapp: invite.startapp, shareText: invite.shareText, preparedId: invite.preparedId || "", joined: invite.joined, signedIn: invite.signedIn, badge: invite.badge, badgeId: invite.badgeId, next: invite.next, earned: invite.earned }, n8n: !!env.N8N_CHECK_URL, sync: { due: !!due, everyMin: 30, passwordSet: !!c.pw && !us.broken.has('cred'), passwordSaved: !!c.pw && !us.broken.has('cred'), needsPassword: us.broken.has('cred') }, eclass: { connected, expired: !connected && !!((ps.eclass || {}).expired), aiConfigured: !!String(env.ECLASS_AI_PREFIXES || '').trim() } });
         }
         if (p === '/api/state' && req.method === 'POST') {
           const b = await req.json(); const st = await getState(us);

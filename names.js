@@ -26,9 +26,12 @@ export function friendlyPersonName(nameEn, nameKo, fallback = '') {
   return fb || '';
 }
 
-export function displayName(me, fallback = 'there') {
-  if (!me) return fallback;
-  return cleanName(me.name) || friendlyPersonName(me.name_en || me.nameEn, me.name_ko || me.nameKo, me.telegram_first_name || me.first_name) || fallback;
+export function displayName(me, fallback = 'Student') {
+  if (!me) return fallback || 'Student';
+  const portal = cleanName(me.name) || friendlyPersonName(me.name_en || me.nameEn, me.name_ko || me.nameKo, '');
+  // Never greet with the Telegram first name, even if no portal name is on file.
+  if (portal) return portal;
+  return fallback || 'Student';
 }
 
 export function formatRoom(raw) {
@@ -75,30 +78,48 @@ export function inviteLadder(joined) {
   };
 }
 
-export function inviteShareText(link) {
+export const BOT_USERNAME = 'korean_universities_bot'; // fallback only; live Worker uses BOT_USERNAME or getMe
+export const BOT_USERNAME_OLD = 'kyungsung_updates_ali_bot';
+export const APP_NAME = 'Korean Universities';
+export const APP_SCHOOL = 'Kyungsung University';
+export const REF_ALPH = 'abcdefghjkmnpqrstuvwxyz23456789'; // no 0/o, 1/l/i
+
+export function prettyInviteLink(link) {
+  return String(link || '').replace(/^https:\/\//i, '');
+}
+
+export function inviteShareText(link, username) {
+  const href = prettyInviteLink(link || (username ? inviteLinks('', username).link : ''));
+  // Link last, no https:// — reads as a classmate tip, not a raw tracking URL.
   return [
-    '🎓 KS School Updates',
-    'Your Kyungsung timetable, grades, deadlines and campus news — in English.',
+    "Hey! I'm using Korean Universities, a free Telegram app for international students in Korea. It shows your timetable, grades/GPA and school notices in English, starting with Kyungsung University.",
     '',
-    '경성대 시간표, 성적, 과제 마감, 캠퍼스 소식을 영어로 한눈에 보세요.',
+    '경성대 시간표·성적·공지를 영어로 볼 수 있어요. 국제학생이 만든 무료 앱이에요.',
     '',
-    'Made by students, for students. Unofficial — not affiliated with Kyungsung University.',
+    'Unofficial — not affiliated with Kyungsung University. More universities coming.',
     '',
-    'Join with my link:',
-    link,
+    'Try it:',
+    href,
   ].join('\n');
 }
 
-export const BOT_USERNAME = 'kyungsung_updates_ali_bot';
-export function inviteLinks(code) {
+export function inviteLinks(code, username = BOT_USERNAME) {
   const c = String(code || '').replace(/^ref_/i, '');
-  const start = `https://t.me/${BOT_USERNAME}?start=ref_${c}`;
-  const startapp = `https://t.me/${BOT_USERNAME}?startapp=ref_${c}`;
-  return { code: c, start, startapp, link: start };
+  const user = String(username || BOT_USERNAME).replace(/^@/, '');
+  // New links omit the ref_ prefix. parseRefCode still accepts ref_ and 8-char legacy codes.
+  const start = `https://t.me/${user}?start=${c}`;
+  const startapp = `https://t.me/${user}?startapp=${c}`;
+  return { code: c, start, startapp, link: start, pretty: prettyInviteLink(start) };
 }
 
 export function parseRefCode(raw) {
-  const s = String(raw || '').trim();
-  const m = /(?:^|ref_)([abcdefghjkmnpqrstuvwxyz23456789]{8})$/i.exec(s);
+  let s = String(raw || '').trim();
+  try {
+    if (/^https?:\/\//i.test(s) || /^t\.me\//i.test(s)) {
+      const u = new URL(/^t\.me\//i.test(s) ? 'https://' + s : s);
+      s = u.searchParams.get('start') || u.searchParams.get('startapp') || s;
+    }
+  } catch {}
+  const m = /(?:^|ref_)([abcdefghjkmnpqrstuvwxyz23456789]{5,8})$/i.exec(s);
   return m ? m[1].toLowerCase() : '';
 }
