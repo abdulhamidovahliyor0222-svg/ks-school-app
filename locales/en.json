@@ -72,7 +72,8 @@
     "off": "Off",
     "name": "Name",
     "sessionEnds": "Session ends {when} KST",
-    "signedInDevice": "Signed in on this device"
+    "signedInDevice": "Signed in on this device",
+    "notifyMeShort": "Notify me"
   },
   "dow": {
     "sun": "Sunday",
@@ -200,7 +201,17 @@
     "wrongLeft": "{n, plural, one {# attempt left} other {# attempts left}}",
     "showPw": "Show password",
     "hidePw": "Hide password",
-    "accountWord": "account"
+    "accountWord": "account",
+    "portalSso": "The university portal didn’t finish signing you in. Wait a few minutes, then try again.",
+    "portalDown": "The university portal isn’t responding right now. Wait a few minutes, then try again.",
+    "portalFailed": "The university portal couldn’t complete this sign-in. Wait a few minutes, then try again.",
+    "portalDuplicate": "The portal is signed in somewhere else (it allows one session). Log out on other devices, then try again in 30 minutes.",
+    "portalMenu": "Password accepted, but the portal didn’t open its menu. Wait a few minutes, then try again.",
+    "hardStop": "Three wrong passwords were tried for this student ID, so sign-in is stopped until it is reset.",
+    "sidLimit": "For safety, one Telegram account can try two different student IDs per day. Try again tomorrow.",
+    "unreachable": "Couldn’t reach the server. Check your connection and try again.",
+    "notConfigured": "Sign-in isn’t set up on the server yet.",
+    "alreadyRunning": "A sign-in is already running. Wait a moment."
   },
   "gate": {
     "needTelegram": "Open this app from Telegram so we can sign you in securely.",
@@ -239,7 +250,9 @@
     "expired": "expired",
     "stepConnect": "Connect",
     "stepAuth": "Authenticator",
-    "stepCode": "Code"
+    "stepCode": "Code",
+    "loadingCourses": "Courses, assignments and announcements…",
+    "digit": "Digit {n}"
   },
   "home": {
     "dueSoon": "Due soon",
@@ -249,7 +262,7 @@
     "noClassHint": "Enjoy the break — or peek at the rest of the week in Timetable.",
     "refresh": "Refresh my data",
     "connectEclass": "Connect e-class",
-    "connectHint": "Unlock assignments and your personal timetable.",
+    "connectHint": "Connect once to get assignments, course notices and files in English.",
     "inviteTitle": "Invite classmates",
     "inviteBody": "Share Korean Universities — timetable, grades and notices in English.",
     "inviteShare": "Share",
@@ -270,7 +283,7 @@
     "inMin": "in {n} min",
     "gpa": "GPA",
     "attendance": "Attendance",
-    "dueThisWeek": "Due this week",
+    "dueThisWeek": "This week",
     "seeAll": "See all",
     "nothingDue": "Nothing due. Nice!",
     "nothingDueHint": "New assignments show up here after you connect e-class and refresh.",
@@ -281,7 +294,21 @@
     "inviteLineZero": "Classmates get timetable, grades and notices in English.",
     "inviteLineN": "{n, plural, one {# friend joined} other {# friends joined}}",
     "themeToDay": "Switch to Day theme",
-    "themeToNight": "Switch to Night theme"
+    "themeToNight": "Switch to Night theme",
+    "nextClassLabel": "Next class",
+    "reconnectEclass": "Reconnect e-class",
+    "reconnectHint": "Your e-class session ended. Connect again to keep assignments up to date.",
+    "connectBtn": "Connect",
+    "syncFailed": "Last sync failed",
+    "refreshFailed": "Couldn’t refresh",
+    "showingSaved": "showing saved data",
+    "codeAccepted": "Code accepted",
+    "eclassNeedsCode": "E-class needs a code",
+    "eclassOneMore": "E-class asks for one more code. Wait for the next code, then enter it.",
+    "eclassEnterCode": "Type the 6-digit authenticator code for e-class.",
+    "codeExpiredTitle": "Code request expired",
+    "codeExpiredHint": "Ask for a new authenticator code request.",
+    "requestNewCode": "Request new code"
   },
   "timetable": {
     "title": "Timetable",
@@ -327,7 +354,12 @@
     "noYet": "No grades yet",
     "noYetHint": "Grades show up here after you sign in and refresh your data.",
     "bestRow": "Best · {name} {score}",
-    "weakestRow": "Weakest · {name} {score}"
+    "weakestRow": "Weakest · {name} {score}",
+    "fallYear": "Fall {year}",
+    "springYear": "Spring {year}",
+    "missingN": "{n, plural, one {# missing} other {# missing}}",
+    "lowScore": "Low score",
+    "dropping": "Dropping"
   },
   "updates": {
     "title": "Updates",
@@ -544,5 +576,19 @@
     "notSynced": "Not synced",
     "passwordNotSet": "Password not set",
     "loginPaused": "Login paused"
+  },
+  "month": {
+    "janShort": "Jan",
+    "febShort": "Feb",
+    "marShort": "Mar",
+    "aprShort": "Apr",
+    "mayShort": "May",
+    "junShort": "Jun",
+    "julShort": "Jul",
+    "augShort": "Aug",
+    "sepShort": "Sep",
+    "octShort": "Oct",
+    "novShort": "Nov",
+    "decShort": "Dec"
   }
 }
