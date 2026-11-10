@@ -445,11 +445,25 @@ export async function probe(env, list) {
 }
 export async function portalLogout(jar) { try { await req(jar, PORTAL + '/common/logout_v2.jsp', { timeout: 8000 }); } catch {} }
 
-export function portalReason(err) { err = String(err || '');
-  if (/rejected/.test(err)) return 'The portal rejected the password. Sign in again with your current portal password.';
-  if (/duplicate/.test(err)) return 'The portal is signed in somewhere else (it allows one session). Log out of the portal on other devices, then sync again in 30 min.';
-  if (/menu not available/.test(err)) return 'Password OK, but the portal did not open its menu after sign-in (portal-side hiccup). Try again after the 30-min gap.';
-  if (/agentProc/.test(err)) return 'The portal single sign-on step did not respond. Try again later.';
-  if (/timeout|abort|HTTP 5|fetch/i.test(err)) return 'The portal is not responding right now. Try again later.';
-  return 'Portal sync failed: ' + err.slice(0, 120);
+export function portalReasonCode(err) {
+  err = String(err || '');
+  if (/rejected/.test(err)) return 'rejected';
+  if (/duplicate/.test(err)) return 'duplicate';
+  if (/menu not available/.test(err)) return 'menu';
+  if (/agentProc/.test(err)) return 'sso';
+  if (/timeout|abort|HTTP 5|fetch/i.test(err)) return 'down';
+  return 'failed';
+}
+const PORTAL_REASON_EN = {
+  rejected: 'The portal rejected the password. Sign in again with your current portal password.',
+  duplicate: 'The portal is signed in somewhere else (it allows one session). Log out of the portal on other devices, then sync again in 30 min.',
+  menu: 'Password OK, but the portal did not open its menu after sign-in (portal-side hiccup). Try again after the 30-min gap.',
+  sso: 'The university portal didn’t finish signing you in. Wait a few minutes, then try again.',
+  down: 'The university portal isn’t responding right now. Wait a few minutes, then try again.',
+  failed: 'The university portal couldn’t complete this sign-in. Wait a few minutes, then try again.',
+};
+export function portalReason(err) {
+  const code = portalReasonCode(err);
+  if (code === 'failed' && String(err || '').trim()) return PORTAL_REASON_EN.failed;
+  return PORTAL_REASON_EN[code] || PORTAL_REASON_EN.failed;
 }

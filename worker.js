@@ -1,7 +1,7 @@
 import { translateItems, trHashes } from './tr.js';
 // ks-school-app (multi-user): Telegram Mini App + API for Kyungsung University students. Unofficial; not affiliated with the university.
 // Every student signs in with their OWN portal account. All private data is keyed by the Telegram user id verified from initData.
-import { portalLogout, portalLogin, scrapePortalJar, eclassStart, eclassSubmitOtp, canvasCourses, canvasAssignments, canvasAnnouncements, lmsHop, canvasAlive, Jar, LoginFailed, req as ksReq, portalReason } from './ks.js';
+import { portalLogout, portalLogin, scrapePortalJar, eclassStart, eclassSubmitOtp, canvasCourses, canvasAssignments, canvasAnnouncements, lmsHop, canvasAlive, Jar, LoginFailed, req as ksReq, portalReason, portalReasonCode } from './ks.js';
 import { UserStore, validUid, touchUser, getUser, uidForSid, bindSid, unbindSid, listUsers, listFlowUsers, listInactiveUsers, getGuard, setGuard, enqueueAll, takeOutbox, dropOutbox, purgeExpired, purgeTrHashes } from './store.js';
 import { ensureInvite, inviteSummary, claimReferral, markReferredSignedIn, handleBotStart, welcomeHtml, startWelcomeCaption, movedToNewBotHtml, startPayload, savePortalProfile, readDisplayProfile } from './referrals.js';
 import { BOT_USERNAME as FALLBACK_BOT_USERNAME, BOT_USERNAME_OLD, inviteLinks, inviteShareText, parseRefCode, prettyInviteLink } from './names.js';
@@ -565,7 +565,13 @@ export async function handleLogin(req, env, uid, origin) {
     const old = await us.get('portal:jar', 'json'); if (old) { await portalLogout(new Jar(old, 3)); await us.delete('portal:jar'); }
     let L;
     try { L = await guardedLogin(env, us, uid, id, pw); }
-    catch (e) { await debugPut(env, us, uid, 'login', { at: new Date().toISOString(), error: String(e.message).slice(0, 200), trail: e.trail || [] }); return json({ ok: false, error: 'portal_unavailable', message: portalReason(e.message) }, 502); }
+    catch (e) {
+      await debugPut(env, us, uid, 'login', { at: new Date().toISOString(), error: String(e.message).slice(0, 200), trail: e.trail || [] });
+      const reason = portalReasonCode(e.message);
+      const lang = (await userLang(env, uid)) || 'en';
+      const key = ({ sso: 'login.portalSso', down: 'login.portalDown', rejected: 'login.wrong', duplicate: 'login.portalDuplicate', menu: 'login.portalMenu' })[reason] || 'login.portalFailed';
+      return json({ ok: false, error: 'portal_unavailable', reason, message: t(key, {}, lang) }, 502);
+    }
     if (L.blocked) return json(blockedResp(L.guard), 429);
     if (L.rejected) return json({ ...blockedResp(L.guard), error: 'wrong', message: L.guard.hard ? HARD_MSG : REJECT_MSG, attemptsLeft: L.guard.hard ? 0 : Math.max(0, 5 - L.guard.fails) }, 401);
     // signed in: bind this student ID to this Telegram user only

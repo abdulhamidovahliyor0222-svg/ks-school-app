@@ -44,12 +44,32 @@ function applyLangFrom(me) {
   const tgLang = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.language_code) || '';
   setAppLang(q || (me && me.lang) || stored || tgLang || 'en');
 }
-function tdate(d, opts) { try { return I18 ? I18.date(d, Object.assign({ timeZone: 'Asia/Seoul' }, opts || {})) : ''; } catch (e) { return String(d); } }
+const DOW_EN = { Mon: 'mon', Tue: 'tue', Wed: 'wed', Thu: 'thu', Fri: 'fri', Sat: 'sat', Sun: 'sun' };
+const MON_KEYS = ['', 'jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+function kstParts(d) {
+  const dt = d instanceof Date ? d : new Date(d);
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Seoul', year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(dt);
+  const g = typ => ((parts.find(p => p.type === typ) || {}).value || '');
+  return { y: g('year'), m: +g('month'), d: g('day'), dow: DOW_EN[g('weekday')] || 'mon', hh: g('hour'), mm: g('minute') };
+}
+function tdate(d, opts) {
+  try {
+    const p = kstParts(d); const o = opts || {}; const bits = [];
+    if (o.weekday === 'long') bits.push(tx('dow.' + p.dow) || p.dow);
+    else if (o.weekday) bits.push(tx('dow.' + p.dow + 'Short') || p.dow);
+    bits.push((p.d || '') + ' ' + (tx('month.' + (MON_KEYS[p.m] || 'jan') + 'Short') || ''));
+    if (o.hour || o.minute) bits.push((p.hh || '00') + ':' + (p.mm || '00'));
+    return bits.filter(Boolean).join(', ');
+  } catch (e) { return String(d); }
+}
 function schoolName() { const u = (S.me && S.me.university) || {}; return u.nameEn || tx('app.schoolDefault'); }
 function unofficial() { return tx('app.unofficial'); }
 function ico(name, size) { const s = size || 24; return `<svg class="ico" width="${s}" height="${s}" aria-hidden="true" focusable="false"><use href="#i-${name}"/></svg>`; }
-function illo(name, size) { const s = size || 96; const cls = s <= 64 ? ' sm' : s >= 120 ? ' lg' : ''; return `<img class="illo-3d${cls}" src="/img/fluent/${name}.png" width="${s}" height="${s}" alt="" decoding="async">`; }
-function brandMark() { return `<div class="brand-mark lg-mark avatar"><img src="/promo/avatar_640.png" alt=""></div>`; }
+function hideBrokenImg(el) { if (!el || el.tagName !== 'IMG') return; el.hidden = true; el.removeAttribute('src'); el.alt = ''; }
+document.addEventListener('error', ev => hideBrokenImg(ev.target), true);
+function imgOnErr() { return 'onerror="this.hidden=true;this.removeAttribute(\'src\')"'; }
+function illo(name, size) { const s = size || 96; const cls = s <= 64 ? ' sm' : s >= 120 ? ' lg' : ''; return `<img class="illo-3d${cls}" src="/img/fluent/${name}.png" width="${s}" height="${s}" alt="" decoding="async" ${imgOnErr()}>`; }
+function brandMark() { return `<div class="brand-mark lg-mark avatar"><img src="/promo/avatar_640.png" alt="" decoding="async" ${imgOnErr()}></div>`; }
 function dowShort(k) { return tx('dow.' + k + 'Short') || DNAME[k] || k; }
 function tabLabel(k) { return tx({ news: 'alerts.news', scholar: 'alerts.scholar', jobs: 'alerts.jobs', eclass: 'alerts.eclass', portal: 'alerts.portal' }[k] || '') || LABEL[k] || k; }
 function uniCatalog() { return window.__KS_UNIS || []; }
@@ -169,7 +189,7 @@ function spark(vals, color) {
 }
 const seg = (key, opts, cls = '') => { const cur = S.seg[key] || opts[0][0]; return `<div class="seg ${cls}" role="tablist" data-seg="${key}">${opts.map(([v, l]) => `<button role="tab" aria-selected="${v === cur}" data-v="${v}" class="${v === cur ? 'on' : ''}">${l}</button>`).join('')}</div>`; };
 const secH = (t, cnt, link) => `<div class="sec-h"><h2>${t}${cnt != null ? ` <span class="cnt">${cnt}</span>` : ''}</h2>${link ? `<button class="link" data-go="${link[0]}">${link[1]}</button>` : ''}</div>`;
-const emptyBox = (title, msg, img = 'empty_state_800x600.svg') => `<div class="glass empty in"><img src="/img/${img}" alt=""><b>${esc(title)}</b><p>${esc(msg)}</p></div>`;
+const emptyBox = (title, msg, img = 'empty_state_800x600.svg') => `<div class="glass empty in"><img src="/img/${img}" alt="" decoding="async" ${imgOnErr()}><b>${esc(title)}</b><p>${esc(msg)}</p></div>`;
 const skel = (n, h = 64) => Array.from({ length: n }, () => `<div class="sk" style="height:${h}px"></div>`).join('');
 function syncState() {
   const ps = (S.data && S.data.state.privateSync) || {};
@@ -188,13 +208,13 @@ function banners() {
   const ec = (S.data && S.data.eclass) || {};
   if (S.data && ec.connected === false && !['otp_needed', 'otp_expired', 'running', 'requested'].includes(s.ps.status)) {
     const expired = !!ec.expired;
-    h += `<div class="banner warning in"><span class="ic">${ICO.warn}</span><div class="bt2"><b>${expired ? 'Reconnect e-class' : 'Connect e-class'}</b><span>${expired ? 'Your e-class session ended. Connect again to keep assignments up to date.' : 'Connect once to get assignments, course notices and files in English.'}</span></div><button class="act" data-act="eclassconnect">Connect</button></div>`;
+    h += `<div class="banner warning in"><span class="ic">${ICO.warn}</span><div class="bt2"><b>${esc(expired ? tx('home.reconnectEclass') : tx('home.connectEclass'))}</b><span>${esc(expired ? tx('home.reconnectHint') : tx('home.connectHint'))}</span></div><button class="btn btn-primary banner-cta" data-act="eclassconnect">${esc(tx('home.connectBtn'))}</button></div>`;
   }
-  if (s.ps.status === 'otp_expired' || (s.ps.status === 'otp_needed' && otpLeft <= 0)) h += `<div class="banner warning in"><span class="ic">${ICO.warn}</span><div class="bt2"><b>Code request expired</b><span>${S.data && S.data.sync && S.data.sync.due === false ? 'A new one is possible after ' + new Date(Date.parse(s.ps.nextAllowedAt || 0)).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }) + ' KST.' : 'Ask for a new Authenticator code request.'}</span></div><button class="act" data-act="eclassconnect">Request new code</button></div>`;
-  else if (s.ps.status === 'otp_needed') h += `<div class="banner warning in"><span class="ic">${ICO.warn}</span><div class="bt2"><b>${/one more code/i.test(s.ps.message || '') ? 'Code accepted' : 'E-class needs a code'}</b><span>${/one more code/i.test(s.ps.message || '') ? 'E-class asks for one more code. Wait for the next code, then enter it.' : 'Type the 6-digit Google Authenticator code for Kyungsung e-class.'} <span id="otpcd" data-exp="${esc(s.ps.otpExpiresAt || '')}"></span></span><div style="display:flex;gap:8px;margin-top:8px"><input id="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code" aria-label="E-class code" style="flex:1;min-width:0;padding:10px 12px;border-radius:12px;border:1.5px solid var(--color-line);background:var(--color-surface);color:inherit;font:700 16px/20px var(--font-sans);letter-spacing:4px"><button class="act" data-act="otp">Verify</button></div></div></div>`;
+  if (s.ps.status === 'otp_expired' || (s.ps.status === 'otp_needed' && otpLeft <= 0)) h += `<div class="banner warning in"><span class="ic">${ICO.warn}</span><div class="bt2"><b>${esc(tx('home.codeExpiredTitle'))}</b><span>${esc(tx('home.codeExpiredHint'))}</span></div><button class="btn btn-primary banner-cta" data-act="eclassconnect">${esc(tx('home.requestNewCode'))}</button></div>`;
+  else if (s.ps.status === 'otp_needed') h += `<div class="banner warning in"><span class="ic">${ICO.warn}</span><div class="bt2"><b>${esc(/one more code/i.test(s.ps.message || '') ? tx('home.codeAccepted') : tx('home.eclassNeedsCode'))}</b><span>${esc(/one more code/i.test(s.ps.message || '') ? tx('home.eclassOneMore') : tx('home.eclassEnterCode'))} <span id="otpcd" data-exp="${esc(s.ps.otpExpiresAt || '')}"></span></span><div style="display:flex;gap:8px;margin-top:8px"><input id="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••" aria-label="${esc(tx('connect.enterCode'))}" style="flex:1;min-width:0;padding:10px 12px;border-radius:12px;border:1.5px solid var(--color-line);background:var(--color-surface);color:inherit;font:700 16px/20px var(--font-sans);letter-spacing:4px"><button class="btn btn-primary banner-cta" data-act="otp">${esc(tx('common.verify'))}</button></div></div></div>`;
   const errB = (title, msg, act) => `<div class="banner danger in"><span class="ic">${ICO.warn}</span><div class="bt2"><b>${title}</b>${msg ? `<span class="clamp2">${esc(msg)}</span>` : ''}</div>${act || ''}</div>`;
-  if (s.ps.status === 'error') h += errB('Last sync failed', s.ps.message, '<button class="act" data-act="refreshdata">Retry</button>');
-  if (S.err) h += errB("Couldn't refresh", S.err + ' · showing saved data', '<button class="act" data-act="refreshdata">Retry</button>');
+  if (s.ps.status === 'error') h += errB(esc(tx('home.syncFailed')), s.ps.message, `<button class="btn btn-primary banner-cta" data-act="refreshdata">${esc(tx('common.retry'))}</button>`);
+  if (S.err) h += errB(esc(tx('home.refreshFailed')), S.err + ' · ' + tx('home.showingSaved'), `<button class="btn btn-primary banner-cta" data-act="refreshdata">${esc(tx('common.retry'))}</button>`);
   return h;
 }
 function classRow(c, i, live) {
@@ -208,7 +228,7 @@ function dlRow(it, i) {
 }
 function noteRow(it, i) {
   const right = it.type === 'grade' && it.score ? `<div class="grade">${esc(it.score)}</div>` : isNew(it) ? '<span class="newdot" aria-label="New"></span>' : '';
-  return `<button class="row in" style="animation-delay:${Math.min(i, 10) * 30}ms" data-id="${esc(it.tab)}::${esc(it.id)}"><div class="ic"><img src="/img/${ICON[it.tab]}" alt=""></div><div class="bd"><div class="t">${esc(it.title)}</div><div class="s">${esc([it.course || it.label || LABEL[it.tab], shortDate(it.date)].filter(Boolean).join(' · '))}</div></div>${right}</button>`;
+  return `<button class="row in" style="animation-delay:${Math.min(i, 10) * 30}ms" data-id="${esc(it.tab)}::${esc(it.id)}"><div class="ic"><img src="/img/${ICON[it.tab]}" alt="" decoding="async" ${imgOnErr()}></div><div class="bd"><div class="t">${esc(it.title)}</div><div class="s">${esc([it.course || it.label || LABEL[it.tab], shortDate(it.date)].filter(Boolean).join(' · '))}</div></div>${right}</button>`;
 }
 
 // ---------- views ----------
@@ -265,6 +285,13 @@ function pageHead({ title, sub, back, extra = '', refresh = true }) {
   const ref = refresh ? `<button class="iconbtn${spin}" data-act="refreshdata" aria-label="${esc(tx('home.refreshAria'))}">${I.refresh}</button>` : '<span style="width:44px"></span>';
   return `<header class="pagehead"><div class="ph-in">${backBtn}<div class="ph-titles"><h1>${title}</h1>${sub ? `<p>${sub}</p>` : ''}</div>${ref}</div>${extra}</header>`;
 }
+function riskText(x) {
+  const att = /^Attendance (\d+)%$/.exec(x || ''); if (att) return tx('grades.attendance', { pct: att[1] });
+  const miss = /^(\d+) missing$/.exec(x || ''); if (miss) return tx('grades.missingN', { n: +miss[1] });
+  if (x === 'Low score') return tx('grades.lowScore');
+  if (x === 'Dropping') return tx('grades.dropping');
+  return x || '';
+}
 const VIEWS = {
   home() {
     const d = D(); const name = studentName('Student');
@@ -277,14 +304,17 @@ const VIEWS = {
     if (S.loading && !S.data) nextCard = `<div class="next"><div class="sk" style="height:56px;flex:1;background-color:color-mix(in srgb,var(--color-on-brand) 14%,transparent)"></div></div>`;
     else if (nx) {
       const cd = nx.live ? Math.max(0, nx.e - d.now.mins) : nx.inMin;
-      const when = nx.live ? tx('home.inClassNow') : (cd < 120 ? tx('home.inMin', { n: Math.max(1, Math.round(cd)) }) : (nx.off === 0 ? tx('common.today') : dowShort(nx.dk)));
-      nextCard = `<button class="next" data-cls="${esc(nx.id)}" style="width:calc(100% - 40px);text-align:left;color:var(--color-on-brand)"><div class="l"><div class="k" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span>${esc(tx('home.nextClass', { when }))}</span>${nx.room ? `<span class="room">${esc(roomText(nx.room))}</span>` : ''}</div><div class="n">${esc(nx.name)}</div><div class="m">${fmtMin(nx.s)} – ${fmtMin(nx.e)}${nx.professor ? ' · ' + esc(nx.professor) : ''}</div></div></button>`;
+      const label = nx.live ? tx('home.inClassNow') : tx('home.nextClassLabel');
+      const whenMeta = nx.live ? '' : (cd < 120 ? tx('home.inMin', { n: Math.max(1, Math.round(cd)) }) : (nx.off === 0 ? tx('common.today') : (tx('dow.' + nx.dk) || dowShort(nx.dk))));
+      nextCard = `<button class="next" data-cls="${esc(nx.id)}" style="width:calc(100% - 40px);text-align:left;color:var(--color-on-brand)"><div class="l"><div class="k"><span class="next-label">${esc(label)}</span>${nx.room ? `<span class="room">${esc(roomText(nx.room))}</span>` : ''}</div><div class="n">${esc(nx.name)}</div><div class="m">${fmtMin(nx.s)} – ${fmtMin(nx.e)}${whenMeta ? ' · ' + esc(whenMeta) : ''}${nx.professor ? ' · ' + esc(nx.professor) : ''}</div></div></button>`;
     }
     const night = resolvedTheme() === 'dark';
-    const themeBtn = `<button class="iconbtn" data-act="themetoggle" aria-label="${esc(night ? tx('home.themeToDay') : tx('home.themeToNight'))}" aria-pressed="${night ? 'true' : 'false'}">${night ? ico('sun', 20) : ico('moon', 20)}</button>`;
+    const themeBtn = `<button class="iconbtn" data-act="themetoggle" aria-label="${esc(night ? tx('home.themeToDay') : tx('home.themeToNight'))}" aria-pressed="${night ? 'true' : 'false'}">${night ? ico('moon', 20) : ico('sun', 20)}</button>`;
+    const nameLen = [...String(name)].length;
+    const nameCls = nameLen >= 16 ? ' xlong' : nameLen >= 10 ? ' long' : '';
     const hero = `<header class="home-hero"><span class="blob b1"></span><span class="blob b2"></span>
       <div class="hero-acts">${themeBtn}<button class="iconbtn${spin}" data-act="refreshdata" aria-label="${esc(tx('home.refreshAria'))}">${I.refresh}</button></div>
-      <div class="hero-in"><div class="col g1"><span class="kicker">${esc(greet())}</span><h1>${esc(name)} 👋</h1><p class="sub">${esc(dateStr)} · ${esc(tx('home.weekOf', { week: wk.week, total: wk.total }))}</p></div>${HOME_ILLO}</div>${nextCard}</header>`;
+      <div class="hero-in"><div class="col g1"><span class="kicker">${esc(greet())}</span><h1 class="hero-name${nameCls}">${esc(name)}</h1><p class="sub">${esc(dateStr)} · ${esc(tx('home.weekOf', { week: wk.week, total: wk.total }))}</p></div>${HOME_ILLO}</div>${nextCard}</header>`;
     const gpa = P.gpa != null ? P.gpa.toFixed(2) : (P.avg != null ? pct(P.avg) : '—');
     const att = pct(P.attAvg);
     const stats = `<div class="statrow">
@@ -342,7 +372,7 @@ const VIEWS = {
 
   perf() {
     const P = D().perf;
-    const term = P.term ? P.term.replace('-', ' · ') : (weekOfTerm().label + ' ' + new Date().toLocaleDateString('en-GB', { timeZone: 'Asia/Seoul', year: 'numeric' }));
+    const termYear = kstParts(new Date()).y; const term = P.term ? P.term.replace('-', ' · ') : tx(weekOfTerm().label === 'Fall' ? 'grades.fallYear' : 'grades.springYear', { year: termYear });
     const gpa = P.gpa != null ? P.gpa.toFixed(2) : '—';
     const credits = P.rows.reduce((a, r) => a + (r.credits || 0), 0) || P.earned || 0;
     const head = pageHead({ title: tx('grades.title'), sub: term });
@@ -370,7 +400,7 @@ const VIEWS = {
     const flags = [];
     if (P.best) flags.push(`<button class="flag g" data-course="${esc(P.best.key)}"><span class="fi">${ico('trend-up', 18)}</span><span class="ft">${esc(tx('grades.bestRow', { name: P.best.name, score: Math.round(P.best.pct) }))}</span></button>`);
     if (P.weakest && P.weakest !== P.best) flags.push(`<button class="flag b" data-course="${esc(P.weakest.key)}"><span class="fi">${ico('trend-down', 18)}</span><span class="ft">${esc(tx('grades.weakestRow', { name: P.weakest.name, score: Math.round(P.weakest.pct) }))}</span></button>`);
-    P.atRisk.forEach(r => flags.push(`<button class="flag r" data-course="${esc(r.key)}"><span class="fi">${ico('warning', 18)}</span><span class="ft">${esc(r.name)} · ${esc(r.risk.join(', '))}</span></button>`));
+    P.atRisk.forEach(r => flags.push(`<button class="flag r" data-course="${esc(r.key)}"><span class="fi">${ico('warning', 18)}</span><span class="ft">${esc(r.name)} · ${esc((r.risk || []).map(riskText).join(', '))}</span></button>`));
     return head + `<div class="stack">${hero}${flags.length ? `<div class="flags">${flags.join('')}</div>` : ''}${list}${history(P)}</div>`;
   },
 
@@ -480,7 +510,7 @@ const SUBS = {
       <section class="sec"><div class="glass rows"><button class="row" data-act="changeuni"><div class="ic">${ico('cap', 20)}</div><div class="bd"><div class="t">${esc(tx('settings.university'))}</div><div class="s">${esc(uni.nameEn || tx('picker.change'))}${uni.nameKo ? ' · ' + esc(uni.nameKo) : ''}</div></div><span class="chev">${ICO.chev}</span></button></div></section>
       <section class="sec"><div class="glass rows">
       <button class="row" data-act="pause"><div class="bd"><div class="t">${esc(tx('settings.allNotifications'))}</div><div class="s">${st.paused ? esc(tx('home.paused')) : esc(tx('common.on'))}</div></div>${sw(!st.paused, '')}</button>
-      ${Object.entries(LABEL).map(([k, l]) => `<button class="row" data-alert="${k}"><div class="ic"><img src="/img/${ICON[k]}" alt=""></div><div class="bd"><div class="t">${l}</div><div class="s">${st.alerts[k] !== false ? esc(tx('more.alertsOn')) : esc(tx('settings.muted'))}</div></div>${sw(st.alerts[k] !== false, '')}</button>`).join('')}
+      ${Object.entries(LABEL).map(([k, l]) => `<button class="row" data-alert="${k}"><div class="ic"><img src="/img/${ICON[k]}" alt="" decoding="async" ${imgOnErr()}></div><div class="bd"><div class="t">${l}</div><div class="s">${st.alerts[k] !== false ? esc(tx('more.alertsOn')) : esc(tx('settings.muted'))}</div></div>${sw(st.alerts[k] !== false, '')}</button>`).join('')}
       </div></section>
       <section class="sec"><div class="glass lang-card"><div class="t" style="font:700 15px/20px var(--font-sans)">${esc(tx('settings.theme'))}</div><p class="s" style="margin:0 0 8px;color:var(--color-text-2);font:500 13px/18px var(--font-sans)">${esc(tx('settings.themeHint'))}</p>${themeSwitchHtml()}${themePref() === 'auto' ? `<p class="s" style="margin:8px 0 0;color:var(--color-text-3);font:500 12px/16px var(--font-sans)">${esc(tx('settings.themeFollows', { theme: resolvedTheme() }))}</p>` : ''}</div></section>
       <section class="sec">${secH(tx('settings.accountSection'), null)}<div class="glass rows"><button class="row" data-act="signout"><div class="ic so">${I.user}</div><div class="bd"><div class="t" style="color:var(--red)">${esc(tx('account.signOut'))}</div><div class="s">${esc(sessInfo())}</div></div></button></div></section></div>`;
@@ -492,27 +522,27 @@ const SUBS = {
     if (!S.acct && !S.aLoading) { S.aLoading = 1; loadAccount().then(() => { S.aLoading = 0; render(); }); }
     const a = S.acct || {}; const ec = a.eclass || {};
     const row = (act, icon, t, s, right = '') => `<button class="row" data-act="${act}"><div class="ic">${icon}</div><div class="bd"><div class="t">${t}</div><div class="s">${s}</div></div>${right}</button>`;
-    const until = ec.until ? new Date(ec.until).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }) + ' KST' : '';
+    const until = ec.until ? new Date(ec.until).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }) : '';
     return subHero(tx('account.title'), tx('account.yourControls'), 'icon_settings_256.svg') + `<div class="wrap acct">
       <section class="sec"><div class="glass pad in">
-        <div class="kv"><span>Name</span><b>${esc(a.name || studentName('—'))}</b></div>
-        <div class="kv"><span>Student ID</span><b>${esc(a.studentId || 'not signed in')}</b></div>
-        <div class="kv"><span>Session</span><b>${esc(a.sessionExp ? 'until ' + kday(a.sessionExp) + ' KST' : sessInfo())}</b></div>
-        <div class="kv"><span>Consent given</span><b>${a.consentAt ? esc(shortDate(String(a.consentAt).slice(0, 10))) : '—'}</b></div>
+        <div class="kv"><span>${esc(tx('account.name'))}</span><b>${esc(a.name || studentName('—'))}</b></div>
+        <div class="kv"><span>${esc(tx('account.studentId'))}</span><b>${esc(a.studentId || tx('account.notSignedIn'))}</b></div>
+        <div class="kv"><span>${esc(tx('account.session'))}</span><b>${esc(a.sessionExp ? tx('account.sessionUntil', { when: kday(a.sessionExp) }) : sessInfo())}</b></div>
+        <div class="kv"><span>${esc(tx('account.consentGiven'))}</span><b>${a.consentAt ? esc(shortDate(String(a.consentAt).slice(0, 10))) : '—'}</b></div>
       </div></section>
-      <section class="sec">${secH('Sign-in', null)}<div class="glass rows">
-        ${row('forgetpw', I.user, 'Saved password', a.savedPassword ? 'Saved and encrypted. Used only to sync for you.' : 'Not saved. Each sync asks for it once.', a.savedPassword ? '<span class="badge ok">Saved</span>' : '<span class="badge">Not saved</span>')}
-      </div><p class="note" style="margin:8px 4px 0">Forgetting the password keeps your synced data; only future syncs will ask again.</p></section>
-      <section class="sec">${secH('E-class', null)}<div class="glass rows">
-        ${row('eclassreconnect', I.alarm, ec.connected ? 'Reconnect e-class' : 'Connect e-class', ec.connected ? 'Connected' + (until ? ' · session until ' + esc(until) : '') : 'One Authenticator code connects your assignments and grades.', `<span class="badge ${ec.connected ? 'ok' : 'cool'}">${ec.connected ? 'On' : 'Off'}</span>`)}
-        ${ec.connected ? row('eclassdisconnect', I.warn, 'Disconnect e-class', 'Delete the saved e-class session. Synced data stays.') : ''}
+      <section class="sec">${secH(tx('account.signInSection'), null)}<div class="glass rows">
+        ${row('forgetpw', I.user, tx('account.savedPassword'), a.savedPassword ? tx('account.savedHint') : tx('account.notSavedHint'), a.savedPassword ? '<span class="badge ok">' + esc(tx('account.saved')) + '</span>' : '<span class="badge">' + esc(tx('account.notSaved')) + '</span>')}
+      </div><p class="note" style="margin:8px 4px 0">${esc(tx('account.forgetNote'))}</p></section>
+      <section class="sec">${secH(tx('account.eclassSection'), null)}<div class="glass rows">
+        ${row('eclassreconnect', I.alarm, ec.connected ? tx('more.reconnect') : tx('home.connectEclass'), ec.connected ? (until ? tx('account.sessionUntilEclass', { when: until }) : tx('account.connected')) : tx('account.connectHint'), `<span class="badge ${ec.connected ? 'ok' : 'cool'}">${esc(ec.connected ? tx('common.on') : tx('common.off'))}</span>`)}
+        ${ec.connected ? row('eclassdisconnect', I.warn, tx('account.disconnect'), tx('account.disconnectHint')) : ''}
       </div></section>
-      <section class="sec">${secH('Privacy', null)}<div class="glass rows">
-        ${row('consentnotice', I.flag, 'Privacy notice', 'What is stored, where, and what is never stored.')}
+      <section class="sec">${secH(tx('account.privacySection'), null)}<div class="glass rows">
+        ${row('consentnotice', I.flag, tx('account.privacyNotice'), tx('account.privacyHint'))}
         ${row('unofficial', I.flag, tx('login.unofficialBadge'), unofficial())}
       </div></section>
-      <section class="sec"><div class="glass rows"><button class="row" data-act="signout"><div class="ic so">${I.user}</div><div class="bd"><div class="t">Sign out</div><div class="s">${esc(sessInfo())}</div></div></button></div></section>
-      <section class="sec"><button class="btn danger full" data-act="deleteaccount">Delete my account &amp; data</button><p class="note" style="text-align:center;margin-top:8px">Erases every row the app stores for you.</p></section>
+      <section class="sec"><div class="glass rows"><button class="row" data-act="signout"><div class="ic so">${I.user}</div><div class="bd"><div class="t">${esc(tx('account.signOut'))}</div><div class="s">${esc(sessInfo())}</div></div></button></div></section>
+      <section class="sec"><button class="btn danger full" data-act="deleteaccount">${esc(tx('account.delete'))}</button><p class="note" style="text-align:center;margin-top:8px">${esc(tx('account.eraseNote'))}</p></section>
     </div>`;
   },
 };
@@ -1008,15 +1038,16 @@ function showPicker(note) {
     const rows = by[r].map(u => {
       const ready = !!u.ready;
       const wait = waiting.has(u.id);
+      const notifyLbl = wait ? tx('common.notified') : tx('common.notifyMeShort');
       const action = ready
         ? `<span class="uni-actions"><span class="badge-ready">${esc(tx('common.ready'))}</span>${ico('caret-right', 20)}</span>`
-        : `<span class="uni-actions"><span class="badge-soon">${esc(tx('common.comingSoon'))}</span><button type="button" class="notify${wait ? ' done' : ''}" data-notifyuni="${esc(u.id)}">${esc(wait ? tx('common.notified') : tx('common.notifyMe'))}</button></span>`;
+        : `<span class="uni-actions"><span class="badge-soon">${esc(tx('common.comingSoon'))}</span><button type="button" class="notify${wait ? ' done' : ''}" data-notifyuni="${esc(u.id)}" aria-label="${esc(notifyLbl)}">${ico('bell', 16)}<span class="notify-lbl">${esc(notifyLbl)}</span></button></span>`;
       const tag = ready ? 'button' : 'div';
       const pick = ready ? `type="button" data-pickuni="${esc(u.id)}"` : 'role="listitem"';
       return `<${tag} class="uni-row${ready ? ' ready' : ''}" ${pick}>
         <span class="uni-ic">${ico(ready ? 'cap' : 'buildings', 22)}</span>
-        <div class="main"><div class="t">${esc(u.nameEn)}</div><div class="s">${esc(u.nameKo)} · ${esc(tx('region.' + u.region))}</div></div>
-        ${action}
+        <div class="main"><div class="t">${esc(u.nameEn)}</div><div class="s">${esc(u.nameKo)} · ${esc(tx('region.' + u.region))}</div>${ready ? '' : action}</div>
+        ${ready ? action : ''}
       </${tag}>`;
     }).join('');
     return `<section class="uni-group"><h3>${esc(tx('region.' + r))}</h3>${rows}</section>`;
@@ -1029,7 +1060,7 @@ function showPicker(note) {
     </div>
     ${note ? `<div class="lg-note">${esc(note)}</div>` : ''}
     <label class="picker-search">${ico('search', 20)}<input id="uniQ" type="search" value="${esc(S.picker.q || '')}" placeholder="${esc(tx('picker.search'))}" aria-label="${esc(tx('picker.search'))}"></label>
-    ${list.length ? groups : `<div class="card empty-card">${illo('buildings', 72)}<p>${esc(tx('picker.empty'))}</p></div>`}
+    ${list.length ? groups : `<div class="card empty-card">${illo('school', 72)}<p>${esc(tx('picker.empty'))}</p></div>`}
   </div>`;
   const inp = document.getElementById('uniQ');
   if (inp) { inp.addEventListener('input', e => { S.picker.q = e.target.value; clearTimeout(S.picker.t); S.picker.t = setTimeout(() => showPicker(note), 140); }); if (!Q.has('shot')) /* no autofocus in shots */ 0; }
@@ -1175,29 +1206,33 @@ async function doLogin() {
     if (e.status === 428 || j.error === 'consent_required') { showConsent(tx('login.needConsent')); return; }
     if (j.error === 'university_not_ready') { showPicker(tx('login.notReady')); return; }
     if (j.hard) {
-      er.textContent = j.message || 'Three wrong passwords were tried for this student ID, so sign-in is stopped until it is reset.';
+      er.textContent = tx('login.hardStop');
       $('#lgForm').classList.remove('shake'); void $('#lgForm').offsetWidth; $('#lgForm').classList.add('shake'); return;
     }
-    if (j.error === 'sid_limit') { er.textContent = j.message || 'Too many different student IDs today. Try again tomorrow.'; return; }
+    if (j.error === 'sid_limit') { er.textContent = tx('login.sidLimit'); return; }
     if (e.status === 429 || j.error === 'locked') { S.login.lockUntil = Date.parse(j.retryAt) || Date.now() + 15 * 6e4; lockTick(); return; }
     if (j.error === 'wrong') {
       S.login.lockUntil = Date.parse(j.retryAt) || 0;
-      er.textContent = 'Student ID or password is incorrect.';
-      if (S.login.lockUntil > Date.now()) lockTick(); else if (j.attemptsLeft != null) er.textContent += ` ${j.attemptsLeft} attempt${j.attemptsLeft === 1 ? '' : 's'} left.`;
+      er.textContent = tx('login.wrong');
+      if (S.login.lockUntil > Date.now()) lockTick();
+      else if (j.attemptsLeft != null) er.textContent += ' ' + tx('login.wrongLeft', { n: j.attemptsLeft });
     }
-    else if (j.error === 'busy') er.textContent = 'A sign-in is already running. Wait a moment.';
-    else if (j.error === 'not_configured') er.textContent = "Sign-in isn't set up on the server yet.";
-    else if (j.error === 'portal_unavailable') er.textContent = j.message || 'The portal is not responding. Try again later.';
+    else if (j.error === 'busy') er.textContent = tx('login.alreadyRunning');
+    else if (j.error === 'not_configured') er.textContent = tx('login.notConfigured');
+    else if (j.error === 'portal_unavailable') {
+      const map = { sso: 'login.portalSso', down: 'login.portalDown', rejected: 'login.wrong', duplicate: 'login.portalDuplicate', menu: 'login.portalMenu' };
+      er.textContent = tx(map[j.reason] || 'login.portalFailed');
+    }
     else if (e.status === 403) { gate(e.why); return; }
-    else er.textContent = "Couldn't reach the server. Check your connection and try again.";
+    else er.textContent = tx('login.unreachable');
     $('#lgForm').classList.remove('shake'); void $('#lgForm').offsetWidth; $('#lgForm').classList.add('shake'); pwEl.focus();
   }
 }
-const sessInfo = () => { const m = /^v1\.\d+\.(\d+)\./.exec(Sess.t || ''); return m ? 'Session ends ' + new Date(+m[1]).toLocaleString('en-GB', { timeZone: 'Asia/Seoul', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + ' KST' : 'Signed in on this device'; };
+const sessInfo = () => { const m = /^v1\.\d+\.(\d+)\./.exec(Sess.t || ''); return m ? tx('common.sessionEnds', { when: new Date(+m[1]).toLocaleString('en-GB', { timeZone: 'Asia/Seoul', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) }) : tx('common.signedInDevice'); };
 async function signOut() { hap('medium'); try { await api('/api/logout', {}); } catch { } Sess.clear(); clearClientCaches(); showLogin('signed out'); }
 
 // ---- e-class one-time connect ----
-const shiftTxt = (iso) => { const ms = Date.parse(iso || '') - Date.now(); if (isNaN(ms) || ms <= 0) return 'expired'; return `${Math.floor(ms / 6e4)}:${String(Math.floor(ms % 6e4 / 1e3)).padStart(2, '0')}`; };
+const shiftTxt = (iso) => { const ms = Date.parse(iso || '') - Date.now(); if (isNaN(ms) || ms <= 0) return tx('connect.expired'); return `${Math.floor(ms / 6e4)}:${String(Math.floor(ms % 6e4 / 1e3)).padStart(2, '0')}`; };
 function showConnect() {
   const st = Q.get('cstep') || 'start';
   S.connect = { step: st, busy: false, msg: '', error: '', otpExpiresAt: st === 'otp' ? new Date(Date.now() + 590e3).toISOString() : null, left: null };
@@ -1208,27 +1243,27 @@ function connectRender() {
   $('#nav').style.display = 'none'; closeSheet(); if (tg && tg.BackButton) tg.BackButton.hide();
   clearInterval(startConnectTimer.h);
   const idx = C.step === 'otp' ? 1 : C.step === 'loading' || C.step === 'done' ? 2 : 0;
-  const dots = `<div class="cx-dots">${['Connect', 'Authenticator', 'Code'].map((l, i) => `<div class="cxd ${i === idx ? 'on' : ''} ${i < idx ? 'done' : ''}"><i>${i < idx ? '✓' : i + 1}</i><span>${l}</span></div>`).join('')}</div>`;
+  const dots = `<div class="cx-dots">${[tx('connect.stepConnect'), tx('connect.stepAuth'), tx('connect.stepCode')].map((l, i) => `<div class="cxd ${i === idx ? 'on' : ''} ${i < idx ? 'done' : ''}"><i>${i < idx ? '✓' : i + 1}</i><span>${esc(l)}</span></div>`).join('')}</div>`;
   let body = '';
-  if (C.step === 'start') body = `<div class="cx-top"><div class="lg-mark"><span>🔗</span></div><h1>Connect e-class once</h1><p>One Authenticator code unlocks your assignments, grades and announcements. The app never sees or stores your Authenticator secret.</p></div>
+  if (C.step === 'start') body = `<div class="cx-top"><div class="lg-mark"><span>🔗</span></div><h1>${esc(tx('connect.title'))}</h1><p>${esc(tx('connect.lead'))}</p></div>
     ${dots}
-    <div class="glass cx-tip in"><b>What happens</b><p>1. The app opens e-class through your portal session.<br>2. Google Authenticator shows a 6-digit code for Kyungsung.<br>3. You type it here once. The session is then kept warm automatically.</p></div>
-    <button class="btn full" data-act="connectstart" ${C.busy ? 'disabled' : ''}>${C.busy ? '<span class="spin2"></span>Connecting…' : 'Connect e-class'}</button>
-    <button class="btn ghost full" style="margin-top:10px" data-act="connectskip">Skip for now</button>
-    <p class="note" style="text-align:center;margin-top:12px">Skip and connect later from More → Connect e-class.</p>`;
-  else if (C.step === 'otp') body = `<div class="cx-top"><div class="lg-mark"><span>🔐</span></div><h1>Enter your 6-digit code</h1><p>Open Google Authenticator and type the current code for Kyungsung e-class.</p></div>
+    <div class="glass cx-tip in"><b>${esc(tx('connect.whatHappens'))}</b><p>${esc(tx('connect.steps')).replace(/\n/g, '<br>')}</p></div>
+    <button class="btn full" data-act="connectstart" ${C.busy ? 'disabled' : ''}>${C.busy ? '<span class="spin2"></span>' + esc(tx('connect.connecting')) : esc(tx('home.connectEclass'))}</button>
+    <button class="btn ghost full" style="margin-top:10px" data-act="connectskip">${esc(tx('connect.skip'))}</button>
+    <p class="note" style="text-align:center;margin-top:12px">${esc(tx('connect.skipLater'))}</p>`;
+  else if (C.step === 'otp') body = `<div class="cx-top"><div class="lg-mark"><span>🔐</span></div><h1>${esc(tx('connect.enterCode'))}</h1><p>${esc(tx('connect.otpHint'))}</p></div>
     ${dots}
     <div class="cx-otp"><div class="cring"><svg viewBox="0 0 64 64"><circle class="tr" cx="32" cy="32" r="28"/><circle class="pr" data-cring cx="32" cy="32" r="28"/></svg><b data-cexp="${esc(C.otpExpiresAt || '')}" data-ctext>${esc(shiftTxt(C.otpExpiresAt))}</b></div>
-      <div class="otpwrap">${[0, 1, 2, 3, 4, 5].map(i => `<input class="otpbox" data-otpi="${i}" inputmode="numeric" autocomplete="${i === 0 ? 'one-time-code' : 'off'}" maxlength="1" aria-label="Digit ${i + 1}">`).join('')}</div></div>
+      <div class="otpwrap">${[0, 1, 2, 3, 4, 5].map(i => `<input class="otpbox" data-otpi="${i}" inputmode="numeric" autocomplete="${i === 0 ? 'one-time-code' : 'off'}" maxlength="1" aria-label="${esc(tx('connect.digit', { n: i + 1 }))}">`).join('')}</div></div>
     ${C.msg ? `<div class="cx-msg ok">${esc(C.msg)}</div>` : ''}${C.error ? `<div class="cx-msg bad">${esc(C.error)}</div>` : ''}
-    <button class="btn full" data-act="connectotp" ${C.busy ? 'disabled' : ''}>${C.busy ? '<span class="spin2"></span>Checking…' : 'Verify code'}</button>
-    <button class="btn ghost full" style="margin-top:10px" data-act="connectstart" ${C.busy ? 'disabled' : ''}>Request a new code</button>
-    <p class="note" style="text-align:center;margin-top:12px">Codes change every 30 seconds. Three wrong codes stop the request to protect your e-class account.</p>`;
-  else if (C.step === 'loading') body = `<div class="cx-top"><div class="lg-mark"><span>📚</span></div><h1>Loading your e-class</h1><p>${esc(C.msg || 'Courses, assignments and announcements…')}</p></div><div class="cx-load"><span class="spin2 big"></span></div><p class="note" style="text-align:center">This happens in small steps, so it can take a moment.</p>`;
-  else if (C.step === 'done') body = `<div class="cx-top" data-confetti="1"><div class="lg-mark ok"><span>✓</span></div><h1>E-class connected</h1><p>Assignments, grades and announcements will now appear in the app. The session is refreshed automatically while it lasts.</p></div>
-    <button class="btn full" data-act="connectdone">Open my timetable</button><button class="btn ghost full" style="margin-top:10px" data-act="connectskip">Back to app</button>`;
-  else body = `<div class="cx-top"><div class="lg-mark bad"><span>!</span></div><h1>E-class paused</h1><p>${esc(C.error || 'Something went wrong.')}</p></div>
-    <button class="btn full" data-act="connectstart" ${C.busy ? 'disabled' : ''}>Try again</button><button class="btn ghost full" style="margin-top:10px" data-act="connectskip">Skip for now</button>`;
+    <button class="btn full" data-act="connectotp" ${C.busy ? 'disabled' : ''}>${C.busy ? '<span class="spin2"></span>' + esc(tx('connect.checking')) : esc(tx('connect.verify'))}</button>
+    <button class="btn ghost full" style="margin-top:10px" data-act="connectstart" ${C.busy ? 'disabled' : ''}>${esc(tx('connect.requestNew'))}</button>
+    <p class="note" style="text-align:center;margin-top:12px">${esc(tx('connect.otpNote'))}</p>`;
+  else if (C.step === 'loading') body = `<div class="cx-top"><div class="lg-mark"><span>📚</span></div><h1>${esc(tx('connect.loadingTitle'))}</h1><p>${esc(C.msg || tx('connect.loadingCourses'))}</p></div><div class="cx-load"><span class="spin2 big"></span></div><p class="note" style="text-align:center">${esc(tx('connect.loadingHint'))}</p>`;
+  else if (C.step === 'done') body = `<div class="cx-top" data-confetti="1"><div class="lg-mark ok"><span>✓</span></div><h1>${esc(tx('connect.connected'))}</h1><p>${esc(tx('connect.doneHint'))}</p></div>
+    <button class="btn full" data-act="connectdone">${esc(tx('connect.openTimetable'))}</button><button class="btn ghost full" style="margin-top:10px" data-act="connectskip">${esc(tx('connect.backToApp'))}</button>`;
+  else body = `<div class="cx-top"><div class="lg-mark bad"><span>!</span></div><h1>${esc(tx('connect.paused'))}</h1><p>${esc(C.error || tx('common.error'))}</p></div>
+    <button class="btn full" data-act="connectstart" ${C.busy ? 'disabled' : ''}>${esc(tx('common.retry'))}</button><button class="btn ghost full" style="margin-top:10px" data-act="connectskip">${esc(tx('connect.skip'))}</button>`;
   view.innerHTML = `<div class="connect in"><div class="lg-orb a"></div><div class="lg-orb b"></div>${body}<p class="c-foot">${esc(unofficial())}</p></div>`;
   if (C.step === 'otp') { startConnectTimer(); requestAnimationFrame(() => { const f = document.querySelector('[data-otpi="0"]'); if (f && !Q.has('shot')) f.focus(); }); }
   if (C.step === 'done') setTimeout(confetti, 300);
@@ -1241,7 +1276,7 @@ function startConnectTimer() {
     const ms = Date.parse(el.dataset.cexp || '') - Date.now(), total = 590e3;
     const c = document.querySelector('[data-cring]');
     if (c) { const circ = 2 * Math.PI * 28; c.style.strokeDasharray = circ; c.style.strokeDashoffset = circ * (1 - Math.max(0, Math.min(1, ms / total))); }
-    const t = document.querySelector('[data-ctext]'); if (t) t.textContent = ms <= 0 ? 'expired' : `${Math.floor(ms / 6e4)}:${String(Math.floor(ms % 6e4 / 1e3)).padStart(2, '0')}`;
+    const t = document.querySelector('[data-ctext]'); if (t) t.textContent = ms <= 0 ? tx('connect.expired') : `${Math.floor(ms / 6e4)}:${String(Math.floor(ms % 6e4 / 1e3)).padStart(2, '0')}`;
     if (ms <= 0) clearInterval(startConnectTimer.h);
   };
   tick(); startConnectTimer.h = setInterval(tick, 1000);
@@ -1626,7 +1661,13 @@ if (Q.has('shot')) document.documentElement.classList.add('shot');
 if (Q.get('safe')) document.documentElement.style.setProperty('--tg-safe-top', (+Q.get('safe') || 0) + 'px');
 if (Q.get('asg')) { S.asgFrom = 'more'; }
 if (tg) { tg.ready(); tg.expand(); try { tg.disableVerticalSwipes && tg.disableVerticalSwipes(); } catch {} tg.onEvent && tg.onEvent('themeChanged', () => { if (themePref() === 'auto') { applyTheme(); render(); } });
-  const safe = () => { try { const st = ((tg.safeAreaInset && tg.safeAreaInset.top) || 0) + ((tg.contentSafeAreaInset && tg.contentSafeAreaInset.top) || 0); document.documentElement.style.setProperty('--tg-safe-top', st + 'px'); } catch {} };
+  const safe = () => { try {
+    const inset = (a, b) => ((a && a) || 0) + ((b && b) || 0);
+    const st = inset(tg.safeAreaInset && tg.safeAreaInset.top, tg.contentSafeAreaInset && tg.contentSafeAreaInset.top);
+    const sb = inset(tg.safeAreaInset && tg.safeAreaInset.bottom, tg.contentSafeAreaInset && tg.contentSafeAreaInset.bottom);
+    document.documentElement.style.setProperty('--tg-safe-top', st + 'px');
+    document.documentElement.style.setProperty('--tg-safe-bottom', sb + 'px');
+  } catch {} };
   safe(); tg.onEvent && ['safeAreaChanged', 'contentSafeAreaChanged', 'fullscreenChanged', 'viewportChanged'].forEach(ev => tg.onEvent(ev, safe));
   tg.BackButton && tg.BackButton.onClick(() => { if ($('#sheet').classList.contains('open')) closeSheet(); else if (S.sub === 'compose') go('more', 'contacts'); else if (S.sub === 'submit') go('more', 'assignment'); else if (S.sub === 'assignment') go('more', 'assignments'); else if (S.sub === 'assignments' && S.asgFrom === 'home') go('home'); else if (S.sub) go('more'); else go('home'); }); }
 setInterval(() => { if (!$('#sheet').classList.contains('open') && S.data && document.activeElement.id !== 'q' && !document.hidden) render(); }, 60000);

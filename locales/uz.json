@@ -72,7 +72,8 @@
     "off": "Oʻchiq",
     "name": "Ism",
     "sessionEnds": "Sessiya {when} da tugaydi (KST)",
-    "signedInDevice": "Bu qurilmada tizimga kirilgan"
+    "signedInDevice": "Bu qurilmada tizimga kirilgan",
+    "notifyMeShort": "Xabar bering"
   },
   "dow": {
     "sun": "Yakshanba",
@@ -200,7 +201,17 @@
     "wrongLeft": "{n, plural, one {# ta urinish qoldi} other {# ta urinish qoldi}}",
     "showPw": "Parolni koʻrsatish",
     "hidePw": "Parolni yashirish",
-    "accountWord": "akkaunti"
+    "accountWord": "akkaunti",
+    "portalSso": "Universitet portali kirishni tugata olmadi. Bir necha daqiqa kutib, keyin qayta urinib koʻring.",
+    "portalDown": "Universitet portali hozir javob bermayapti. Bir necha daqiqa kutib, keyin qayta urinib koʻring.",
+    "portalFailed": "Universitet portali bu kirishni yakunlay olmadi. Bir necha daqiqa kutib, keyin qayta urinib koʻring.",
+    "portalDuplicate": "Portal boshqa joyda ochiq (faqat bitta sessiya ruxsat etiladi). Boshqa qurilmalardan chiqib, 30 daqiqadan keyin qayta urinib koʻring.",
+    "portalMenu": "Parol qabul qilindi, lekin portal menyusini ochmadi. Bir necha daqiqa kutib, keyin qayta urinib koʻring.",
+    "hardStop": "Bu talaba ID uchun uch marta notoʻgʻri parol kiritildi, shuning uchun kirish qayta yoqilmaguncha toʻxtatildi.",
+    "sidLimit": "Xavfsizlik uchun bir Telegram akkauntiga kuniga ikkita turli talaba ID ruxsat etiladi. Ertaga qayta urinib koʻring.",
+    "unreachable": "Serverga ulanib boʻlmadi. Aloqani tekshirib, qayta urinib koʻring.",
+    "notConfigured": "Serverda kirish hali sozlanmagan.",
+    "alreadyRunning": "Kirish allaqachon davom etmoqda. Biroz kuting."
   },
   "gate": {
     "needTelegram": "Xavfsiz kirish uchun bu ilovani Telegram orqali oching.",
@@ -239,7 +250,9 @@
     "expired": "tugagan",
     "stepConnect": "Ulash",
     "stepAuth": "Authenticator",
-    "stepCode": "Kod"
+    "stepCode": "Kod",
+    "loadingCourses": "Kurslar, topshiriqlar va eʼlonlar…",
+    "digit": "{n}-raqam"
   },
   "home": {
     "dueSoon": "Yaqin muddatlar",
@@ -249,7 +262,7 @@
     "noClassHint": "Dam oling — yoki Jadval boʻlimidan haftaning qolgan kunlariga qarab qoʻying.",
     "refresh": "Maʼlumotlarni yangilash",
     "connectEclass": "E-classni ulash",
-    "connectHint": "Topshiriqlar va shaxsiy dars jadvalini ochadi.",
+    "connectHint": "Bir marta ulab, topshiriqlar, eʼlonlar va fayllarni ingliz tilida oling.",
     "inviteTitle": "Sinfdoshlaringizni taklif qiling",
     "inviteBody": "Korean Universities — dars jadvali, baholar va eʼlonlar ingliz tilida.",
     "inviteShare": "Ulashish",
@@ -270,7 +283,7 @@
     "inMin": "{n} daqiqadan soʻng",
     "gpa": "GPA",
     "attendance": "Davomat",
-    "dueThisWeek": "Shu hafta muddati",
+    "dueThisWeek": "Shu hafta",
     "seeAll": "Barchasi",
     "nothingDue": "Yaqin muddat yoʻq. Ajoyib!",
     "nothingDueHint": "E-classni ulab yangilagach, topshiriqlar shu yerda chiqadi.",
@@ -281,7 +294,21 @@
     "inviteLineZero": "Sinfdoshlar dars jadvali, baholar va eʼlonlarni ingliz tilida koʻradi.",
     "inviteLineN": "{n, plural, one {# doʻst qoʻshildi} other {# doʻst qoʻshildi}}",
     "themeToDay": "Kunduzgi mavzuga oʻtish",
-    "themeToNight": "Tungi mavzuga oʻtish"
+    "themeToNight": "Tungi mavzuga oʻtish",
+    "nextClassLabel": "Keyingi dars",
+    "reconnectEclass": "E-classni qayta ulash",
+    "reconnectHint": "E-class sessiyasi tugadi. Topshiriqlar yangilanishi uchun qayta ulang.",
+    "connectBtn": "Ulash",
+    "syncFailed": "Oxirgi sinxronlash muvaffaqiyatsiz tugadi",
+    "refreshFailed": "Yangilab boʻlmadi",
+    "showingSaved": "saqlangan maʼlumotlar koʻrsatilmoqda",
+    "codeAccepted": "Kod qabul qilindi",
+    "eclassNeedsCode": "E-class kod soʻrayapti",
+    "eclassOneMore": "E-class yana bitta kod soʻrayapti. Keyingi kodni kuting, soʻng kiriting.",
+    "eclassEnterCode": "E-class uchun 6 xonali autentifikator kodini kiriting.",
+    "codeExpiredTitle": "Kod soʻrovi muddati tugadi",
+    "codeExpiredHint": "Yangi autentifikator kodi soʻrang.",
+    "requestNewCode": "Yangi kod soʻrash"
   },
   "timetable": {
     "title": "Dars jadvali",
@@ -327,7 +354,12 @@
     "noYet": "Hali baholar yoʻq",
     "noYetHint": "Kirib maʼlumotlarni yangilagach, baholar shu yerda chiqadi.",
     "bestRow": "Eng yaxshi · {name} {score}",
-    "weakestRow": "Eng past · {name} {score}"
+    "weakestRow": "Eng past · {name} {score}",
+    "fallYear": "Kuz {year}",
+    "springYear": "Bahor {year}",
+    "missingN": "{n, plural, one {# ta baho yoʻq} other {# ta baho yoʻq}}",
+    "lowScore": "Past ball",
+    "dropping": "Pasaymoqda"
   },
   "updates": {
     "title": "Yangiliklar",
@@ -544,5 +576,19 @@
     "notSynced": "Sinxronlanmagan",
     "passwordNotSet": "Parol oʻrnatilmagan",
     "loginPaused": "Kirish toʻxtatilgan"
+  },
+  "month": {
+    "janShort": "yan",
+    "febShort": "fev",
+    "marShort": "mar",
+    "aprShort": "apr",
+    "mayShort": "may",
+    "junShort": "iyn",
+    "julShort": "iyl",
+    "augShort": "avg",
+    "sepShort": "sen",
+    "octShort": "okt",
+    "novShort": "noy",
+    "decShort": "dek"
   }
 }
