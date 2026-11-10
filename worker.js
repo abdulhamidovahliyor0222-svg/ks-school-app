@@ -14,6 +14,15 @@ const PRIVATE_TYPES = ['notice', 'assignment', 'grade', 'announcement', 'timetab
 const DEFAULT_ORIGIN = 'https://ks-school-app.allen-ali.workers.dev';
 
 const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+async function staticAsset(req, env) {
+  const res = await env.ASSETS.fetch(req);
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  const html = ct.includes('text/html') || new URL(req.url).pathname === '/';
+  const h = new Headers(res.headers);
+  h.set('Cache-Control', html ? 'no-store, no-cache, must-revalidate, max-age=0' : 'public, max-age=0, must-revalidate');
+  if (html) h.set('Pragma', 'no-cache');
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+}
 const enc = new TextEncoder();
 async function hmac(key, msg) {
   const k = await crypto.subtle.importKey('raw', typeof key === 'string' ? enc.encode(key) : key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -520,24 +529,12 @@ export async function retireInactive(env, now = Date.now(), limit = 5) {
   return { candidates: ids.length, deleted };
 }
 
-// ---------- owner migration (single-owner KV -> per-user store) ----------
+// ---------- owner migration (permanently disabled) ----------
+// The one-time single-owner KV import already ran. Re-running it would pre-create the
+// owner's account from leftover KV and skip the new-user flow. OWNER_UID stays set for
+// admin/debug only and must not auto-import or pre-create anything.
 export async function migrateOwner(env) {
-  const uid = env.OWNER_UID; if (!validUid(uid)) return { ok: false, error: 'OWNER_UID not set' };
-  const us = new UserStore(env, uid); const moved = [];
-  if (await us.get('migrated')) return { ok: true, already: true };
-  const old = await env.KV.get('state', 'json');
-  if (old) {
-    const st = { ...DEFAULT_STATE, paused: !!old.paused, alerts: { ...DEFAULT_STATE.alerts, ...(old.alerts || {}) }, privateSync: { ...DEFAULT_STATE.privateSync, ...(old.privateSync || {}), status: (old.privateSync || {}).lastSynced ? 'ok' : 'idle', message: '' }, privateBaselined: !!old.privateBaselined };
-    await putState(us, st); moved.push('state'); await touchUser(env, uid, { prefs: { paused: st.paused, alerts: st.alerts } });
-    // The old single key also held public-board bookkeeping; that half belongs to the shared board key now.
-    const bd = await getBoard(env);
-    if (!bd.lastCheck) { const nb = { ...bd }; for (const f of ['baselined', 'lastCheck', 'lastNewAt', 'lastError', 'lastPublicTrigger']) if (old[f] !== undefined) nb[f] = old[f]; await putBoard(env, nb); }
-  }
-  for (const k of ['items:eclass', 'items:portal', 'contacts']) { const v = await env.KV.get(k); if (v) { await us.put(k, v); moved.push(k); } }
-  const jar = await env.KV.get('eclass:jar', 'json'); if (jar) { await saveEclassJar(env, us, uid, jar); moved.push('eclass:jar'); }
-  await touchUser(env, uid);
-  await us.put('migrated', new Date().toISOString());
-  return { ok: true, uid: '…' + String(uid).slice(-3), moved }; // old KV keys are left in place (rollback-safe); delete them after Ali confirms
+  return { ok: true, disabled: true, already: true };
 }
 
 export default {
@@ -702,7 +699,7 @@ export default {
         return json({ error: 'not found' }, 404);
       }
       if (p === '/health') return json({ ok: true, configured: { bot: !!env.BOT_TOKEN, db: !!env.DB, credKey: !!env.CRED_KEY, credKeyOld: !!env.CRED_KEY_OLD, session: !!env.SESSION_SECRET, sidHashKey: !!env.SID_HASH_KEY, pwFpKey: !!env.PW_FP_KEY, exaone: !!env.EXAONE_API_KEY, push: !!env.PUSH_TOKEN, owner: !!env.OWNER_UID } });
-      return env.ASSETS.fetch(req);
+      return await staticAsset(req, env);
     } catch (e) {
       const detail = String(e && e.message || e).replace(/userPass=[^&\s]*/g, 'userPass=…').slice(0, 200);
       console.error('unhandled error:', detail); // server log only; students always get a generic body

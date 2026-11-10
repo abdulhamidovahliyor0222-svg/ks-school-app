@@ -87,7 +87,7 @@ const clean = (t, name) => ok(!/undefined|NaN|\[object Object\]/.test(t), `${nam
 
 const S = [
   ['gate', 'shot=1', ['@kyungsung_updates_ali_bot', 'Unofficial app', 'Telegram']],
-  ['consent', 'consent', ['Your campus,', 'What we store', 'I am 14 or older', 'Agree &amp; continue', 'Unofficial · not affiliated with Kyungsung University']],
+  ['consent', 'consent', ['Your data, your call', 'What we store', 'I am 14 or older', 'Agree &amp; continue', 'Unofficial · not affiliated with Kyungsung University']],
   ['login', 'tab=login', ['Sign in with your', 'Kyungsung portal', 'Stay signed in', '30 days', 'Unofficial app']],
   ['login lock', 'tab=login&lock=900', ['Try again in 1', 'Sign-in is paused to protect your Kyungsung account', 'Reset on portal.ks.ac.kr']],
   ['connect start', 'tab=connect', ['Connect e-class once', 'Authenticator', 'never sees or stores', 'Skip for now']],
@@ -97,7 +97,10 @@ const S = [
   ['privacy sheet', 'tab=account&open=privacy', ['Privacy notice · v2026-11-09', 'What is never stored', 'TOTP seeds']],
   ['delete sheet', 'tab=account&open=delete', ['Delete my account &amp; data', 'Type DELETE to confirm', 'one-way hash']],
   ['more', 'tab=more', ['Account &amp; privacy', 'Unofficial · not affiliated with Kyungsung University']],
-  ['updates', 'tab=updates', ['Everything in one feed']],
+  ['updates', 'tab=updates', ['Notices from portal &amp; e-class']],
+  ['home', 'tab=home', ['Due soon', 'New for you', 'Refresh my data', 'Connect e-class']],
+  ['more', 'tab=more', ['Account &amp; privacy', 'Connect e-class', 'Refresh my data', 'Unofficial · not affiliated with Kyungsung University']],
+  ['refresh busy', 'tab=refresh&rs=busy&open=refresh:busy', ['Refresh my data', 'Refreshing your data', 'Loading e-class']],
 ];
 for (const [name, q, xs] of S) {
   console.log('\nDOM', name);
@@ -106,6 +109,7 @@ for (const [name, q, xs] of S) {
   clean(t, name);
   if (name === 'connect otp') ok((t.match(/class="otpbox"/g) || []).length === 6, 'connect otp: six digit boxes');
   if (name === 'gate') hasNot(t, name, 'Account &amp; privacy');
+  if (name === 'home' || name === 'more') hasNot(t, name, 'E-class AI');
 }
 {
   console.log('\nDOM gate hides nav');
@@ -121,6 +125,8 @@ const shots = [
   ['consent', 'consent'], ['login', 'tab=login'], ['login-lock', 'tab=login&lock=900'],
   ['connect-start', 'tab=connect'], ['connect-otp', 'tab=connect&cstep=otp'], ['connect-done', 'tab=connect&cstep=done'],
   ['account', 'tab=account'], ['privacy', 'tab=account&open=privacy'], ['delete', 'tab=account&open=delete'],
+  ['home', 'tab=home'], ['more', 'tab=more'], ['refresh-busy', 'tab=refresh&rs=busy&open=refresh:busy'],
+  ['home-connected', 'tab=home&eclass=1'],
 ];
 for (const [name, q] of shots) for (const theme of ['light', 'dark']) {
   const p = `shots/${name}-${theme}.png`;

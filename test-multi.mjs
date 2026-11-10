@@ -292,7 +292,7 @@ console.log('\n# outbox');
   ok(!mock.notif.some(m => String(m.chat_id) === A), 'fan-out respects per-tab alerts');
 }
 
-// ---- 9. owner migration ----
+// ---- 9. owner migration is permanently disabled ----
 console.log('\n# owner migration');
 {
   await env.KV.put('state', JSON.stringify({ paused: true, alerts: { jobs: false } }));
@@ -300,15 +300,14 @@ console.log('\n# owner migration');
   await env.KV.put('contacts', JSON.stringify([{ id: 'o', name: 'Legacy office' }]));
   await env.KV.put('eclass:jar', JSON.stringify([{ n: 's', v: 'legacy-cookie', d: 'canvas.ks.ac.kr', p: '/' }]));
   const r = await call('/admin/migrate-owner', { m: 'POST', h: { authorization: 'Bearer ' + env.PUSH_TOKEN } });
-  ok(r[0] === 200 && r[1].ok && r[1].moved.includes('state') && r[1].moved.includes('eclass:jar'), 'migration copies state/items/contacts/jar');
+  ok(r[0] === 200 && r[1].ok && r[1].disabled === true && r[1].already === true, 'migration is permanently disabled and does not copy leftover KV');
   const us = store(OWNER);
-  ok((await us.get('items:portal', 'json'))[0].title === 'Legacy', 'owner items readable through the store');
-  ok((await us.get('eclass:jar', 'json'))[0].v === 'legacy-cookie', 'owner e-class jar re-sealed and readable');
-  const raw = env.DB.raw.prepare("SELECT v FROM user_kv WHERE uid = ?1 AND k = 'eclass:jar'").get(OWNER).v;
-  ok(!raw.includes('legacy-cookie'), 'migrated jar is sealed, not plaintext');
+  ok(!(await us.get('items:portal')), 'disabled migration does not import leftover portal items');
+  ok(!(await us.get('eclass:jar')), 'disabled migration does not import the leftover e-class jar');
+  ok(!(await us.get('contacts')), 'disabled migration does not import leftover contacts');
   const again = await call('/admin/migrate-owner', { m: 'POST', h: { authorization: 'Bearer ' + env.PUSH_TOKEN } });
-  ok(again[1].already === true, 'migration is idempotent');
-  ok(env.KV.m.has('state'), 'legacy KV keys left in place for rollback');
+  ok(again[1].already === true && again[1].disabled === true, 'disabled migration stays a no-op');
+  ok(env.KV.m.has('state') && env.KV.m.has('eclass:jar'), 'legacy KV keys are left untouched by the no-op');
 }
 
 // ---- 5b. delete works signed out; B deletion leaves A intact ----
