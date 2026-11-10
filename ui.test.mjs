@@ -98,12 +98,13 @@ const S = [
   ['delete sheet', 'tab=account&open=delete', ['Delete my account &amp; data', 'Type DELETE to confirm', 'one-way hash']],
   ['more', 'tab=more', ['Account &amp; privacy', 'Unofficial · not affiliated with Kyungsung University']],
   ['updates', 'tab=updates', ['Notices from portal &amp; e-class']],
-  ['home', 'tab=home', ['Due soon', 'New for you', 'Refresh my data', 'Connect e-class', 'Minjun', 'Invite classmates', 'Bldg 30 · Room 702']],
-  ['more', 'tab=more', ['Account &amp; privacy', 'Connect e-class', 'Refresh my data', 'Unofficial · not affiliated with Kyungsung University', 'Invite friends', '2 classmates joined']],
-  ['invite', 'tab=invite', ['Invite friends', 'Share on Telegram', 'Copy link', 'QR code', 'Milestones', 'Campus starter', '2 classmates joined', 'What friends see']],
-  ['invite qr', 'tab=invite&open=invite-qr', ['Scan to open the bot', 'Copy link']],
-  ['grades', 'tab=grades', ['Not graded yet']],
-  ['class sheet', 'tab=home&open=cls:next', ['Linear Algebra', 'Bldg 30 · Room 702']],
+  ['home', 'tab=home', ['Due soon', 'New for you', 'Refresh my data', 'Connect e-class', 'Minjun', 'Invite classmates']],
+  ['more', 'tab=more', ['Account &amp; privacy', 'Connect e-class', 'Refresh my data', 'Unofficial · not affiliated with Kyungsung University', 'Invite friends', '2 joined', 'Campus starter']],
+  ['invite', 'tab=invite', ['Invite friends', 'Share on Telegram', 'Copy link', 'QR code', 'Milestones', 'Campus starter', 'friends joined', 'What friends see']],
+  ['invite qr', 'tab=invite&open=invite-qr', ['Scan to join KS School', 'Copy link']],
+  ['grades', 'tab=grades', ['Career Exploration', 'Att 100%', 'Independent Study', 'Not graded yet']],
+  ['class sheet', 'tab=home&open=cls:p2', ['Linear Algebra', 'Bldg 30 · Room 702']],
+  ['timetable', 'tab=timetable', ['Bldg 30 · Room 702', 'Bldg 9 · Room 301']],
   ['refresh busy', 'tab=refresh&rs=busy&open=refresh:busy', ['Refresh my data', 'Refreshing your data', 'Loading e-class']],
 ];
 for (const [name, q, xs] of S) {
@@ -133,7 +134,7 @@ const shots = [
   ['home', 'tab=home'], ['more', 'tab=more'], ['refresh-busy', 'tab=refresh&rs=busy&open=refresh:busy'],
   ['home-connected', 'tab=home&eclass=1'],
   ['home-friend', 'tab=home'], ['invite', 'tab=invite'], ['invite-qr', 'tab=invite&open=invite-qr'],
-  ['class-sheet', 'tab=home&open=cls:next'], ['grades', 'tab=grades'],
+  ['class-sheet', 'tab=home&open=cls:p2'], ['grades', 'tab=grades'], ['invite-prompt', 'tab=home&prompt=1'],
 ];
 for (const [name, q] of shots) for (const theme of ['light', 'dark']) {
   const p = `shots/${name}-${theme}.png`;

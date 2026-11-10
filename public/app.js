@@ -79,6 +79,30 @@ function D() {
   memo = { key, minute, C, tt, perf: L.performance(p), dl: L.deadlines(p), next: L.nextClass(tt), now: L.kstNow() };
   return memo;
 }
+function portalMe() { return (S.data && S.data.me) || (S.me && S.me.me) || S.me || {}; }
+function studentName(fallback) {
+  const me = portalMe();
+  const n = L.displayName ? L.displayName(me, fallback) : (me.name || me.first_name || '');
+  return n || fallback || 'there';
+}
+function roomText(raw) { return (L.formatRoom ? L.formatRoom(raw) : '') || raw || ''; }
+function clearClientCaches() {
+  S.data = null; S.invite = null; S.acct = null; S.contacts = null; S.asgId = null; S.err = null; memo.key = null;
+  try {
+    const keep = new Set(['ks_invite_prompted']);
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('ks_') && !keep.has(k)) keys.push(k); }
+    keys.forEach(k => localStorage.removeItem(k));
+  } catch {}
+}
+function rememberSid(sid) { try { if (sid) localStorage.setItem('ks_sid', sid); } catch {} }
+function maybeSwitchStudent(sid) {
+  if (!sid) return;
+  let prev = '';
+  try { prev = localStorage.getItem('ks_sid') || ''; } catch {}
+  if (prev && prev !== sid) clearClientCaches();
+  rememberSid(sid);
+}
 const isNew = it => Date.now() - (it.ts || 0) < 2 * 864e5;
 function notices() {
   const a = all(); const p = priv().filter(i => ['notice', 'announcement'].includes(i.type));
