@@ -93,13 +93,17 @@ const S = [
   ['connect start', 'tab=connect', ['Connect e-class once', 'Authenticator', 'never sees or stores', 'Skip for now']],
   ['connect otp', 'tab=connect&cstep=otp', ['Enter your 6-digit code', 'Request a new code', 'Three wrong codes']],
   ['connect done', 'tab=connect&cstep=done', ['E-class connected', 'Open my timetable']],
-  ['account', 'tab=account', ['Account &amp; privacy', 'Saved password', 'Connect e-class', 'Privacy notice', 'Delete my account &amp; data']],
+  ['account', 'tab=account', ['Account &amp; privacy', 'Saved password', 'Connect e-class', 'Privacy notice', 'Delete my account &amp; data', 'Minjun']],
   ['privacy sheet', 'tab=account&open=privacy', ['Privacy notice · v2026-11-09', 'What is never stored', 'TOTP seeds']],
   ['delete sheet', 'tab=account&open=delete', ['Delete my account &amp; data', 'Type DELETE to confirm', 'one-way hash']],
   ['more', 'tab=more', ['Account &amp; privacy', 'Unofficial · not affiliated with Kyungsung University']],
   ['updates', 'tab=updates', ['Notices from portal &amp; e-class']],
-  ['home', 'tab=home', ['Due soon', 'New for you', 'Refresh my data', 'Connect e-class']],
-  ['more', 'tab=more', ['Account &amp; privacy', 'Connect e-class', 'Refresh my data', 'Unofficial · not affiliated with Kyungsung University']],
+  ['home', 'tab=home', ['Due soon', 'New for you', 'Refresh my data', 'Connect e-class', 'Minjun', 'Invite classmates', 'Bldg 30 · Room 702']],
+  ['more', 'tab=more', ['Account &amp; privacy', 'Connect e-class', 'Refresh my data', 'Unofficial · not affiliated with Kyungsung University', 'Invite friends', '2 classmates joined']],
+  ['invite', 'tab=invite', ['Invite friends', 'Share on Telegram', 'Copy link', 'QR code', 'Milestones', 'Campus starter', '2 classmates joined', 'What friends see']],
+  ['invite qr', 'tab=invite&open=invite-qr', ['Scan to open the bot', 'Copy link']],
+  ['grades', 'tab=grades', ['Not graded yet']],
+  ['class sheet', 'tab=home&open=cls:next', ['Linear Algebra', 'Bldg 30 · Room 702']],
   ['refresh busy', 'tab=refresh&rs=busy&open=refresh:busy', ['Refresh my data', 'Refreshing your data', 'Loading e-class']],
 ];
 for (const [name, q, xs] of S) {
@@ -110,6 +114,7 @@ for (const [name, q, xs] of S) {
   if (name === 'connect otp') ok((t.match(/class="otpbox"/g) || []).length === 6, 'connect otp: six digit boxes');
   if (name === 'gate') hasNot(t, name, 'Account &amp; privacy');
   if (name === 'home' || name === 'more') hasNot(t, name, 'E-class AI');
+  if (name in {home:1, more:1, account:1, invite:1, 'invite qr':1, grades:1, 'class sheet':1}) hasNot(t, name, 'Akhliyor');
 }
 {
   console.log('\nDOM gate hides nav');
@@ -127,6 +132,8 @@ const shots = [
   ['account', 'tab=account'], ['privacy', 'tab=account&open=privacy'], ['delete', 'tab=account&open=delete'],
   ['home', 'tab=home'], ['more', 'tab=more'], ['refresh-busy', 'tab=refresh&rs=busy&open=refresh:busy'],
   ['home-connected', 'tab=home&eclass=1'],
+  ['home-friend', 'tab=home'], ['invite', 'tab=invite'], ['invite-qr', 'tab=invite&open=invite-qr'],
+  ['class-sheet', 'tab=home&open=cls:next'], ['grades', 'tab=grades'],
 ];
 for (const [name, q] of shots) for (const theme of ['light', 'dark']) {
   const p = `shots/${name}-${theme}.png`;

@@ -3,6 +3,7 @@ import { translateItems, trHashes } from './tr.js';
 // Every student signs in with their OWN portal account. All private data is keyed by the Telegram user id verified from initData.
 import { portalLogout, portalLogin, scrapePortalJar, eclassStart, eclassSubmitOtp, canvasCourses, canvasAssignments, canvasAnnouncements, lmsHop, canvasAlive, Jar, LoginFailed, req as ksReq, portalReason } from './ks.js';
 import { UserStore, validUid, touchUser, getUser, uidForSid, bindSid, unbindSid, listUsers, listFlowUsers, listInactiveUsers, getGuard, setGuard, enqueueAll, takeOutbox, dropOutbox, purgeExpired, purgeTrHashes } from './store.js';
+import { ensureInvite, inviteSummary, claimReferral, markReferredSignedIn, handleBotStart, welcomeHtml, savePortalProfile, readDisplayProfile } from './referrals.js';
 
 const TABS = ['news', 'scholar', 'jobs', 'eclass', 'portal'];
 const PUBLIC_TABS = ['news', 'scholar', 'jobs'], PRIVATE_TABS = ['eclass', 'portal'];
@@ -239,7 +240,7 @@ export async function guardedLogin(env, us, uid, id, pw, { saved = false, jar: u
 const REJECT_MSG = 'Kyungsung rejected the password. To protect your account (the portal locks after 5 wrong tries), the app will not retry on its own.';
 
 async function clearPrivate(env, us, uid) {
-  for (const k of ['items:eclass', 'items:portal', 'eclass:jar', 'eclass:pending', 'eclass:flow', 'portal:jar', 'eclass:connectAt']) await us.delete(k);
+  for (const k of ['items:eclass', 'items:portal', 'eclass:jar', 'eclass:pending', 'eclass:flow', 'portal:jar', 'eclass:connectAt', 'profile']) await us.delete(k);
   const st = await getState(us); st.privateSync = { ...DEFAULT_STATE.privateSync }; st.privateBaselined = false; await putState(us, st);
   await touchUser(env, uid, { eclass_until: null, alive_at: null });
 }
@@ -250,6 +251,13 @@ export async function wipeUser(env, uid) {
   const u = await getUser(env, uid); if (u && u.sid_hash) await unbindSid(env, u.sid_hash, uid);
   const hashes = (await us.get('tr:hashes', 'json')) || [];
   if (hashes.length) await purgeTrHashes(env, hashes); // forget this user's private strings in the shared cache
+  if (env.DB) { // invite rows: this user's own code and any record that they were referred
+    try {
+      await env.DB.prepare('DELETE FROM referral_events WHERE referred_uid = ?1').bind(String(uid)).run();
+      await env.DB.prepare('DELETE FROM referral_events WHERE code IN (SELECT code FROM referrals WHERE uid = ?1)').bind(String(uid)).run();
+      await env.DB.prepare('DELETE FROM referrals WHERE uid = ?1').bind(String(uid)).run();
+    } catch (e) { if (!/no such table/i.test(String(e && e.message))) throw e; }
+  }
   await us.wipe();
 }
 
@@ -294,14 +302,17 @@ export async function handleLogin(req, env, uid, origin) {
     await us.put('cred', JSON.stringify(keep ? { id, pw } : { id }));
     const portal = await scrapePortalJar(L.jar, L.menu);
     await debugPut(env, us, uid, 'portal', { at: new Date().toISOString(), shapes: portal.shapes, errors: portal.errors });
+    await savePortalProfile(us, portal.profile);
     const sp = await storePrivate(env, us, uid, origin, portal.items);
     const eclassOn = !!(await us.get('eclass:jar'));
     if (!eclassOn) await us.put('portal:jar', JSON.stringify(L.jar.toJSON()), { expirationTtl: 900 }); // lets "Connect e-class" reuse this sign-in (no second login)
     else await portalLogout(L.jar);
     const now = Date.now(); const at = new Date(now).toISOString();
     await setSync(us, { status: 'ok', message: portal.errors.length ? 'partial: ' + portal.errors.join('; ').slice(0, 200) : '', lastSynced: at, lastRunAt: at, userRunAt: at, nextAllowedAt: new Date(now + SYNC_EVERY_MS).toISOString(), portal: { ok: true, at, items: portal.items.length, added: sp.added, errors: portal.errors } });
+    await markReferredSignedIn(env, uid);
     const s = await issueSession(env, us, uid, keep, now);
-    return json({ ok: true, token: s.token, exp: new Date(s.exp).toISOString(), keep, savedPassword: keep, eclass: { connected: eclassOn }, portal: { items: portal.items.length } });
+    const me = await readDisplayProfile(us, '');
+    return json({ ok: true, token: s.token, exp: new Date(s.exp).toISOString(), keep, savedPassword: keep, eclass: { connected: eclassOn }, portal: { items: portal.items.length }, me, invitePrompt: true });
   } finally { await us.delete('login:busy'); }
 }
 
@@ -410,6 +421,7 @@ export async function runPrivateSync(env, us, uid, origin, source, { force = fal
   if (password && remember) await us.put('cred', JSON.stringify({ id: cred.id, pw: password }));
   const portal = await scrapePortalJar(L.jar, L.menu);
   await debugPut(env, us, uid, 'portal', { at: startedAt, shapes: portal.shapes, errors: portal.errors });
+  await savePortalProfile(us, portal.profile);
   const sp = await storePrivate(env, us, uid, origin, portal.items);
   const result = { source, portal: { ok: true, at: startedAt, items: portal.items.length, added: sp.added, errors: portal.errors }, eclass: null };
   let status = 'ok', message = '';
@@ -563,7 +575,9 @@ export default {
         const u = await req.json().catch(() => ({})); const m = u.message;
         if (m && m.chat && m.chat.type === 'private' && m.from) {
           const del = /^\/delete\b/.test(m.text || '');
-          await tg(env, 'sendMessage', { chat_id: m.chat.id, parse_mode: 'HTML', text: del ? '🗑 To delete your account and every piece of data the app stores for you, open the app → More → Account &amp; privacy → <b>Delete my account &amp; data</b>.' : '🎓 <b>KS School Updates</b>\nYour timetable, grades, e-class deadlines and campus news in English.\n\n<i>Unofficial student app, not affiliated with Kyungsung University.</i>', reply_markup: { inline_keyboard: [[{ text: del ? '⚙️ Open Account & privacy' : '📱 Open app', web_app: { url: origin + (del ? '/?tab=privacy' : '/') } }]] } });
+          const invited = del ? null : await handleBotStart(env, m.from.id, m.text || '');
+          const openUrl = origin + (del ? '/?tab=privacy' : '/');
+          await tg(env, 'sendMessage', { chat_id: m.chat.id, parse_mode: 'HTML', text: del ? '🗑 To delete your account and every piece of data the app stores for you, open the app → More → Account &amp; privacy → <b>Delete my account &amp; data</b>.' : welcomeHtml(!!(invited && invited.ok)), reply_markup: { inline_keyboard: [[{ text: del ? '⚙️ Open Account & privacy' : '📱 Open app', web_app: { url: openUrl } }]] } });
         }
         return new Response('ok');
       }
@@ -598,7 +612,17 @@ export default {
         // endpoints that work before sign-in
         if (p === '/api/me' && req.method === 'GET') {
           const c = await us.get('consent', 'json'); const ss = await checkSession(env, us, req.headers.get('x-session'), uid);
-          return json({ consent: !!(c && c.v === CONSENT_VERSION), consentVersion: CONSENT_VERSION, signedIn: ss.ok, configured: !!env.CRED_KEY });
+          const me = await readDisplayProfile(us, v.user.first_name);
+          return json({ consent: !!(c && c.v === CONSENT_VERSION), consentVersion: CONSENT_VERSION, signedIn: ss.ok, configured: !!env.CRED_KEY, me });
+        }
+        if (p === '/api/invite' && req.method === 'GET') {
+          return json(await inviteSummary(env, uid));
+        }
+        if (p === '/api/invite/claim' && req.method === 'POST') {
+          const b = await req.json().catch(() => ({}));
+          const ss = await checkSession(env, us, req.headers.get('x-session'), uid);
+          const r = await claimReferral(env, uid, b.code || b.ref || b.start_param || '', { signedIn: ss.ok });
+          return json(r);
         }
         if (p === '/api/consent' && req.method === 'POST') {
           const b = await req.json().catch(() => ({}));
@@ -625,7 +649,8 @@ export default {
         }
         if (p === '/api/account' && req.method === 'GET') {
           const c = (await us.get('cred', 'json')) || {}; const con = (await us.get('consent', 'json')) || {}; const st = await getState(us); const u = (await getUser(env, uid)) || {};
-          return json({ studentId: maskId(c.id), savedPassword: !!c.pw && !us.broken.has('cred'), needsPassword: us.broken.has('cred'), eclass: { connected: !!(await us.get('eclass:jar')), connectedAt: st.privateSync.eclassConnectedAt || null, until: u.eclass_until ? new Date(u.eclass_until).toISOString() : null }, consentAt: con.at || null, sessionExp: new Date(ss.exp).toISOString() });
+          const me = await readDisplayProfile(us, v.user.first_name);
+          return json({ studentId: maskId(c.id), name: me.name, name_en: me.name_en, name_ko: me.name_ko, savedPassword: !!c.pw && !us.broken.has('cred'), needsPassword: us.broken.has('cred'), eclass: { connected: !!(await us.get('eclass:jar')), connectedAt: st.privateSync.eclassConnectedAt || null, until: u.eclass_until ? new Date(u.eclass_until).toISOString() : null }, consentAt: con.at || null, sessionExp: new Date(ss.exp).toISOString() });
         }
         if (p === '/api/account/forget-password' && req.method === 'POST') { const c = await us.get('cred', 'json'); if (c) await us.put('cred', JSON.stringify({ id: c.id })); return json({ ok: true, savedPassword: false }); }
         if (p === '/api/eclass/disconnect' && req.method === 'POST') { for (const k of ['eclass:pending', 'eclass:flow']) await us.delete(k); await dropEclassJar(env, us, uid); await setSync(us, { eclass: { ok: false, not_connected: true }, eclassConnectedAt: null }); return json({ ok: true }); }
@@ -635,7 +660,9 @@ export default {
           const c = (await us.get('cred', 'json')) || {}; const ps = state.privateSync;
           const due = (!ps.userRunAt || Date.now() - Date.parse(ps.userRunAt) >= SYNC_EVERY_MS) && ps.status !== 'login_blocked';
           const connected = !!(await us.get('eclass:jar'));
-          return json({ state: { ...state, lastCheck: board.lastCheck || null, lastNewAt: board.lastNewAt || null, lastError: board.lastError }, items, me: { first_name: v.user.first_name, studentId: maskId(c.id) }, n8n: !!env.N8N_CHECK_URL, sync: { due: !!due, everyMin: 30, passwordSet: !!c.pw && !us.broken.has('cred'), passwordSaved: !!c.pw && !us.broken.has('cred'), needsPassword: us.broken.has('cred') }, eclass: { connected, expired: !connected && !!((ps.eclass || {}).expired), aiConfigured: !!String(env.ECLASS_AI_PREFIXES || '').trim() } });
+          const me = { ...(await readDisplayProfile(us, v.user.first_name)), studentId: maskId(c.id) };
+          const invite = await inviteSummary(env, uid);
+          return json({ state: { ...state, lastCheck: board.lastCheck || null, lastNewAt: board.lastNewAt || null, lastError: board.lastError }, items, me, invite: { code: invite.code, link: invite.link, startapp: invite.startapp, shareText: invite.shareText, joined: invite.joined, signedIn: invite.signedIn, badge: invite.badge, badgeId: invite.badgeId, next: invite.next, earned: invite.earned }, n8n: !!env.N8N_CHECK_URL, sync: { due: !!due, everyMin: 30, passwordSet: !!c.pw && !us.broken.has('cred'), passwordSaved: !!c.pw && !us.broken.has('cred'), needsPassword: us.broken.has('cred') }, eclass: { connected, expired: !connected && !!((ps.eclass || {}).expired), aiConfigured: !!String(env.ECLASS_AI_PREFIXES || '').trim() } });
         }
         if (p === '/api/state' && req.method === 'POST') {
           const b = await req.json(); const st = await getState(us);

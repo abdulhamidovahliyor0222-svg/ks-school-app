@@ -124,7 +124,46 @@ function performance(items, now = Date.now()) {
 function left(due, now = Date.now()) { const d = parseDate(due); if (!d) return null; const ms = d - now; const a = Math.abs(ms); const days = Math.floor(a / 864e5), hrs = Math.floor(a % 864e5 / 36e5), mins = Math.floor(a % 36e5 / 6e4); return { ms, d, txt: ms < 0 ? 'Overdue' : days ? `${days}d ${hrs}h` : hrs ? `${hrs}h ${mins}m` : `${mins}m`, level: ms < 0 ? 'over' : ms < 864e5 ? 'hot' : ms < 3 * 864e5 ? 'warm' : 'cool' }; }
 function deadlines(items, now = Date.now()) { return items.filter(i => i.type === 'assignment' && i.due && !submitted(i)).map(i => ({ ...i, l: left(i.due, now) })).filter(i => i.l).sort((a, b) => a.l.d - b.l.d); }
 
-const api = { PALETTE, DAYS, parseDate, dayKey, kstNow, toMin, norm, courses, timetable, nextClass, score, attVal, attCounts, submitted, performance, left, deadlines, courseName };
+
+const KR_SURNAMES = new Set(['kim','lee','park','choi','jung','jeong','kang','cho','jo','yoon','yun','jang','lim','im','han','oh','seo','shin','kwon','hwang','ahn','an','song','hong','yu','yoo','ko','go','moon','mun','son','yang','bae','baek','nam','ha','kwak','jeon','chun','ryu','no','noh','huh','heo']);
+const titleCase = s => String(s || '').toLowerCase().replace(/(^|[\s'-])([a-z])/g, (_, a, b) => a + b.toUpperCase());
+const isHangul = s => /[\uac00-\ud7a3]/.test(s || '');
+const isLatin = s => /[A-Za-z]/.test(s || '') && !isHangul(s);
+const cleanNm = s => String(s || '').replace(/\s+/g, ' ').replace(/[<>]/g, '').trim();
+function friendlyPersonName(nameEn, nameKo, fallback) {
+  const en = cleanNm(nameEn), ko = cleanNm(nameKo);
+  if (en && isLatin(en)) {
+    const tokens = en.split(' ').filter(Boolean);
+    if (tokens.length === 1) return titleCase(tokens[0]);
+    const low = tokens.map(t => t.toLowerCase().replace(/[^a-z]/g, ''));
+    const firstIsKr = KR_SURNAMES.has(low[0]), lastIsKr = KR_SURNAMES.has(low[low.length - 1]);
+    if (firstIsKr && !lastIsKr) return titleCase(tokens[1] || tokens[0]);
+    if (lastIsKr && !firstIsKr) return titleCase(tokens[0]);
+    if (tokens.every(t => t === t.toUpperCase())) return titleCase(tokens[tokens.length - 1]);
+    return titleCase(tokens[0]);
+  }
+  if (ko && isHangul(ko)) return ko;
+  return cleanNm(fallback) || '';
+}
+function displayName(me, fallback) {
+  fallback = fallback || 'there';
+  if (!me) return fallback;
+  return cleanNm(me.name) || friendlyPersonName(me.name_en || me.nameEn, me.name_ko || me.nameKo, me.telegram_first_name || me.first_name) || fallback;
+}
+function formatRoom(raw) {
+  const s = cleanNm(raw); if (!s) return '';
+  let m = /^(?:bldg\.?|bld\.?|building)\s*([0-9A-Za-z]+)\s*[#]?\s*(\d+[A-Za-z]?)$/i.exec(s.replace(/\s+/g, ' ').replace(/\s*#\s*/, ' #'));
+  if (!m) { const loose = /(?:bldg\.?|bld\.?|building)\s*([0-9A-Za-z]+).*?[ #]?\s*(\d+[A-Za-z]?)\s*$/i.exec(s); if (loose) m = loose; }
+  if (m) return 'Bldg ' + m[1] + ' · Room ' + m[2];
+  const kor = /^(.+?관)\s*(\S+호)$/.exec(s); if (kor) return kor[1] + ' · ' + kor[2];
+  const hyphen = /^(\d{1,3})-(\d{2,4}[A-Za-z]?)$/.exec(s); if (hyphen) return 'Bldg ' + hyphen[1] + ' · Room ' + hyphen[2];
+  if (/^room\s+/i.test(s)) return s.replace(/^room\s+/i, 'Room ');
+  return s;
+}
+function roomLine(raw) { return formatRoom(raw) || 'Room TBA'; }
+
+const api = { PALETTE, DAYS, parseDate, dayKey, kstNow, toMin, norm, courses, timetable, nextClass, score, attVal, attCounts, submitted, performance, left, deadlines, courseName, friendlyPersonName, displayName, formatRoom, roomLine };
+
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 g.KSL = api;
 })(typeof window !== 'undefined' ? window : globalThis);

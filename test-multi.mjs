@@ -9,7 +9,7 @@ const BOT = '123:TESTTOKEN';
 const CRED_KEY = Buffer.from('k'.repeat(32)).toString('base64');
 const A = '1001', B = '1002', C = '1003', OWNER = '42';
 const PW_A = 'Alpha-Pass-1!', PW_B = 'Beta-Pass-2!', PW_C = 'Gamma-Pass-3!';
-const passwords = { a202300001: PW_A, a202300002: PW_B, a202300003: PW_C };
+const passwords = { a202300001: PW_A, a202300002: PW_B, a202300003: PW_C, a202300008: 'Theta-Pass-8!', a202300009: 'Iota-Pass-9!' };
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
 
 const env = {
@@ -41,7 +41,12 @@ globalThis.fetch = async (url, opt = {}) => {
   if (url.includes('bandi.ks.ac.kr')) return H('', 302, { location: 'https://portal.ks.ac.kr/sso/agentProc.jsp' });
   if (url.includes('agentProc.jsp')) return H("var sKey = encodeURIComponent('s+key');");
   if (url.includes('SSOwebagent_v2') || url.includes('sso_processing')) return H('{}');
-  if (url.includes('KsuMenuServlet')) return H('<a href="https://sugang.ks.ac.kr/sug/sug.Sug0026q.do?cmd=portal&tname=00058">m</a>');
+  if (url.includes('KsuMenuServlet')) {
+    const sid = who(headers.cookie);
+    const names = { a202300001: ['PARK MINJUN', '박민준'], a202300002: ['LEE SENA', '이세나'], a202300003: ['CHOI JINWOO', '최진우'], a202300008: ['KIM MINJUN', '김민준'], a202300009: ['LEE SENA', '이세나'] };
+    const [en, ko] = names[sid] || ['TEST USER', '테스트'];
+    return H(`<a href="https://sugang.ks.ac.kr/sug/sug.Sug0026q.do?cmd=portal&tname=00058">m</a><table><tr><th>성명</th><td>${ko}</td><th>영문명</th><td>${en}</td></tr></table>`);
+  }
   const sid = who(headers.cookie);
   if (url.includes('Sug0026q')) return H(`<table><tr><th>과목코드</th><th>교과목명</th><th>학점</th><th>담당교수</th><th>강의시간</th><th>강의실</th></tr><tr><td>C1</td><td>Course ${sid}</td><td>3</td><td>Prof ${sid}</td><td>Mon 10:30-11:45</td><td>9-301</td></tr></table>`);
   if (url.includes('Sug0051q')) return H(`<table><tr><th>년도</th><th>교과목명</th><th>학점</th><th>등급</th><th>평점</th></tr><tr><td>2026-2</td><td>Course ${sid}</td><td>3</td><td>A+</td><td>4.5</td></tr></table>`);
@@ -335,3 +340,42 @@ console.log('\n# delete');
 }
 
 console.log('\n# done');
+
+
+
+// # invite friends
+{
+  console.log('\n# invite friends');
+
+  const INV = '2008', REF = '2009';
+  await consent(INV); await consent(REF);
+  const [sInv, jInv] = await login(INV, 'a202300008', 'Theta-Pass-8!', true);
+  ok(jInv && jInv.ok, 'inviter signs in');
+  const tokInv = jInv.token;
+  const named = (await call('/api/feed', { uid: INV, token: tokInv }))[1];
+  ok(named.me && named.me.name === 'Minjun', 'greeting uses the portal given name (got ' + ((named.me && named.me.name) || 'none') + ')');
+  ok(named.me && named.me.telegram_first_name === 'Student' && named.me.name !== named.me.telegram_first_name, 'Telegram first name kept separately, not used for the greeting');
+  const acctN = (await call('/api/account', { uid: INV, token: tokInv }))[1];
+  ok(acctN && acctN.name === 'Minjun', 'Account & privacy shows the portal name');
+
+  const inv = (await call('/api/invite', { uid: INV, token: tokInv }))[1];
+  ok(inv && inv.link && inv.link.includes('start=ref_') && inv.code && inv.code.length === 8, 'invite link and code issued');
+  ok(inv.qr && String(inv.qr).includes('<svg'), 'invite payload includes a QR svg');
+  ok(inv.joined === 0 && !String(JSON.stringify(inv)).includes(REF), 'fresh invite has zero friends and no referred uid');
+
+  const [hs] = await call('/tg/webhook', { m: 'POST', init: null, h: { 'x-telegram-bot-api-secret-token': 'tgsecret', 'content-type': 'application/json' }, b: { message: { chat: { id: Number(REF), type: 'private' }, from: { id: Number(REF) }, text: '/start ref_' + inv.code } } });
+  ok(hs === 200, 'bot /start records the referral (status ' + hs + ')');
+  const after = (await call('/api/invite', { uid: INV, token: tokInv }))[1];
+  ok(after.joined === 1 && after.signedIn === 0 && after.badge === 'Campus starter', 'join counted; sign-in not yet; starter badge');
+
+  const self = (await call('/api/invite/claim', { m: 'POST', uid: INV, token: tokInv, b: { code: 'ref_' + inv.code } }))[1];
+  ok(self && self.ok === false && self.error === 'self', 'cannot refer yourself');
+
+  const [sRef, jRef] = await login(REF, 'a202300009', 'Iota-Pass-9!', true);
+  ok(jRef && jRef.ok, 'referred classmate signs in');
+  const done = (await call('/api/invite', { uid: INV, token: tokInv }))[1];
+  ok(done.joined === 1 && done.signedIn === 1, 'sign-in completion counted for the referrer');
+  const blob = JSON.stringify(done);
+  ok(!blob.includes(REF) && !/Sena|이세나/i.test(blob), 'referrer never sees the referred uid or name');
+}
+
