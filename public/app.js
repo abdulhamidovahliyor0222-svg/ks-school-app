@@ -72,6 +72,51 @@ function illo(name, size) { const s = size || 96; const cls = s <= 64 ? ' sm' : 
 function brandMark() { return `<div class="brand-mark lg-mark avatar"><img src="/promo/avatar_640.png" alt="" decoding="async" ${imgOnErr()}></div>`; }
 function dowShort(k) { return tx('dow.' + k + 'Short') || DNAME[k] || k; }
 function tabLabel(k) { return tx({ news: 'alerts.news', scholar: 'alerts.scholar', jobs: 'alerts.jobs', eclass: 'alerts.eclass', portal: 'alerts.portal' }[k] || '') || LABEL[k] || k; }
+function fmtLeft(l) {
+  if (!l) return '';
+  if (l.ms < 0) return tx('common.overdue');
+  const a = Math.abs(l.ms);
+  const days = Math.floor(a / 864e5), hrs = Math.floor(a % 864e5 / 36e5), mins = Math.floor(a % 36e5 / 6e4);
+  if (days) return tx('asg.leftDh', { d: days, h: hrs });
+  if (hrs) return tx('asg.leftHm', { h: hrs, m: mins });
+  return tx('asg.leftM', { m: mins });
+}
+function monthLong(m) { return tx('month.' + (MON_KEYS[m] || 'jan')) || ''; }
+function fmtAttStatus(st) {
+  const raw = String(st || '').trim();
+  if (!raw) return '';
+  const keyOf = tok => ({
+    present: 'att.present', late: 'att.late', absent: 'att.absent', excused: 'att.excused',
+    early: 'att.leftEarly', 'left early': 'att.leftEarly',
+    '결석': 'att.absent', '지각': 'att.late', '출석': 'att.present', '조퇴': 'att.leftEarly', '인정': 'att.excused'
+  })[tok];
+  const parts = raw.split(/\s*[·•|,;]\s*/);
+  const out = parts.map(p => {
+    const s = p.trim(); if (!s) return '';
+    const m = /^(present|late|absent|excused|early|left\s*early)\s+(\d+)$/i.exec(s);
+    if (m) { const k = keyOf(m[1].toLowerCase().replace(/\s+/g, ' ')); return k ? `${tx(k)} ${m[2]}` : s; }
+    const k = keyOf(s.toLowerCase()) || keyOf(s);
+    return k ? tx(k) : s;
+  }).filter(Boolean);
+  return out.join(' · ') || raw;
+}
+function fmtItemType(t) {
+  const k = String(t || '').toLowerCase();
+  const map = { assignment: 'type.assignment', notice: 'type.notice', grade: 'type.grade', attendance: 'type.attendance', timetable: 'type.timetable', exam: 'type.exam', file: 'type.file', quiz: 'type.quiz' };
+  return map[k] ? tx(map[k]) : (t || '');
+}
+function fmtItemStatus(st) {
+  const s = String(st || '').trim();
+  if (!s) return '';
+  const low = s.toLowerCase();
+  if (/^(submitted|제출|완료|turned in)$/.test(low) || low === 'graded' || /채점/.test(s)) return low === 'graded' || /채점/.test(s) ? tx('asg.graded') : tx('asg.submitted');
+  if (/^(unsubmitted|not submitted|미제출)$/.test(low)) return tx('asg.notSubmitted');
+  if (/pending[_\s-]?review|pending$/.test(low)) return tx('asg.pendingReview');
+  if (/^excused$|인정/.test(low)) return tx('att.excused');
+  const att = fmtAttStatus(s);
+  return att !== s || /present|late|absent|left early|결석|지각|출석|조퇴/i.test(s) ? att : s;
+}
+function monthYearLabel(y, m) { return tx('cal.monthYear', { month: monthLong(m), year: y }); }
 function uniCatalog() { return window.__KS_UNIS || []; }
 function uniRegions() { return window.__KS_REGIONS || []; }
 function badgeName(id, fallback) { return (id && tx('invite.badge.' + id)) || fallback || ''; }
@@ -199,7 +244,7 @@ function syncState() {
 function hero({ kick, title, sub, art, extra = '', chip = true }) {
   const s = syncState();
   return `<header class="hero"><div class="orb"></div>${art ? `<img class="art" src="/img/${art}" alt="" decoding="async" onerror="this.remove()">` : ''}
-  <div class="top">${chip ? `<button class="chip ${s.cls}" data-act="syncsheet"><span class="dot"></span>${esc(s.txt)}</button>` : '<span></span>'}<button class="iconbtn ${S.loading ? 'spinning' : ''}" data-act="refresh" aria-label="Refresh">${I.refresh}</button></div>
+  <div class="top">${chip ? `<button class="chip ${s.cls}" data-act="syncsheet"><span class="dot"></span>${esc(s.txt)}</button>` : '<span></span>'}<button class="iconbtn ${S.loading ? 'spinning' : ''}" data-act="refresh" aria-label="${esc(tx('home.refreshAria'))}">${I.refresh}</button></div>
   ${kick ? `<div class="kick">${kick}</div>` : ''}<h1>${title}</h1>${sub ? `<div class="sub">${sub}</div>` : ''}${extra}</header>`;
 }
 function banners() {
@@ -220,15 +265,15 @@ function banners() {
 function classRow(c, i, live) {
   const col = D().C.color(c.name); const n = D().now;
   const prog = live && c.s != null && c.e ? Math.max(0, Math.min(100, (n.mins - c.s) / (c.e - c.s) * 100)) : null;
-  return `<div role="button" tabindex="0" class="row ${live ? 'live' : ''} in" style="animation-delay:${i * 40}ms" data-cls="${esc(c.id)}"><span class="stripe" style="background:${col};color:${col}"></span><div class="time">${fmtMin(c.s) || esc(c.start)}<small>${fmtMin(c.e) || esc(c.end || '')}</small>${live ? `<span class="nowpill">${esc(tx('common.now'))}</span>` : ''}</div><div class="bd"><div class="t">${esc(c.name)}</div><div class="s">${esc([c.room && roomText(c.room), c.professor].filter(Boolean).join(' · ') || tx('common.roomTba'))}</div>${prog != null ? `<div class="prog"><i style="width:${prog}%"></i></div>` : ''}</div><button class="mailbtn" data-mail="${esc(c.name)}" aria-label="Email professor">${I.mail}</button></div>`;
+  return `<div role="button" tabindex="0" class="row ${live ? 'live' : ''} in" style="animation-delay:${i * 40}ms" data-cls="${esc(c.id)}"><span class="stripe" style="background:${col};color:${col}"></span><div class="time">${fmtMin(c.s) || esc(c.start)}<small>${fmtMin(c.e) || esc(c.end || '')}</small>${live ? `<span class="nowpill">${esc(tx('common.now'))}</span>` : ''}</div><div class="bd"><div class="t">${esc(c.name)}</div><div class="s">${esc([c.room && roomText(c.room), c.professor].filter(Boolean).join(' · ') || tx('common.roomTba'))}</div>${prog != null ? `<div class="prog"><i style="width:${prog}%"></i></div>` : ''}</div><button class="mailbtn" data-mail="${esc(c.name)}" aria-label="${esc(tx('sheet.emailProfessor'))}">${I.mail}</button></div>`;
 }
 function dlRow(it, i) {
   const col = D().C.color(it.course);
-  return `<button class="row in" style="animation-delay:${i * 40}ms" ${it.type === 'assignment' ? 'data-asg' : 'data-id'}="${esc(it.tab)}::${esc(it.id)}"><span class="stripe" style="background:${col};color:${col}"></span><div class="bd"><div class="t">${esc(it.title)}</div><div class="s">${esc(it.course || LABEL[it.tab])} · ${esc(fmtDue(it.l.d))}</div></div><span class="badge ${it.l.level}">${it.l.ms < 0 ? 'Overdue' : esc(it.l.txt)}</span></button>`;
+  return `<button class="row in" style="animation-delay:${i * 40}ms" ${it.type === 'assignment' ? 'data-asg' : 'data-id'}="${esc(it.tab)}::${esc(it.id)}"><span class="stripe" style="background:${col};color:${col}"></span><div class="bd"><div class="t">${esc(it.title)}</div><div class="s">${esc(it.course || tabLabel(it.tab))} · ${esc(fmtDue(it.l.d))}</div></div><span class="badge ${it.l.level}">${esc(it.l.ms < 0 ? tx('common.overdue') : fmtLeft(it.l))}</span></button>`;
 }
 function noteRow(it, i) {
-  const right = it.type === 'grade' && it.score ? `<div class="grade">${esc(it.score)}</div>` : isNew(it) ? '<span class="newdot" aria-label="New"></span>' : '';
-  return `<button class="row in" style="animation-delay:${Math.min(i, 10) * 30}ms" data-id="${esc(it.tab)}::${esc(it.id)}"><div class="ic"><img src="/img/${ICON[it.tab]}" alt="" decoding="async" ${imgOnErr()}></div><div class="bd"><div class="t">${esc(it.title)}</div><div class="s">${esc([it.course || it.label || LABEL[it.tab], shortDate(it.date)].filter(Boolean).join(' · '))}</div></div>${right}</button>`;
+  const right = it.type === 'grade' && it.score ? `<div class="grade">${esc(it.score)}</div>` : isNew(it) ? `<span class="newdot" aria-label="${esc(tx('common.new'))}"></span>` : '';
+  return `<button class="row in" style="animation-delay:${Math.min(i, 10) * 30}ms" data-id="${esc(it.tab)}::${esc(it.id)}"><div class="ic"><img src="/img/${ICON[it.tab]}" alt="" decoding="async" ${imgOnErr()}></div><div class="bd"><div class="t">${esc(it.title)}</div><div class="s">${esc([it.course || it.label || tabLabel(it.tab), shortDate(it.date)].filter(Boolean).join(' · '))}</div></div>${right}</button>`;
 }
 
 // ---------- views ----------
@@ -251,7 +296,7 @@ function dayNum(dk) {
   cur.setUTCDate(cur.getUTCDate() + ((map[dk] ?? 0) - wd));
   return cur.getUTCDate();
 }
-const HOME_ILLO = `<div class="illo" style="width:120px;height:96px;display:grid;place-items:center">${illo('waving_hand', 96)}</div>`;
+const HOME_ILLO = `<div class="illo">${illo('waving_hand', 80)}</div>`;
 const ICO = {
   doc: ico('file', 20),
   book: ico('book-open', 20),
@@ -275,7 +320,7 @@ const tileIcon = (name, tint) => `<span class="tile ${tint}"><span class="ic">${
 function dueBadge(it) {
   const l = it && it.l; if (!l) return ['tint-info', ''];
   if (l.ms < 0) return ['tint-danger', tx('common.overdue')];
-  if (l.ms < 864e5) return ['tint-danger', l.ms < 12 * 36e5 ? (l.txt || tx('common.today')) : tx('common.days', { n: 1 })];
+  if (l.ms < 864e5) return ['tint-danger', l.ms < 12 * 36e5 ? fmtLeft(l) : tx('common.days', { n: 1 })];
   const days = Math.ceil(l.ms / 864e5);
   return [days <= 3 ? 'tint-warning' : 'tint-info', tx('common.days', { n: days })];
 }
@@ -294,7 +339,7 @@ function riskText(x) {
 }
 const VIEWS = {
   home() {
-    const d = D(); const name = studentName('Student');
+    const d = D(); const name = studentName(tx('app.student'));
     const nx = d.next; const wk = weekOfTerm();
     const dateStr = tdate(new Date(), { timeZone: 'Asia/Seoul', weekday: 'short', day: 'numeric', month: 'short' });
     const due7 = d.dl.filter(x => x.l.ms > 0 && x.l.ms < 7 * 864e5);
@@ -314,7 +359,7 @@ const VIEWS = {
     const nameCls = nameLen >= 16 ? ' xlong' : nameLen >= 10 ? ' long' : '';
     const hero = `<header class="home-hero"><span class="blob b1"></span><span class="blob b2"></span>
       <div class="hero-acts">${themeBtn}<button class="iconbtn${spin}" data-act="refreshdata" aria-label="${esc(tx('home.refreshAria'))}">${I.refresh}</button></div>
-      <div class="hero-in"><div class="col g1"><span class="kicker">${esc(greet())}</span><h1 class="hero-name${nameCls}">${esc(name)}</h1><p class="sub">${esc(dateStr)} · ${esc(tx('home.weekOf', { week: wk.week, total: wk.total }))}</p></div>${HOME_ILLO}</div>${nextCard}</header>`;
+      <div class="hero-in"><div class="col g1"><span class="kicker">${esc(greet())}</span><h1 class="hero-name${nameCls}">${esc(name)}</h1><p class="sub"><span class="hero-date">${esc(dateStr)}</span> · <span class="hero-week">${esc(tx('home.weekOf', { week: wk.week, total: wk.total }))}</span></p></div>${HOME_ILLO}</div>${nextCard}</header>`;
     const gpa = P.gpa != null ? P.gpa.toFixed(2) : (P.avg != null ? pct(P.avg) : '—');
     const att = pct(P.attAvg);
     const stats = `<div class="statrow">
@@ -324,11 +369,11 @@ const VIEWS = {
     </div>`;
     const upcoming = d.dl.filter(x => x.l.ms > -864e5).slice(0, 3);
     const dueCard = `<div class="card tight"><div class="card-h"><span class="title">${esc(tx('home.dueSoon'))}</span><button class="link" data-go="more:assignments">${esc(tx('home.seeAll'))}</button></div>
-      ${S.loading && !S.data ? `<div class="wrap" style="padding:8px 16px 16px">${skel(2, 56)}</div>` : upcoming.length ? upcoming.map(it => { const [tint, tx] = dueBadge(it); return `<button class="lrow" ${it.type === 'assignment' ? 'data-asg' : 'data-id'}="${esc(it.tab)}::${esc(it.id)}">${tileIcon('doc', tint)}<div class="main"><div class="t">${esc(it.title)}</div><div class="s">${esc(it.course || LABEL[it.tab] || '')} · ${esc(fmtDue(it.l.d))}</div></div><span class="badge ${tint}">${esc(tx)}</span></button>`; }).join('') : `<div class="empty-card"><div class="h3">${esc(tx('home.nothingDue'))}</div><p>${esc(tx('home.nothingDueHint'))}</p></div>`}</div>`;
+      ${S.loading && !S.data ? `<div class="wrap" style="padding:8px 16px 16px">${skel(2, 56)}</div>` : upcoming.length ? upcoming.map(it => { const [tint, tx] = dueBadge(it); return `<button class="lrow" ${it.type === 'assignment' ? 'data-asg' : 'data-id'}="${esc(it.tab)}::${esc(it.id)}">${tileIcon('doc', tint)}<div class="main"><div class="t">${esc(it.title)}</div><div class="s">${esc(it.course || tabLabel(it.tab) || '')} · ${esc(fmtDue(it.l.d))}</div></div><span class="badge ${tint}">${esc(tx)}</span></button>`; }).join('') : `<div class="empty-card"><div class="h3">${esc(tx('home.nothingDue'))}</div><p>${esc(tx('home.nothingDueHint'))}</p></div>`}</div>`;
     const nn = notices().filter(isNew).slice(0, 3);
     const allN = nn.length ? nn : notices().slice(0, 3);
     const newCard = `<div class="card tight"><div class="card-h"><span class="title">${esc(tx('home.newForYou'))}</span>${nn.length ? `<span class="badge tint-brand">${esc(tx('home.nNew', { n: nn.length }))}</span>` : `<button class="link" data-go="updates">${esc(tx('home.seeAll'))}</button>`}</div>
-      ${S.loading && !S.data ? `<div class="wrap" style="padding:8px 16px 16px">${skel(2, 56)}</div>` : allN.length ? allN.map(it => `<button class="lrow" data-id="${esc(it.tab)}::${esc(it.id)}">${tileIcon('bell', 'tint-info')}<div class="main"><div class="t">${esc(it.title)}</div><div class="s">${esc([it.course || it.label || LABEL[it.tab], it.tr ? tx('home.translated') : '', shortDate(it.date)].filter(Boolean).join(' · '))}</div></div><span class="chev">${ICO.chev}</span></button>`).join('') : `<div class="empty-card"><p>${esc(tx('home.noticesLand'))}</p></div>`}</div>`;
+      ${S.loading && !S.data ? `<div class="wrap" style="padding:8px 16px 16px">${skel(2, 56)}</div>` : allN.length ? allN.map(it => `<button class="lrow" data-id="${esc(it.tab)}::${esc(it.id)}">${tileIcon('bell', 'tint-info')}<div class="main"><div class="t">${esc(it.title)}</div><div class="s">${esc([it.course || it.label || tabLabel(it.tab), it.tr ? tx('home.translated') : '', shortDate(it.date)].filter(Boolean).join(' · '))}</div></div><span class="chev">${ICO.chev}</span></button>`).join('') : `<div class="empty-card"><p>${esc(tx('home.noticesLand'))}</p></div>`}</div>`;
     return hero + stats + banners() + `<div class="stack">${dueCard}${inviteHomeCard()}${newCard}<button class="btn ghost full" data-act="refreshdata" style="color:var(--color-brand-text)">${esc(tx('home.refresh'))}</button></div>`;
   },
 
@@ -342,7 +387,7 @@ const VIEWS = {
     if (!d.tt.length) return h + `<div class="stack"><div class="card empty-card"><div class="h3">${esc(tx('timetable.noYet'))}</div><p>${esc(tx('timetable.noYetHint'))}</p><button class="btn btn-primary" data-act="refreshdata">${esc(tx('home.refresh'))}</button></div></div>`;
     if (mode === 'day') {
       const list = d.tt.filter(c => c.dk === S.ttDay).slice().sort((a, b) => (a.s ?? 0) - (b.s ?? 0)); const nx = d.next;
-      const nowK = new Date().toLocaleDateString('en-GB', { timeZone: 'Asia/Seoul', month: 'long' });
+      const nowK = monthLong(kstParts(new Date()).m);
       const head = pageHead({ title: nowK, sub: weekOfTerm().label === 'Fall' ? tx('timetable.fallTerm') : tx('timetable.springTerm'), extra: `<div class="daystrip" style="margin-top:12px">${days.map(k => { const dt = /* label is weekday name; number from today offset */ ''; return `<button data-day="${k}" class="${k === S.ttDay ? 'on' : ''}"><span>${esc(dowShort(k))}</span><b>${dayNum(k)}</b></button>`; }).join('')}</div><div style="margin-top:12px">${seg('tt', [['day', tx('timetable.day')], ['week', tx('timetable.week')]])}</div>` });
       let rows = '';
       for (let i = 0; i < list.length; i++) {
@@ -396,7 +441,7 @@ const VIEWS = {
     const tintFor = r => { const p = r.pct; if (p == null) return 'tint-brand'; if (p >= 90) return 'tint-success'; if (p >= 80) return 'tint-info'; if (p >= 70) return 'tint-warning'; return 'tint-danger'; };
     const rows = P.rows.slice().sort(sorter(S.sort));
     const list = `<div class="card tight"><div class="card-h"><span class="title">${esc(tx('grades.coursesTitle'))}</span><span class="sm">${esc(tx('grades.updated', { when: ago((S.data && S.data.state.privateSync || {}).lastSynced) }))}</span></div>
-      ${rows.map(r => `<button class="lrow" data-course="${esc(r.key)}">${tileIcon('grades', tintFor(r))}<div class="main"><div class="t">${esc(r.name)}</div><div class="s">${esc([r.credits ? tx('grades.cr', { n: r.credits }) : '', r.total && r.total.raw ? r.total.raw : (r.pct != null ? Math.round(r.pct) + '/100' : '')].filter(Boolean).join(' · ') || 'Course')}</div></div><span class="${letterCls(r)}" style="color:var(--color-brand-text);font-size:${letter(r) === tx('grades.notGraded') ? '11px' : ''};max-width:7.5rem;text-align:right">${esc(letter(r))}</span></button>`).join('')}</div>`;
+      ${rows.map(r => `<button class="lrow" data-course="${esc(r.key)}">${tileIcon('grades', tintFor(r))}<div class="main"><div class="t">${esc(r.name)}</div><div class="s">${esc([r.credits ? tx('grades.cr', { n: r.credits }) : '', r.total && r.total.raw ? r.total.raw : (r.pct != null ? Math.round(r.pct) + '/100' : '')].filter(Boolean).join(' · ') || tx('grades.course'))}</div></div><span class="${letterCls(r)}" style="color:var(--color-brand-text);font-size:${letter(r) === tx('grades.notGraded') ? '11px' : ''};max-width:7.5rem;text-align:right">${esc(letter(r))}</span></button>`).join('')}</div>`;
     const flags = [];
     if (P.best) flags.push(`<button class="flag g" data-course="${esc(P.best.key)}"><span class="fi">${ico('trend-up', 18)}</span><span class="ft">${esc(tx('grades.bestRow', { name: P.best.name, score: Math.round(P.best.pct) }))}</span></button>`);
     if (P.weakest && P.weakest !== P.best) flags.push(`<button class="flag b" data-course="${esc(P.weakest.key)}"><span class="fi">${ico('trend-down', 18)}</span><span class="ft">${esc(tx('grades.weakestRow', { name: P.weakest.name, score: Math.round(P.weakest.pct) }))}</span></button>`);
@@ -416,7 +461,7 @@ const VIEWS = {
       body = `<div class="card empty-card"><div class="h3">${esc(tx('updates.eclassOff'))}</div><p>${esc(tx('updates.eclassOffHint'))}</p><button class="btn full" data-act="eclassconnect">${esc(tx('home.connectEclass'))}</button></div>`;
     } else if (S.loading && !S.data) body = skel(6);
     else if (!items.length) body = `<div class="card empty-card"><div class="h3">${q ? esc(tx('updates.noMatches')) : esc(tx('updates.nothingYet'))}</div><p>${q ? esc(tx('updates.tryWord')) : esc(tx('updates.appearAuto'))}</p></div>`;
-    else body = `<div class="card tight">${items.slice(0, 80).map(it => `<button class="lrow" data-id="${esc(it.tab)}::${esc(it.id)}">${tileIcon('bell', isNew(it) ? 'tint-brand' : 'tint-info')}<div class="main"><div class="t">${esc(it.title)}</div><div class="s">${esc([it.course || it.label || LABEL[it.tab], it.tr ? tx('updates.translated') : '', shortDate(it.date)].filter(Boolean).join(' · '))}</div></div>${isNew(it) ? '<span class="badge tint-brand">' + esc(tx('updates.new')) + '</span>' : `<span class="chev">${ICO.chev}</span>`}</button>`).join('')}</div>`;
+    else body = `<div class="card tight">${items.slice(0, 80).map(it => `<button class="lrow" data-id="${esc(it.tab)}::${esc(it.id)}">${tileIcon('bell', isNew(it) ? 'tint-brand' : 'tint-info')}<div class="main"><div class="t">${esc(it.title)}</div><div class="s">${esc([it.course || it.label || tabLabel(it.tab), it.tr ? tx('updates.translated') : '', shortDate(it.date)].filter(Boolean).join(' · '))}</div></div>${isNew(it) ? '<span class="badge tint-brand">' + esc(tx('updates.new')) + '</span>' : `<span class="chev">${ICO.chev}</span>`}</button>`).join('')}</div>`;
     return head + `<div class="stack">${newN && t === 'all' && !q ? `<div class="sm" style="padding:0 4px">${esc(tx('updates.newIn48', { n: newN }))}</div>` : ''}${body}</div>`;
   },
 
@@ -458,8 +503,8 @@ function history(P) {
   const mx = 4.5, bars = P.gpaHist.map((g, i) => `<div class="gb"><b>${g.gpa.toFixed(2)}</b><i style="height:${Math.max(8, g.gpa / mx * 100)}%;animation-delay:${i * 60}ms"></i><small>${esc(g.term.replace(/^20/, "'"))}</small></div>`).join('');
   const byT = {}; (P.transcript || []).forEach(t => (byT[t.term] = byT[t.term] || []).push(t));
   const terms = Object.keys(byT).sort().reverse();
-  return `<section class="sec">${secH(tx('grades.gpaHistory'), null)}<div class="glass pad in"><div class="gbars">${bars}</div><div class="gfoot"><span>Cumulative <b>${P.cumGpa != null ? P.cumGpa.toFixed(2) : '—'}</b> / 4.5</span><span>${esc(tx('grades.credits', { n: P.earned || 0 }))}</span></div></div></section>
-  ${terms.length ? `<section class="sec">${secH(tx('grades.transcript'), P.transcript.length)}<div class="gap8">${terms.map((t, i) => `<details class="glass tr in" ${i === 0 ? 'open' : ''}><summary><b>${esc(t.replace('-', ' · term '))}</b><span>${byT[t].length} courses${(P.gpaHist.find(g => g.term === t) || {}).gpa ? ' · GPA ' + P.gpaHist.find(g => g.term === t).gpa.toFixed(2) : ''}</span></summary><div class="rows">${byT[t].map(c => `<div class="row"><div class="bd"><div class="t">${esc(c.title)}</div><div class="s">${c.credits ? tx('grades.credits', { n: c.credits }) : ''}</div></div><div class="grade g-${(c.sc && c.sc.gp != null ? (c.sc.gp >= 4 ? 'a' : c.sc.gp >= 3 ? 'b' : 'c') : 'p')}">${esc(c.score)}</div></div>`).join('')}</div></details>`).join('')}</div></section>` : ''}`;
+  return `<section class="sec">${secH(tx('grades.gpaHistory'), null)}<div class="glass pad in"><div class="gbars">${bars}</div><div class="gfoot"><span>${esc(tx('grades.cumulative'))} <b>${P.cumGpa != null ? P.cumGpa.toFixed(2) : '—'}</b> / 4.5</span><span>${esc(tx('grades.credits', { n: P.earned || 0 }))}</span></div></div></section>
+  ${terms.length ? `<section class="sec">${secH(tx('grades.transcript'), P.transcript.length)}<div class="gap8">${terms.map((t, i) => `<details class="glass tr in" ${i === 0 ? 'open' : ''}><summary><b>${esc(tx('grades.termLabel', { year: t.split('-')[0], name: t.split('-').slice(1).join('-') }))}</b><span>${esc(tx('grades.termCourses', { n: byT[t].length }))}${(P.gpaHist.find(g => g.term === t) || {}).gpa ? ' · ' + esc(tx('grades.termGpa', { gpa: P.gpaHist.find(g => g.term === t).gpa.toFixed(2) })) : ''}</span></summary><div class="rows">${byT[t].map(c => `<div class="row"><div class="bd"><div class="t">${esc(c.title)}</div><div class="s">${c.credits ? tx('grades.credits', { n: c.credits }) : ''}</div></div><div class="grade g-${(c.sc && c.sc.gp != null ? (c.sc.gp >= 4 ? 'a' : c.sc.gp >= 3 ? 'b' : 'c') : 'p')}">${esc(c.score)}</div></div>`).join('')}</div></details>`).join('')}</div></section>` : ''}`;
 }
 const sorter = k => ({ name: (a, b) => a.name.localeCompare(b.name), score: (a, b) => (b.pct ?? -1) - (a.pct ?? -1), att: (a, b) => (a.attPct ?? 101) - (b.attPct ?? 101), missing: (a, b) => b.missing.length - a.missing.length, done: (a, b) => (b.done / (b.asg.length || 1)) - (a.done / (a.asg.length || 1)) }[k] || ((a, b) => 0));
 
@@ -470,8 +515,9 @@ function calendar(events) {
   const by = {}; events.forEach(e => (by[e.date] = by[e.date] || []).push(e));
   let cells = ''; for (let i = 0; i < startDow; i++) cells += '<span></span>';
   for (let dd = 1; dd <= days; dd++) { const ds = `${Y}-${String(M).padStart(2, '0')}-${String(dd).padStart(2, '0')}`; const ev = by[ds] || []; cells += `<button data-cal="${ds}" class="${ds === today ? 'td' : ''} ${ds === sel ? 'sel' : ''}">${dd}<span class="ds">${ev.slice(0, 3).map(e => `<i style="background:${e.color}"></i>`).join('')}</span></button>`; }
-  const label = first.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-  return { html: `<div class="glass pad in"><div class="calh"><button data-calm="-1" aria-label="Previous month">${I.l}</button><b>${label}</b><button data-calm="1" aria-label="Next month">${I.r}</button></div><div class="cal">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(w => `<span class="w">${w}</span>`).join('')}${cells}</div></div>`, sel, list: by[sel] || [] };
+  const label = monthYearLabel(Y, M);
+  const dows = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map(k => tx('dow.' + k + 'Narrow') || k[0]);
+  return { html: `<div class="glass pad in"><div class="calh"><button data-calm="-1" aria-label="${esc(tx('cal.prevMonth'))}">${I.l}</button><b>${esc(label)}</b><button data-calm="1" aria-label="${esc(tx('cal.nextMonth'))}">${I.r}</button></div><div class="cal">${dows.map(w => `<span class="w">${esc(w)}</span>`).join('')}${cells}</div></div>`, sel, list: by[sel] || [] };
 }
 const kdate = d => new Date(d.getTime() + 9 * 36e5).toISOString().slice(0, 10);
 const subHero = (t, sub, art) => pageHead({ title: t, sub, back: 'More' }); // back label is retargeted in pageHead via tx in navback; title is already translated by callers when possible.
@@ -481,25 +527,25 @@ const SUBS = {
     const d = D(); const ev = d.dl.map(x => ({ date: kdate(x.l.d), color: d.C.color(x.course), it: x }));
     const c = calendar(ev); const open = d.dl.filter(x => x.l.ms > 0);
     const dayList = c.list.map(e => e.it);
-    return subHero('Deadlines', `${open.length} open · ${d.dl.filter(x => x.l.ms < 0).length} overdue`, 'icon_eclass_256.svg') + `<div class="wrap"><section class="sec">${c.html}</section>
-      <section class="sec">${secH(c.sel === kdate(new Date()) ? 'Due today' : 'Due ' + c.sel, dayList.length)}${dayList.length ? `<div class="glass rows">${dayList.map(dlRow).join('')}</div>` : `<div class="glass caught"><span class="em">☕</span><div><b>Nothing due this day</b><p>Pick a dotted day to see what's due.</p></div></div>`}</section>
-      <section class="sec">${secH('All upcoming', open.length)}${open.length ? `<div class="glass rows">${open.map(dlRow).join('')}</div>` : `<div class="glass caught" data-confetti="1"><span class="em">🎉</span><div><b>You're all caught up</b><p>No open assignments.</p></div></div>`}</section></div>`;
+    return subHero(tx('more.deadlines'), tx('cal.openOverdue', { open: open.length, over: d.dl.filter(x => x.l.ms < 0).length }), 'icon_eclass_256.svg') + `<div class="wrap"><section class="sec">${c.html}</section>
+      <section class="sec">${secH(c.sel === kdate(new Date()) ? tx('cal.dueToday') : tx('cal.dueOn', { date: shortDate(c.sel) }), dayList.length)}${dayList.length ? `<div class="glass rows">${dayList.map(dlRow).join('')}</div>` : `<div class="glass caught"><span class="em">☕</span><div><b>${esc(tx('cal.nothingDueDay'))}</b><p>${esc(tx('cal.nothingDueDayHint'))}</p></div></div>`}</section>
+      <section class="sec">${secH(tx('cal.allUpcoming'), open.length)}${open.length ? `<div class="glass rows">${open.map(dlRow).join('')}</div>` : `<div class="glass caught" data-confetti="1"><span class="em">🎉</span><div><b>${esc(tx('cal.caughtUp'))}</b><p>${esc(tx('cal.caughtUpHint'))}</p></div></div>`}</section></div>`;
   },
   calendar() {
     const d = D(); const ev = [];
     d.dl.forEach(x => ev.push({ date: kdate(x.l.d), color: d.C.color(x.course), it: x, kind: 'due' }));
     notices().filter(n => /학사|academic|calendar|수강|시험|exam|등록|휴강|holiday/i.test(n.title + ' ' + (n.label || ''))).forEach(n => { const dt = L.parseDate(n.date); if (dt) ev.push({ date: kdate(dt), color: '#4C8DFF', it: n }); });
     const c = calendar(ev);
-    return subHero('Academic calendar', 'Deadlines and academic notices by date', 'icon_news_256.svg') + `<div class="wrap"><section class="sec">${c.html}</section><section class="sec">${secH(c.sel, c.list.length)}${c.list.length ? `<div class="glass rows">${c.list.map((e, i) => e.kind === 'due' ? dlRow(e.it, i) : noteRow(e.it, i)).join('')}</div>` : `<div class="glass caught"><span class="em">📅</span><div><b>No events</b><p>Dots mark days with deadlines or academic notices.</p></div></div>`}</section></div>`;
+    return subHero(tx('more.calendar'), tx('cal.sub'), 'icon_news_256.svg') + `<div class="wrap"><section class="sec">${c.html}</section><section class="sec">${secH(c.sel === kdate(new Date()) ? tx('common.today') : shortDate(c.sel), c.list.length)}${c.list.length ? `<div class="glass rows">${c.list.map((e, i) => e.kind === 'due' ? dlRow(e.it, i) : noteRow(e.it, i)).join('')}</div>` : `<div class="glass caught"><span class="em">📅</span><div><b>${esc(tx('cal.noEvents'))}</b><p>${esc(tx('cal.noEventsHint'))}</p></div></div>`}</section></div>`;
   },
   attendance() {
     const P = D().perf; const rows = P.rows.filter(r => r.attPct != null || r.att.length);
-    return subHero('Attendance', `${pct(P.attAvg)} average across ${rows.length} courses`, 'icon_portal_256.svg') + `<div class="wrap"><section class="sec gap12">${rows.length ? rows.map((r, i) => `<button class="glass pc in" style="--c:${r.color};animation-delay:${i * 50}ms" data-course="${esc(r.key)}"><div class="h" style="align-items:center">${ring(r.attPct, 56, 6, r.color, pct(r.attPct))}<div class="nm">${esc(r.name)}<small>${r.att.length} record${r.att.length === 1 ? '' : 's'}${r.attPct != null && r.attPct < 80 ? ' · below 80%' : ''}</small></div></div>${r.att.length ? `<div class="chips">${r.att.slice(-8).map(a => `<span class="mini ${a.v === 0 ? 'r' : ''}">${esc(a.title)} · ${esc(a.status)}</span>`).join('')}</div>` : ''}</button>`).join('') : emptyBox('No attendance yet', 'Attendance shows up after your portal sync.')}</section></div>`;
+    return subHero(tx('more.attendance'), tx('att.avgAcross', { pct: pct(P.attAvg), n: rows.length }), 'icon_portal_256.svg') + `<div class="wrap"><section class="sec gap12">${rows.length ? rows.map((r, i) => `<button class="glass pc in" style="--c:${r.color};animation-delay:${i * 50}ms" data-course="${esc(r.key)}"><div class="h" style="align-items:center">${ring(r.attPct, 56, 6, r.color, pct(r.attPct))}<div class="nm">${esc(r.name)}<small>${esc(tx('att.records', { n: r.att.length }))}${r.attPct != null && r.attPct < 80 ? ' · ' + esc(tx('att.below80')) : ''}</small></div></div>${r.att.length ? `<div class="chips">${r.att.slice(-8).map(a => `<span class="mini ${a.v === 0 ? 'r' : ''}">${esc(a.title)} · ${esc(fmtAttStatus(a.status))}</span>`).join('')}</div>` : ''}</button>`).join('') : emptyBox(tx('att.noYet'), tx('att.noYetHint'))}</section></div>`;
   },
   sync() {
     const s = syncState(); const st = S.data ? S.data.state : {};
     const busy = ['requested', 'running'].includes(s.ps.status);
-    return subHero('Sync', 'Portal & e-class are read through your LMS sync; campus boards are checked automatically', 'icon_eclass_256.svg') + banners() + `<div class="wrap"><section class="sec"><div class="glass pad"><div class="kv"><span>Portal & e-class</span><b>${esc(s.txt)}</b></div><div class="kv"><span>Last synced</span><b>${esc(ago(s.ps.lastSynced))}</b></div>${s.ps.message ? `<div class="kv"><span>Note</span><b>${esc(s.ps.message)}</b></div>` : ''}<div class="kv"><span>Campus boards</span><b>${esc(ago(st.lastCheck))}</b></div><div style="display:flex;gap:8px;margin-top:16px"><button class="btn" style="flex:1" data-act="sync" ${busy ? 'disabled' : ''}>${I.sync.replace('<svg', '<svg width="18" height="18" fill="none" stroke="#fff" stroke-width="2"')}${busy ? 'Requested' : 'Sync portal'}</button><button class="btn ghost" style="flex:1" data-act="refresh">Check boards</button></div></div></section></div>`;
+    return subHero(tx('sync.title'), tx('sync.sub'), 'icon_eclass_256.svg') + banners() + `<div class="wrap"><section class="sec"><div class="glass pad"><div class="kv"><span>${esc(tx('sync.portalEclass'))}</span><b>${esc(s.txt)}</b></div><div class="kv"><span>${esc(tx('sync.lastSynced'))}</span><b>${esc(ago(s.ps.lastSynced))}</b></div>${s.ps.message ? `<div class="kv"><span>${esc(tx('sync.note'))}</span><b>${esc(s.ps.message)}</b></div>` : ''}<div class="kv"><span>${esc(tx('sync.campusBoards'))}</span><b>${esc(ago(st.lastCheck))}</b></div><div style="display:flex;gap:8px;margin-top:16px"><button class="btn" style="flex:1" data-act="sync" ${busy ? 'disabled' : ''}>${I.sync.replace('<svg', '<svg width="18" height="18" fill="none" stroke="#fff" stroke-width="2"')}${esc(busy ? tx('sync.requested') : tx('sync.syncPortal'))}</button><button class="btn ghost" style="flex:1" data-act="refresh">${esc(tx('sync.checkBoards'))}</button></div></div></section></div>`;
   },
   settings() {
     const st = (S.data && S.data.state) || { alerts: {} };
@@ -510,9 +556,9 @@ const SUBS = {
       <section class="sec"><div class="glass rows"><button class="row" data-act="changeuni"><div class="ic">${ico('cap', 20)}</div><div class="bd"><div class="t">${esc(tx('settings.university'))}</div><div class="s">${esc(uni.nameEn || tx('picker.change'))}${uni.nameKo ? ' · ' + esc(uni.nameKo) : ''}</div></div><span class="chev">${ICO.chev}</span></button></div></section>
       <section class="sec"><div class="glass rows">
       <button class="row" data-act="pause"><div class="bd"><div class="t">${esc(tx('settings.allNotifications'))}</div><div class="s">${st.paused ? esc(tx('home.paused')) : esc(tx('common.on'))}</div></div>${sw(!st.paused, '')}</button>
-      ${Object.entries(LABEL).map(([k, l]) => `<button class="row" data-alert="${k}"><div class="ic"><img src="/img/${ICON[k]}" alt="" decoding="async" ${imgOnErr()}></div><div class="bd"><div class="t">${l}</div><div class="s">${st.alerts[k] !== false ? esc(tx('more.alertsOn')) : esc(tx('settings.muted'))}</div></div>${sw(st.alerts[k] !== false, '')}</button>`).join('')}
+      ${Object.keys(LABEL).map(k => `<button class="row" data-alert="${k}"><div class="ic"><img src="/img/${ICON[k]}" alt="" decoding="async" ${imgOnErr()}></div><div class="bd"><div class="t">${esc(tabLabel(k))}</div><div class="s">${st.alerts[k] !== false ? esc(tx('more.alertsOn')) : esc(tx('settings.muted'))}</div></div>${sw(st.alerts[k] !== false, '')}</button>`).join('')}
       </div></section>
-      <section class="sec"><div class="glass lang-card"><div class="t" style="font:700 15px/20px var(--font-sans)">${esc(tx('settings.theme'))}</div><p class="s" style="margin:0 0 8px;color:var(--color-text-2);font:500 13px/18px var(--font-sans)">${esc(tx('settings.themeHint'))}</p>${themeSwitchHtml()}${themePref() === 'auto' ? `<p class="s" style="margin:8px 0 0;color:var(--color-text-3);font:500 12px/16px var(--font-sans)">${esc(tx('settings.themeFollows', { theme: resolvedTheme() }))}</p>` : ''}</div></section>
+      <section class="sec"><div class="glass lang-card"><div class="t" style="font:700 15px/20px var(--font-sans)">${esc(tx('settings.theme'))}</div><p class="s" style="margin:0 0 8px;color:var(--color-text-2);font:500 13px/18px var(--font-sans)">${esc(tx('settings.themeHint'))}</p>${themeSwitchHtml()}${themePref() === 'auto' ? `<p class="s" style="margin:8px 0 0;color:var(--color-text-3);font:500 12px/16px var(--font-sans)">${esc(tx('settings.themeFollows', { theme: resolvedTheme() === 'light' ? tx('settings.themeDay') : tx('settings.themeNight') }))}</p>` : ''}</div></section>
       <section class="sec">${secH(tx('settings.accountSection'), null)}<div class="glass rows"><button class="row" data-act="signout"><div class="ic so">${I.user}</div><div class="bd"><div class="t" style="color:var(--red)">${esc(tx('account.signOut'))}</div><div class="s">${esc(sessInfo())}</div></div></button></div></section></div>`;
   },
   about() {
@@ -582,7 +628,7 @@ function ladderHtml(v) {
 async function loadInvite(force) {
   if (S.invite && S.invite.qr && !force) return S.invite;
   try { S.invite = await api('/api/invite'); }
-  catch (e) { S.invite = S.invite || (S.data && S.data.invite) || null; S.inviteErr = e.message || 'Could not load your link'; }
+  catch (e) { S.invite = S.invite || (S.data && S.data.invite) || null; S.inviteErr = e.message || tx('invite.loadFailed'); }
   return S.invite;
 }
 function prettyInvite(v) {
@@ -590,7 +636,7 @@ function prettyInvite(v) {
   return v.pretty || String(v.link || '').replace(/^https:\/\//i, '');
 }
 function shareInvite() {
-  const v = invData(); if (!v || !v.link) { toast('Your invite link is still loading'); return; }
+  const v = invData(); if (!v || !v.link) { toast(tx('invite.linkLoading')); return; }
   hap('medium');
   const text = v.shareText || tx('invite.sharePitch', { link: prettyInvite(v) });
   // Telegram's share sheet shows text first, then the url param — so the link stays last.
@@ -600,25 +646,25 @@ function shareInvite() {
     if (tg && typeof tg.shareMessage === 'function' && v.preparedId) { tg.shareMessage(v.preparedId); return; }
     if (tg && tg.openTelegramLink) { tg.openTelegramLink(u); return; }
   } catch {}
-  if (navigator.share) { navigator.share({ title: 'Korean Universities', text }).catch(() => {}); return; }
+  if (navigator.share) { navigator.share({ title: tx('app.name'), text }).catch(() => {}); return; }
   open(u, '_blank', 'noopener');
 }
 async function copyInvite(withText) {
-  const v = invData(); if (!v || !v.link) { toast('Your invite link is still loading'); return; }
+  const v = invData(); if (!v || !v.link) { toast(tx('invite.linkLoading')); return; }
   const val = withText ? (v.shareText || prettyInvite(v)) : prettyInvite(v);
-  try { await navigator.clipboard.writeText(val); hap('ok'); toast(withText ? 'Message copied — paste in KakaoTalk' : 'Link copied'); }
+  try { await navigator.clipboard.writeText(val); hap('ok'); toast(withText ? tx('invite.msgCopiedKakao') : tx('invite.linkCopied')); }
   catch {
     const ta = document.createElement('textarea'); ta.value = val; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
-    document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); toast(withText ? 'Message copied' : 'Link copied'); hap('ok'); } catch { toast('Copy failed — long-press the link'); } ta.remove();
+    document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); toast(withText ? tx('invite.msgCopied') : tx('invite.linkCopied')); hap('ok'); } catch { toast(tx('invite.copyFailed')); } ta.remove();
   }
 }
 async function qrSheet() {
   const v = await loadInvite(true);
-  if (!v || !v.qr) { toast('QR code unavailable right now'); return; }
-  openSheet(`<div class="sh-hero"><div class="k">Invite with QR</div><h3 id="sheetTitle">Scan to join Korean Universities</h3><p>Post it on a class board, a slide, or KakaoTalk. Opens the Telegram bot.</p></div>
-    <div class="qr-box" role="img" aria-label="QR code for your invite link">${v.qr}</div>
+  if (!v || !v.qr) { toast(tx('invite.qrUnavailable')); return; }
+  openSheet(`<div class="sh-hero"><div class="k">${esc(tx('invite.qrKicker'))}</div><h3 id="sheetTitle">${esc(tx('invite.scanToJoin'))}</h3><p>${esc(tx('invite.qrHint'))}</p></div>
+    <div class="qr-box" role="img" aria-label="${esc(tx('invite.qrAria'))}">${v.qr}</div>
     <p class="qr-link">${esc(prettyInvite(v) || v.link)}</p>
-    <div class="btnrow"><button class="btn" data-act="invitecopy">${ICO.copy}${esc(tx('invite.copyLink'))}</button><button class="btn ghost" data-act="inviteshare">${ICO.share}Share</button></div>`);
+    <div class="btnrow"><button class="btn" data-act="invitecopy">${ICO.copy}${esc(tx('invite.copyLink'))}</button><button class="btn ghost" data-act="inviteshare">${ICO.share}${esc(tx('common.share'))}</button></div>`);
 }
 function maybeInvitePrompt(afterSignIn) {
   try { if (localStorage.getItem('ks_invite_prompted')) return; } catch {}
@@ -627,11 +673,11 @@ function maybeInvitePrompt(afterSignIn) {
     const v = await loadInvite(false);
     if (!v || !v.link) return;
     try { localStorage.setItem('ks_invite_prompted', String(Date.now())); } catch {}
-    openSheet(`<div class="sh-hero invite-hero"><div class="k">${afterSignIn ? 'You are all set' : 'Share Korean Universities'}</div><h3 id="sheetTitle">Bring your classmates</h3><p>Your timetable and grades are synced. Friends at Kyungsung University get the same — in English, free. More universities coming.</p></div>
+    openSheet(`<div class="sh-hero invite-hero"><div class="k">${esc(afterSignIn ? tx('invite.allSet') : tx('invite.shareApp'))}</div><h3 id="sheetTitle">${esc(tx('invite.bringClassmates'))}</h3><p>${esc(tx('invite.promptBody'))}</p></div>
       <div class="inv-msg"><b>EN</b> Kyungsung timetable, grades, deadlines and campus news in English.<br><b>KO</b> 경성대 시간표·성적·과제 마감·캠퍼스 소식을 영어로.</div>
       <button class="btn full" data-act="inviteshare">${ICO.share}${esc(tx('invite.shareTelegram'))}</button>
-      <div class="btnrow" style="margin-top:10px"><button class="btn ghost" data-act="invitecopytext">${ICO.copy}Copy for KakaoTalk</button><button class="btn ghost" data-act="inviteqr">${ICO.qr}${esc(tx('invite.qr'))}</button></div>
-      <button class="link" style="margin:14px auto 0;display:block" data-act="closesheet">Maybe later</button>`);
+      <div class="btnrow" style="margin-top:10px"><button class="btn ghost" data-act="invitecopytext">${ICO.copy}${esc(tx('invite.copyMessage'))}</button><button class="btn ghost" data-act="inviteqr">${ICO.qr}${esc(tx('invite.qr'))}</button></div>
+      <button class="link" style="margin:14px auto 0;display:block" data-act="closesheet">${esc(tx('invite.maybeLater'))}</button>`);
   }, afterSignIn ? 900 : 300);
 }
 function claimStartRef() {
@@ -643,26 +689,27 @@ function claimStartRef() {
 
 // ---------- contacts & email ----------
 const OFFICES = [
-  { id: 'o1', name: 'Academic Affairs', role: 'Registration, leave of absence, grades', email: '', office: 1 },
-  { id: 'o2', name: 'International Affairs', role: 'Visa, ARC, international students', email: '', office: 1 },
-  { id: 'o3', name: 'Student Support', role: 'Scholarships, student life', email: '', office: 1 },
-  { id: 'o4', name: 'Kyungsung University main line', role: '051-663-4114 · ks.ac.kr', email: '', office: 1 },
+  { id: 'o1', nameKey: 'contacts.officeAcademic', roleKey: 'contacts.officeAcademicRole', email: '', office: 1 },
+  { id: 'o2', nameKey: 'contacts.officeIntl', roleKey: 'contacts.officeIntlRole', email: '', office: 1 },
+  { id: 'o3', nameKey: 'contacts.officeSupport', roleKey: 'contacts.officeSupportRole', email: '', office: 1 },
+  { id: 'o4', nameKey: 'contacts.officeMain', roleKey: 'contacts.officeMainRole', email: '', office: 1 },
 ];
+function officeTx(c) { return { ...c, name: c.nameKey ? tx(c.nameKey) : c.name, role: c.roleKey ? tx(c.roleKey) : c.role }; }
 function contacts() {
   const d = D(); const seen = new Set(); const out = [];
   priv().filter(i => i.professor).forEach(i => { const c = L.courseName(i); const k = L.norm(i.professor + c); const cc = d.C.find(c); const key = L.norm(i.professor) + (cc ? cc.k : L.norm(c)); if (seen.has(key)) return; seen.add(key); out.push({ id: 'p' + key.slice(0, 30), name: i.professor, email: i.email || '', role: c, course: c, synced: 1 }); });
-  return out.concat((S.contacts || []).map(c => ({ ...c, manual: 1 })), OFFICES);
+  return out.concat((S.contacts || []).map(c => ({ ...c, manual: 1 })), OFFICES.map(officeTx));
 }
-setInterval(() => { const el = document.getElementById('otpcd'); if (!el || !el.dataset.exp) return; const ms = Date.parse(el.dataset.exp) - Date.now(); if (ms <= 0) { if (!el.dataset.done) { el.dataset.done = 1; render(); } return; } el.textContent = `Expires in ${Math.floor(ms / 6e4)}:${String(Math.floor(ms % 6e4 / 1e3)).padStart(2, '0')}`; }, 1000);
+setInterval(() => { const el = document.getElementById('otpcd'); if (!el || !el.dataset.exp) return; const ms = Date.parse(el.dataset.exp) - Date.now(); if (ms <= 0) { if (!el.dataset.done) { el.dataset.done = 1; render(); } return; } el.textContent = tx('connect.expiresIn', { time: Math.floor(ms / 6e4) + ':' + String(Math.floor(ms % 6e4 / 1e3)).padStart(2, '0') }); }, 1000);
 async function aiSend() {
   const q = (($('#aiq') || {}).value || '').trim(); if (!q || S.aiBusy) return;
   S.ai = (S.ai || []).concat({ me: 1, t: q }); S.aiBusy = 1; render();
-  try { const r = await api('/private/eclass-ai', { url: '', method: 'POST', body: { message: q } }); let t = r.body || ''; try { const j = JSON.parse(t); t = j.answer || j.message || j.content || j.text || t; } catch {} S.ai.push({ t: String(t).slice(0, 4000) || '(empty reply)' }); }
-  catch (e) { S.ai.push({ t: e.message === 'no_session' || e.message === 'session_expired' ? 'E-class session ended. Sync and enter a new code.' : e.message === 'not_configured' ? 'AI tool not linked yet.' : 'Error: ' + e.message }); }
+  try { const r = await api('/private/eclass-ai', { url: '', method: 'POST', body: { message: q } }); let t = r.body || ''; try { const j = JSON.parse(t); t = j.answer || j.message || j.content || j.text || t; } catch {} S.ai.push({ t: String(t).slice(0, 4000) || tx('ai.emptyReply') }); }
+  catch (e) { S.ai.push({ t: e.message === 'no_session' || e.message === 'session_expired' ? tx('ai.sessionEnded') : e.message === 'not_configured' ? tx('ai.notLinked') : tx('ai.error', { message: e.message }) }); }
   S.aiBusy = 0; render();
 }
 async function loadContacts() { try { S.contacts = (await api('/api/contacts')).contacts || []; } catch { S.contacts = S.contacts || []; } }
-async function saveContacts(list) { const prev = S.contacts; S.contacts = list; render(); try { S.contacts = (await api('/api/contacts', { contacts: list })).contacts; hap('ok'); toast('Contacts saved'); } catch { S.contacts = prev; hap('error'); toast('Save failed'); } render(); }
+async function saveContacts(list) { const prev = S.contacts; S.contacts = list; render(); try { S.contacts = (await api('/api/contacts', { contacts: list })).contacts; hap('ok'); toast(tx('contacts.saved')); } catch { S.contacts = prev; hap('error'); toast(tx('contacts.saveFailed')); } render(); }
 const TPL = {
   absence: { label: ['Absence notice', '결석 안내'],
     en: (c, p, n) => [`[${c}] Absence notice – ${n}`, `Dear Professor ${p},\n\nI am ${n}, a student in your ${c} class. I am writing to let you know that I will be unable to attend class on [date] because [reason].\n\nI will review the lecture materials and catch up on anything I miss. Please let me know if there is anything I should submit or prepare.\n\nThank you for your understanding.\n\nBest regards,\n${n}\n[Student ID]`],
@@ -676,8 +723,8 @@ const TPL = {
 };
 function applyTpl(tpl, lang) {
   const m = S.mail; m.tpl = tpl; m.lang = lang; if (!tpl) return;
-  const n = studentName('Student');
-  const p = m.prof || (lang === 'ko' ? '' : '') || (lang === 'ko' ? '교수' : ''); const c = m.course || (lang === 'ko' ? '수업명' : 'Course');
+  const n = studentName(tx('app.student'));
+  const p = m.prof || (lang === 'ko' ? '' : '') || (lang === 'ko' ? '교수' : ''); const c = m.course || (lang === 'ko' ? '수업명' : tx('mail.courseFallback'));
   const pn = (m.prof || '').replace(/^prof(essor)?\.?\s*/i, '') || (lang === 'ko' ? '' : '[name]');
   [m.subject, m.body] = TPL[tpl][lang](c, lang === 'ko' ? (pn ? pn : '') : pn, n);
   if (lang === 'ko' && !pn) m.body = m.body.replace(/^ 교수님께/, '교수님께');
@@ -690,52 +737,54 @@ function compose({ course, contact } = {}) {
   go('more', 'compose');
 }
 function mailAct(a) {
-  const m = S.mail || {}; const text = `To: ${m.to}\nSubject: ${m.subject}\n\n${m.body}`;
+  const m = S.mail || {}; const text = `${tx('mail.toLine', { to: m.to })}\n${tx('mail.subjectLine', { subject: m.subject })}\n\n${m.body}`;
   if (a === 'send') {
-    if (!m.to) { toast('Add the email address first'); hap('warning'); $('[data-mf=to]') && $('[data-mf=to]').focus(); return; }
+    if (!m.to) { toast(tx('mail.needAddress')); hap('warning'); $('[data-mf=to]') && $('[data-mf=to]').focus(); return; }
     hap('medium'); const url = `mailto:${encodeURIComponent(m.to).replace(/%40/g, '@')}?subject=${encodeURIComponent(m.subject)}&body=${encodeURIComponent(m.body)}`;
     if (tg && tg.openLink) { try { tg.openLink(url); } catch { location.href = url; } } else location.href = url;
-    toast('Opening your mail app…');
+    toast(tx('mail.openingApp'));
   }
-  if (a === 'copy') { (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => { hap('ok'); toast('Copied'); }, () => { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); toast('Copied'); }); }
-  if (a === 'share') { hap('medium'); const u = `https://t.me/share/url?url=${encodeURIComponent(m.subject || 'Email draft')}&text=${encodeURIComponent((m.to ? 'To: ' + m.to + '\n\n' : '') + m.body)}`; tg && tg.openTelegramLink ? tg.openTelegramLink(u) : open(u, '_blank', 'noopener'); }
+  if (a === 'copy') { (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => { hap('ok'); toast(tx('common.copied')); }, () => { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); toast(tx('common.copied')); }); }
+  if (a === 'share') { hap('medium'); const u = `https://t.me/share/url?url=${encodeURIComponent(m.subject || tx('mail.emailDraft'))}&text=${encodeURIComponent((m.to ? tx('mail.toLine', { to: m.to }) + '\n\n' : '') + m.body)}`; tg && tg.openTelegramLink ? tg.openTelegramLink(u) : open(u, '_blank', 'noopener'); }
 }
 function addContactSheet() {
-  const f = (id, l, ph, type = 'text') => `<label class="fld"><span>${l}</span><input id="c_${id}" type="${type}" placeholder="${ph}" autocomplete="off"></label>`;
-  openSheet(`<div class="sh-hero" style="--c:#FF5FA2"><div class="k">New contact</div><h3>Add a professor or office</h3><p>Saved privately to your app.</p></div><div class="gap12" style="margin-top:16px">${f('name', 'Name', 'Prof. Kim')}${f('email', 'Email', 'name@ks.ac.kr', 'email')}${f('course', 'Course', 'Data Structures')}${f('role', 'Role / note', 'Office hours Tue 3pm')}</div><button class="btn full" style="margin-top:20px" data-act="savecontact">Save contact</button>`);
+  const f = (id, l, ph, type = 'text') => `<label class="fld"><span>${l}</span><input id="c_${id}" type="${type}" placeholder="${esc(ph)}" autocomplete="off"></label>`;
+  openSheet(`<div class="sh-hero" style="--c:#FF5FA2"><div class="k">${esc(tx('contacts.sheetKicker'))}</div><h3>${esc(tx('contacts.sheetTitle'))}</h3><p>${esc(tx('contacts.sheetHint'))}</p></div><div class="gap12" style="margin-top:16px">${f('name', tx('contacts.fieldName'), tx('contacts.phName'))}${f('email', tx('contacts.fieldEmail'), tx('contacts.phEmail'), 'email')}${f('course', tx('contacts.fieldCourse'), tx('contacts.phCourse'))}${f('role', tx('contacts.fieldRole'), tx('contacts.phRole'))}</div><button class="btn full" style="margin-top:20px" data-act="savecontact">${esc(tx('contacts.save'))}</button>`);
 }
 const avatar = (n, col) => `<span class="av" style="--c:${col}">${esc((String(n).replace(/^prof(essor)?\.?\s*/i, '')[0] || '?').toUpperCase())}</span>`;
 SUBS_EXTRA = {
   ai() {
     const ec = (S.data && S.data.eclass) || {}; const msgs = S.ai || [];
-    const h = subHero('E-class AI', 'Ask the e-class study assistant', 'icon_eclass_256.svg');
+    const h = subHero(tx('ai.title'), tx('ai.sub'), 'icon_eclass_256.svg');
     let body;
-    if (!ec.connected) body = `<div class="glass caught"><span class="em">🔐</span><div><b>Connect e-class first</b><p>Tap Sync, then enter your Google Authenticator code when the app asks for it.</p></div></div><div style="margin-top:12px"><button class="act" data-sub="sync">Go to Sync</button></div>`;
-    else if (!ec.aiConfigured) body = `<div class="glass caught"><span class="em">🛠️</span><div><b>AI tool not linked yet</b><p>E-class is connected. The AI tool's address is still being set up.</p></div></div>`;
-    else body = `<div class="glass rows">${msgs.length ? msgs.map(m => `<div class="row in"><div class="bd"><div class="s">${m.me ? 'You' : 'AI'}</div><div class="t" style="white-space:pre-wrap;font-weight:${m.me ? 700 : 500}">${esc(m.t)}</div></div></div>`).join('') : `<div class="row"><div class="bd"><div class="s">Ask anything about your courses.</div></div></div>`}</div>
-      <div style="display:flex;gap:8px;margin-top:12px"><label class="search" style="flex:1"><input id="aiq" placeholder="Type a question…" aria-label="Question"></label><button class="act" data-act="aisend" ${S.aiBusy ? 'disabled' : ''}>${S.aiBusy ? '…' : 'Send'}</button></div>`;
+    if (!ec.connected) body = `<div class="glass caught"><span class="em">🔐</span><div><b>${esc(tx('ai.connectFirst'))}</b><p>${esc(tx('ai.connectHint'))}</p></div></div><div style="margin-top:12px"><button class="act" data-sub="sync">${esc(tx('ai.goSync'))}</button></div>`;
+    else if (!ec.aiConfigured) body = `<div class="glass caught"><span class="em">🛠️</span><div><b>${esc(tx('ai.notLinked'))}</b><p>${esc(tx('ai.notLinkedHint'))}</p></div></div>`;
+    else body = `<div class="glass rows">${msgs.length ? msgs.map(m => `<div class="row in"><div class="bd"><div class="s">${esc(m.me ? tx('ai.you') : tx('ai.bot'))}</div><div class="t" style="white-space:pre-wrap;font-weight:${m.me ? 700 : 500}">${esc(m.t)}</div></div></div>`).join('') : `<div class="row"><div class="bd"><div class="s">${esc(tx('ai.askAnything'))}</div></div></div>`}</div>
+      <div style="display:flex;gap:8px;margin-top:12px"><label class="search" style="flex:1"><input id="aiq" placeholder="${esc(tx('ai.placeholder'))}" aria-label="${esc(tx('ai.questionAria'))}"></label><button class="act" data-act="aisend" ${S.aiBusy ? 'disabled' : ''}>${S.aiBusy ? '…' : esc(tx('ai.send'))}</button></div>`;
     return h + `<div class="wrap"><section class="sec">${body}</section></div>`;
   },
   contacts() {
     if (!S.contacts && !S.cLoading) { S.cLoading = 1; loadContacts().then(() => { S.cLoading = 0; render(); }); }
     const cs = contacts(); const d = D(); const profs = cs.filter(c => !c.office);
-    const row = (c, i) => `<div class="row in" style="animation-delay:${i * 30}ms">${avatar(c.name, c.office ? '#4C8DFF' : d.C.color(c.course))}<div class="bd"><div class="t">${esc(c.name)}</div><div class="s">${esc([c.role || c.course, c.email || (c.office ? '' : 'no email yet')].filter(Boolean).join(' · '))}</div></div>${c.manual ? `<button class="mailbtn" data-cdel="${esc(c.id)}" aria-label="Delete">✕</button>` : ''}<button class="act" data-cct="${esc(c.id)}">${I.mail}Email</button></div>`;
-    return subHero('Contacts', 'Professors from your courses, your saved contacts and university offices', 'icon_portal_256.svg') + `<div class="wrap"><section class="sec"><button class="btn full" data-act="addcontact">+ Add contact</button></section>
-      <section class="sec">${secH('Professors', profs.length)}${profs.length ? `<div class="glass rows">${profs.map(row).join('')}</div>` : `<div class="glass caught"><span class="em">👩‍🏫</span><div><b>No professors yet</b><p>They appear after your portal sync, or add one above.</p></div></div>`}</section>
-      <section class="sec">${secH('University offices', OFFICES.length)}<div class="glass rows">${OFFICES.map(row).join('')}</div><p class="muted" style="font-size:12px;margin:8px 4px 0">Office emails aren't listed publicly in your data yet. Tap Email to write a draft and add the address, or save it as a contact.</p></section>
-      <section class="sec"><button class="btn ghost full" data-cct="__blank" onclick="">Write a new email</button></section></div>`;
+    const row = (c, i) => `<div class="row in" style="animation-delay:${i * 30}ms">${avatar(c.name, c.office ? '#4C8DFF' : d.C.color(c.course))}<div class="bd"><div class="t">${esc(c.name)}</div><div class="s">${esc([c.role || c.course, c.email || (c.office ? '' : tx('contacts.noEmailYet'))].filter(Boolean).join(' · '))}</div></div>${c.manual ? `<button class="mailbtn" data-cdel="${esc(c.id)}" aria-label="${esc(tx('contacts.deleteAria'))}">✕</button>` : ''}<button class="act" data-cct="${esc(c.id)}">${I.mail}${esc(tx('contacts.email'))}</button></div>`;
+    return subHero(tx('contacts.title'), tx('contacts.sub'), 'icon_portal_256.svg') + `<div class="wrap"><section class="sec"><button class="btn full" data-act="addcontact">+ ${esc(tx('contacts.add'))}</button></section>
+      <section class="sec">${secH(tx('contacts.professors'), profs.length)}${profs.length ? `<div class="glass rows">${profs.map(row).join('')}</div>` : `<div class="glass caught"><span class="em">👩‍🏫</span><div><b>${esc(tx('contacts.noProfessors'))}</b><p>${esc(tx('contacts.noProfessorsHint'))}</p></div></div>`}</section>
+      <section class="sec">${secH(tx('contacts.offices'), OFFICES.length)}<div class="glass rows">${OFFICES.map(officeTx).map(row).join('')}</div><p class="muted" style="font-size:12px;margin:8px 4px 0">${esc(tx('contacts.officesHint'))}</p></section>
+      <section class="sec"><button class="btn ghost full" data-cct="__blank" onclick="">${esc(tx('contacts.writeNew'))}</button></section></div>`;
   },
   compose() {
     const m = S.mail || (S.mail = { to: '', subject: '', body: '', tpl: null, lang: 'en', course: '', prof: '' });
     const chip = (attr, v, l, on) => `<button class="tchip ${on ? 'on' : ''}" ${attr}="${v}">${l}</button>`;
-    return subHero('Compose', m.prof ? 'To ' + esc(m.prof) + (m.course ? ' · ' + esc(m.course) : '') : 'Write an email', 'icon_news_256.svg') + `<div class="wrap"><section class="sec"><div class="tchips">${Object.entries(TPL).map(([k, t]) => chip('data-tpl', k, t.label[m.lang === 'ko' ? 1 : 0], m.tpl === k)).join('')}</div>
-      <div class="tchips" style="margin-top:8px">${chip('data-lang', 'en', 'English', m.lang === 'en')}${chip('data-lang', 'ko', 'Korean', m.lang === 'ko')}</div></section>
-      <section class="sec gap12"><label class="fld"><span>To</span><input data-mf="to" type="email" inputmode="email" placeholder="professor@ks.ac.kr" value="${esc(m.to)}"></label>
-      <label class="fld"><span>Subject</span><input data-mf="subject" placeholder="Subject" value="${esc(m.subject)}"></label>
-      <label class="fld"><span>Body</span><textarea data-mf="body" rows="11" placeholder="Write your message…">${esc(m.body)}</textarea></label>
-      <button class="btn full" data-mailact="send">${I.mail.replace('<svg', '<svg width="18" height="18" fill="none" stroke="#fff" stroke-width="2"')}Open in my mail app</button>
-      <div style="display:flex;gap:8px"><button class="btn ghost" style="flex:1" data-mailact="copy">Copy</button><button class="btn ghost" style="flex:1" data-mailact="share">Share to Telegram</button></div>
-      <p class="muted" style="font-size:12px;line-height:16px;text-align:center">Nothing is sent automatically. Your mail app opens with everything filled in, and you press Send.</p></section></div>`;
+    const tplLabel = (k) => tx({ absence: 'mail.tplAbsence', question: 'mail.tplQuestion', meeting: 'mail.tplMeeting' }[k] || '') || k;
+    const sub = m.prof ? tx('mail.toNamed', { name: m.prof }) + (m.course ? ' · ' + m.course : '') : tx('mail.writeEmail');
+    return subHero(tx('mail.compose'), esc(sub), 'icon_news_256.svg') + `<div class="wrap"><section class="sec"><div class="tchips">${Object.keys(TPL).map(k => chip('data-tpl', k, tplLabel(k), m.tpl === k)).join('')}</div>
+      <div class="tchips" style="margin-top:8px">${chip('data-lang', 'en', tx('mail.english'), m.lang === 'en')}${chip('data-lang', 'ko', tx('mail.korean'), m.lang === 'ko')}</div></section>
+      <section class="sec gap12"><label class="fld"><span>${esc(tx('mail.to'))}</span><input data-mf="to" type="email" inputmode="email" placeholder="professor@ks.ac.kr" value="${esc(m.to)}"></label>
+      <label class="fld"><span>${esc(tx('mail.subject'))}</span><input data-mf="subject" placeholder="${esc(tx('mail.subject'))}" value="${esc(m.subject)}"></label>
+      <label class="fld"><span>${esc(tx('mail.body'))}</span><textarea data-mf="body" rows="6" placeholder="${esc(tx('mail.bodyPlaceholder'))}">${esc(m.body)}</textarea></label>
+      <button class="btn full" data-mailact="send">${I.mail.replace('<svg', '<svg width="18" height="18" fill="none" stroke="#fff" stroke-width="2"')}${esc(tx('mail.openInApp'))}</button>
+      <div style="display:flex;gap:8px"><button class="btn ghost" style="flex:1" data-mailact="copy">${esc(tx('common.copy'))}</button><button class="btn ghost" style="flex:1" data-mailact="share">${esc(tx('mail.shareTelegram'))}</button></div>
+      <p class="muted" style="font-size:12px;line-height:16px;text-align:center">${esc(tx('mail.nothingSent'))}</p></section></div>`;
   },
 };
 
@@ -748,16 +797,16 @@ function asgs() {
     .sort((a, b) => (a.l ? +a.l.d : 9e15) - (b.l ? +b.l.d : 9e15));
 }
 const findAsg = k => asgs().find(a => a.key === k) || null;
-const stateOf = a => a.sub ? ['ok', 'Submitted'] : a.over ? ['over', 'Overdue'] : a.l ? [a.l.level, a.l.txt + ' left'] : ['cool', 'No due date'];
+const stateOf = a => a.sub ? ['ok', tx('asg.submitted')] : a.over ? ['over', tx('common.overdue')] : a.l ? [a.l.level, tx('asg.timeLeft', { time: fmtLeft(a.l) })] : ['cool', tx('asg.noDueDate')];
 function asgRow(a, i) {
-  const [lv, tx] = stateOf(a);
-  return `<button class="row in" style="animation-delay:${Math.min(i, 10) * 35}ms" data-asg="${esc(a.key)}"><span class="stripe" style="background:${a.color};color:${a.color}"></span><div class="bd"><div class="t">${esc(a.it.title)}</div><div class="s">${esc(a.it.course || 'E-class')}${a.l ? ' · ' + esc(fmtDue(a.l.d)) : ''}</div></div><span class="badge ${lv}">${a.sub ? I.check.replace('<svg', '<svg class="bi14"') : ''}${esc(tx)}</span></button>`;
+  const [lv, stLabel] = stateOf(a);
+  return `<button class="row in" style="animation-delay:${Math.min(i, 10) * 35}ms" data-asg="${esc(a.key)}"><span class="stripe" style="background:${a.color};color:${a.color}"></span><div class="bd"><div class="t">${esc(a.it.title)}</div><div class="s">${esc(a.it.course || tx('alerts.eclass'))}${a.l ? ' · ' + esc(fmtDue(a.l.d)) : ''}</div></div><span class="badge ${lv}">${a.sub ? I.check.replace('<svg', '<svg class="bi14"') : ''}${esc(stLabel)}</span></button>`;
 }
 const backHero = (t, sub, art, to, label) => hero({ kick: `<button class="link back" data-back="${to}">‹ ${label}</button>`, title: t, sub, art });
 function asgBody(it) { // translated description with "Show original" toggle
   const ko = it.ko || {}; const orig = S.asgOrig && (ko.desc || ko.title);
   const title = orig && ko.title ? ko.title : it.title, desc = orig && ko.desc ? ko.desc : it.desc;
-  return { title, desc, ko: !!orig, toggle: ko.desc || ko.title ? `<button class="act" data-act="asgorig">${orig ? 'Show translation' : 'Show original'}</button>` : '' };
+  return { title, desc, ko: !!orig, toggle: ko.desc || ko.title ? `<button class="act" data-act="asgorig">${orig ? esc(tx('asg.showTranslation')) : esc(tx('asg.showOriginal'))}</button>` : '' };
 }
 Object.assign(SUBS_EXTRA, {
   invite() {
@@ -807,48 +856,51 @@ Object.assign(SUBS_EXTRA, {
     const n = { all: A.length, sub: A.filter(a => a.sub).length, todo: A.filter(a => a.todo).length, over: A.filter(a => a.over).length };
     const f = S.seg.asg || 'todo'; const pick = { todo: a => a.todo, sub: a => a.sub, over: a => a.over, all: () => true }[f] || (() => true);
     let list = A.filter(pick); if (S.asgDesc) list = list.slice().reverse();
-    const h = backHero('Assignments', cName ? esc(cName) : `${n.all} across ${new Set(A.map(a => a.ck)).size} courses`, 'icon_eclass_256.svg', S.asgFrom || 'more', S.asgFrom === 'home' ? 'Home' : 'More');
+    const h = backHero(tx('asg.title'), cName ? esc(cName) : esc(tx('asg.acrossCourses', { count: n.all, courses: new Set(A.map(a => a.ck)).size })), 'icon_eclass_256.svg', S.asgFrom || 'more', S.asgFrom === 'home' ? tx('nav.home') : tx('nav.more'));
     if (S.loading && !S.data) return h + `<div class="wrap sec">${skel(4)}</div>`;
     const bar = (v, c) => `<div class="meter" style="--c:${c}"><i style="width:${n.all ? v / n.all * 100 : 0}%"></i></div>`;
-    const summary = `<div class="glass asum in">${ring(n.all ? n.sub / n.all * 100 : null, 88, 9, 'var(--mint)', `<div style="text-align:center"><div class="rbig" style="font-size:22px;line-height:26px">${n.all ? Math.round(n.sub / n.all * 100) : 0}<small>%</small></div><div class="rlab">DONE</div></div>`)}
-      <div class="ak"><div><span>Total</span><b>${n.all}</b>${bar(n.all, 'var(--blue)')}</div><div><span>Submitted</span><b>${n.sub}</b>${bar(n.sub, 'var(--mint)')}</div><div><span>Left</span><b>${n.todo}</b>${bar(n.todo, 'var(--amber)')}</div><div><span>Overdue</span><b class="${n.over ? 'bad' : ''}">${n.over}</b>${bar(n.over, 'var(--red)')}</div></div></div>`;
-    const filt = seg('asg', [['todo', `To do <em>${n.todo}</em>`], ['sub', `Submitted <em>${n.sub}</em>`], ['over', `Overdue <em>${n.over}</em>`], ['all', `All <em>${n.all}</em>`]], 'g4');
-    const tools = `<div class="toolbar2">${cName ? `<button class="mini on" data-asgc="">${esc(shortCourse(cName))} ✕</button>` : '<span class="muted sm">All courses</span>'}<button class="act ghosty" data-act="asgsort" aria-label="Sort by due date">${I.clock}Due ${S.asgDesc ? 'latest first' : 'soonest first'}</button></div>`;
-    const empty = { todo: ['🎉', 'Nothing left to do', 'Every assignment here is submitted or past due.'], sub: ['📭', 'Nothing submitted yet', 'Submitted work shows up here after a sync.'], over: ['✨', 'No overdue work', 'Nice, you are on top of everything.'], all: ['📚', 'No assignments yet', 'They appear after your e-class sync.'] }[f];
-    return h + `<div class="wrap"><section class="sec">${A0.length ? summary : ''}</section><section class="sec">${filt}${tools}</section><section class="sec" style="margin-top:12px">${list.length ? `<div class="glass rows">${list.map(asgRow).join('')}</div>` : `<div class="glass caught" ${f === 'todo' && n.all ? 'data-confetti="1"' : ''}><span class="em">${empty[0]}</span><div><b>${empty[1]}</b><p>${empty[2]}</p></div></div>`}</section></div>`;
+    const summary = `<div class="glass asum in">${ring(n.all ? n.sub / n.all * 100 : null, 88, 9, 'var(--mint)', `<div style="text-align:center"><div class="rbig" style="font-size:22px;line-height:26px">${n.all ? Math.round(n.sub / n.all * 100) : 0}<small>%</small></div><div class="rlab">${esc(tx('asg.done'))}</div></div>`)}
+      <div class="ak"><div><span>${esc(tx('asg.total'))}</span><b>${n.all}</b>${bar(n.all, 'var(--blue)')}</div><div><span>${esc(tx('asg.submitted'))}</span><b>${n.sub}</b>${bar(n.sub, 'var(--mint)')}</div><div><span>${esc(tx('asg.left'))}</span><b>${n.todo}</b>${bar(n.todo, 'var(--amber)')}</div><div><span>${esc(tx('common.overdue'))}</span><b class="${n.over ? 'bad' : ''}">${n.over}</b>${bar(n.over, 'var(--red)')}</div></div></div>`;
+    const filt = seg('asg', [['todo', `${esc(tx('asg.toDo'))} <em>${n.todo}</em>`], ['sub', `${esc(tx('asg.submitted'))} <em>${n.sub}</em>`], ['over', `${esc(tx('common.overdue'))} <em>${n.over}</em>`], ['all', `${esc(tx('common.all'))} <em>${n.all}</em>`]], 'g4');
+    const tools = `<div class="toolbar2">${cName ? `<button class="mini on" data-asgc="">${esc(shortCourse(cName))} ✕</button>` : `<span class="muted sm">${esc(tx('asg.allCourses'))}</span>`}<button class="act ghosty" data-act="asgsort" aria-label="${esc(tx('asg.sortAria'))}">${I.clock}${esc(S.asgDesc ? tx('asg.dueLatest') : tx('asg.dueSoonest'))}</button></div>`;
+    const empty = { todo: ['🎉', tx('asg.emptyTodoTitle'), tx('asg.emptyTodoHint')], sub: ['📭', tx('asg.emptySubTitle'), tx('asg.emptySubHint')], over: ['✨', tx('asg.emptyOverTitle'), tx('asg.emptyOverHint')], all: ['📚', tx('asg.emptyAllTitle'), tx('asg.emptyAllHint')] }[f];
+    return h + `<div class="wrap"><section class="sec">${A0.length ? summary : ''}</section><section class="sec">${filt}${tools}</section><section class="sec" style="margin-top:12px">${list.length ? `<div class="glass rows">${list.map(asgRow).join('')}</div>` : `<div class="glass caught" ${f === 'todo' && n.all ? 'data-confetti="1"' : ''}><span class="em">${empty[0]}</span><div><b>${esc(empty[1])}</b><p>${esc(empty[2])}</p></div></div>`}</section></div>`;
   },
   assignment() {
-    const a = findAsg(S.asgId); if (!a) return backHero('Assignment', 'Not found', 'icon_eclass_256.svg', 'assignments', 'Assignments') + `<div class="wrap sec">${emptyBox('Assignment not found', 'It may have been removed in e-class. Pull to refresh.')}</div>`;
-    const it = a.it; const [lv, tx] = stateOf(a); const b = asgBody(it); const l = a.l;
+    const a = findAsg(S.asgId); if (!a) return backHero(tx('asg.oneTitle'), tx('asg.notFound'), 'icon_eclass_256.svg', 'assignments', tx('asg.title')) + `<div class="wrap sec">${emptyBox(tx('asg.notFoundTitle'), tx('asg.notFoundHint'))}</div>`;
+    const it = a.it; const [lv, stLabel] = stateOf(a); const b = asgBody(it); const l = a.l;
     const kv = (k, v) => v ? `<div class="kv"><span>${k}</span><b>${v}</b></div>` : '';
-    const cd = a.sub ? `<div class="cdown one"><div class="st okc">${I.check.replace('<svg', '<svg class="bi24"')}<b>Submitted</b><small>${esc(it.submittedAt || it.status || '')}</small></div></div>`
-      : !l ? '' : l.ms < 0 ? `<div class="cdown one"><div class="st overc"><b>Overdue</b><small>Due ${esc(fmtDue(l.d))} · ${esc(L.left(it.due) && ago(l.d.toISOString()))}</small></div></div>`
-      : `<div class="cdown" id="acd">${(l.ms < 864e5 ? [[Math.floor(l.ms / 36e5), 'hours'], [Math.floor(l.ms % 36e5 / 6e4), 'min'], [Math.floor(l.ms % 6e4 / 1e3), 'sec']] : [[Math.floor(l.ms / 864e5), 'days'], [Math.floor(l.ms % 864e5 / 36e5), 'hours'], [Math.floor(l.ms % 36e5 / 6e4), 'min']]).map(([v, u]) => `<div class="st ${l.level}c"><b>${v}</b><small>${u}</small></div>`).join('')}</div>`;
+    const unitDay = tx('common.day');
+    const cd = a.sub ? `<div class="cdown one"><div class="st okc">${I.check.replace('<svg', '<svg class="bi24"')}<b>${esc(tx('asg.submitted'))}</b><small>${esc(it.submittedAt || it.status || '')}</small></div></div>`
+      : !l ? '' : l.ms < 0 ? `<div class="cdown one"><div class="st overc"><b>${esc(tx('common.overdue'))}</b><small>${esc(tx('asg.overdueDue', { when: fmtDue(l.d), ago: (L.left(it.due) && ago(l.d.toISOString())) || '' }))}</small></div></div>`
+      : `<div class="cdown" id="acd">${(l.ms < 864e5 ? [[Math.floor(l.ms / 36e5), tx('common.hours')], [Math.floor(l.ms % 36e5 / 6e4), tx('common.min')], [Math.floor(l.ms % 6e4 / 1e3), tx('common.sec')]] : [[Math.floor(l.ms / 864e5), unitDay], [Math.floor(l.ms % 864e5 / 36e5), tx('common.hours')], [Math.floor(l.ms % 36e5 / 6e4), tx('common.min')]]).map(([v, u]) => `<div class="st ${l.level}c"><b>${v}</b><small>${esc(u)}</small></div>`).join('')}</div>`;
     const pts = it.points || it.pointsPossible || it.points_possible;
-    const h = hero({ kick: `<button class="link back" data-back="assignments">‹ Assignments</button>`, title: `<span class="ah ${b.ko ? 'ko' : ''}" lang="${b.ko ? 'ko' : 'en'}">${esc(b.title)}</span>`, sub: `<span class="cdot" style="background:${a.color}"></span>${esc(it.course || 'E-class')}`, art: 'icon_eclass_256.svg' });
-    return h + `<div class="wrap"><section class="sec"><div class="stpill ${lv}">${esc(tx)}</div>${cd}</section>
-      <section class="sec"><div class="glass pad in">${kv('Due', l ? esc(fmtDue(l.d)) + ' KST' : '<span class="na">No due date</span>')}${kv('Points', pts ? esc(pts) : it.score ? esc(it.score) : '<span class="na">Not listed</span>')}${kv('Status', `<span class="badge ${lv}">${esc(a.sub ? 'Submitted' : a.over ? 'Not submitted · overdue' : 'Not submitted')}</span>`)}${kv('Course', esc(it.course || '—'))}</div></section>
-      <section class="sec">${secH('Description', null)}<div class="glass pad in">${b.desc ? `<div class="desc ${b.ko ? 'ko' : ''}" lang="${b.ko ? 'ko' : 'en'}" style="margin:0">${esc(b.desc)}</div>` : '<p class="muted">No description in e-class.</p>'}${b.toggle ? `<div style="margin-top:12px">${b.toggle}</div>` : ''}</div></section>
-      <section class="sec"><div class="btnrow">${a.sub ? '' : `<button class="btn" data-sub="submit">${I.clip}Submit</button>`}${it.url ? `<button class="btn ghost" data-open="${esc(it.url)}">${I.ext}Open in e-class</button>` : ''}<button class="btn ghost" data-mail="${esc(it.course || '')}">${I.mail}Ask</button></div></section></div>`;
+    const h = hero({ kick: `<button class="link back" data-back="assignments">‹ ${esc(tx('asg.title'))}</button>`, title: `<span class="ah ${b.ko ? 'ko' : ''}" lang="${b.ko ? 'ko' : 'en'}">${esc(b.title)}</span>`, sub: `<span class="cdot" style="background:${a.color}"></span>${esc(it.course || tx('alerts.eclass'))}`, art: 'icon_eclass_256.svg' });
+    const statusLbl = a.sub ? tx('asg.submitted') : a.over ? tx('asg.notSubmittedOverdue') : tx('asg.notSubmitted');
+    return h + `<div class="wrap"><section class="sec"><div class="stpill ${lv}">${esc(stLabel)}</div>${cd}</section>
+      <section class="sec"><div class="glass pad in">${kv(tx('asg.due'), l ? esc(tx('asg.dueKst', { when: fmtDue(l.d) })) : `<span class="na">${esc(tx('asg.noDueDate'))}</span>`)}${kv(tx('asg.points'), pts ? esc(pts) : it.score ? esc(it.score) : `<span class="na">${esc(tx('asg.notListed'))}</span>`)}${kv(tx('asg.status'), `<span class="badge ${lv}">${esc(statusLbl)}</span>`)}${kv(tx('asg.course'), esc(it.course || '—'))}</div></section>
+      <section class="sec">${secH(tx('asg.description'), null)}<div class="glass pad in">${b.desc ? `<div class="desc ${b.ko ? 'ko' : ''}" lang="${b.ko ? 'ko' : 'en'}" style="margin:0">${esc(b.desc)}</div>` : `<p class="muted">${esc(tx('asg.noDescription'))}</p>`}${b.toggle ? `<div style="margin-top:12px">${b.toggle}</div>` : ''}</div></section>
+      <section class="sec"><div class="btnrow">${a.sub ? '' : `<button class="btn" data-sub="submit">${I.clip}${esc(tx('asg.submit'))}</button>`}${it.url ? `<button class="btn ghost" data-open="${esc(it.url)}">${I.ext}${esc(tx('asg.openEclass'))}</button>` : ''}<button class="btn ghost" data-mail="${esc(it.course || '')}">${I.mail}${esc(tx('asg.ask'))}</button></div></section></div>`;
   },
   submit() {
     const a = findAsg(S.asgId); if (!a) { S.sub = 'assignments'; return SUBS_EXTRA.assignments(); }
     const it = a.it; const m = S.sm || (S.sm = { step: 'form', files: [], text: '', comment: '' });
-    const h = hero({ kick: `<button class="link back" data-back="assignment">‹ Assignment</button>`, title: m.step === 'confirm' ? 'Check & confirm' : m.step === 'done' ? 'Submitted' : m.step === 'handoff' ? 'Finish in e-class' : m.step === 'error' ? 'Not submitted' : 'Submit', sub: `${esc(it.course || 'E-class')} · ${esc(it.title)}`, art: 'icon_eclass_256.svg' });
-    const where = `<b>${esc(it.course || 'E-class')}</b> – <b>${esc(it.title)}</b>`;
-    const filesHtml = m.files.length ? `<div class="glass rows">${m.files.map((f, i) => `<div class="row"><div class="ic fi">${I.doc}</div><div class="bd"><div class="t">${esc(f.name)}</div><div class="s">${fsize(f.size)} · ${esc((f.name.split('.').pop() || '').toUpperCase())}${f.size > MAXF ? ' · too large' : ''}</div></div>${m.step === 'form' ? `<button class="mailbtn" data-sfdel="${i}" aria-label="Remove ${esc(f.name)}">✕</button>` : ''}</div>`).join('')}</div>` : '';
-    if (m.step === 'done') return h + `<div class="wrap"><section class="sec"><div class="glass caught" data-confetti="1"><span class="em">🎉</span><div><b>Submitted</b><p>E-class accepted your submission for ${where}.</p></div></div></section><section class="sec"><button class="btn full" data-back="assignment">Back to assignment</button></section></div>`;
-    if (m.step === 'handoff') return h + `<div class="wrap"><section class="sec"><div class="glass pad in handoff"><span class="em">🧭</span><b>Upload from the app isn't connected yet</b><p>Nothing was sent. E-class opened so you can attach ${m.files.length ? 'your file' + (m.files.length > 1 ? 's' : '') : 'your work'} and press submit there yourself.</p></div></section>${filesHtml ? `<section class="sec">${secH('Your files', m.files.length)}${filesHtml}</section>` : ''}<section class="sec"><div class="btnrow">${it.url ? `<button class="btn" data-open="${esc(it.url)}">${I.ext}Open in e-class again</button>` : ''}${m.text ? '<button class="btn ghost" data-act="copysubtext">Copy my text</button>' : ''}</div></section></div>`;
-    if (m.step === 'error') return h + `<div class="wrap"><section class="sec"><div class="banner err in">${I.warn.replace('<svg', '<svg class="bi"')}<div class="bt"><b>Nothing was submitted</b><span class="clamp2">${esc(m.err || 'Unknown error')}</span></div></div></section><section class="sec"><div class="btnrow"><button class="btn" data-act="subretry">Try again</button>${it.url ? `<button class="btn ghost" data-open="${esc(it.url)}">${I.ext}Open in e-class</button>` : ''}</div></section></div>`;
-    if (m.step === 'confirm') return h + `<div class="wrap"><section class="sec"><div class="glass pad in confirm"><div class="k">You are about to submit to</div><div class="where">${where}</div>${a.l ? `<div class="s">${a.over ? 'Overdue · was due ' : 'Due '}${esc(fmtDue(a.l.d))} KST</div>` : ''}</div></section>
-      <section class="sec">${secH('Files', m.files.length)}${filesHtml || '<p class="muted">No files attached.</p>'}</section>
-      ${m.text ? `<section class="sec">${secH('Text entry', null)}<div class="glass pad desc" style="margin:0">${esc(m.text)}</div></section>` : ''}${m.comment ? `<section class="sec">${secH('Comment', null)}<div class="glass pad desc" style="margin:0">${esc(m.comment)}</div></section>` : ''}
-      <section class="sec"><p class="note">Direct upload isn't connected yet, so this opens the assignment in e-class. Nothing is sent from the app.</p><div class="btnrow"><button class="btn ghost" data-act="subedit">Edit</button><button class="btn" data-act="subgo" ${S.subBusy ? 'disabled' : ''}>${I.ext}Opens in e-class</button></div></section></div>`;
-    return h + `<div class="wrap"><section class="sec"><label class="drop in" for="sfile"><span class="ti">${I.clip}</span><b>Add files</b><small>PDF, DOCX or images · up to 100 MB each</small><input id="sfile" type="file" multiple accept=".pdf,.doc,.docx,.hwp,.ppt,.pptx,.xlsx,.zip,.txt,image/*"></label></section>
-      ${filesHtml ? `<section class="sec">${secH('Attached', m.files.length)}${filesHtml}</section>` : ''}
-      <section class="sec"><div class="fld"><label for="stext">Text entry <span class="opt">optional</span></label><textarea id="stext" data-sm="text" rows="5" placeholder="Type or paste your answer">${esc(m.text)}</textarea></div>
-      <div class="fld"><label for="scom">Comment to professor <span class="opt">optional</span></label><textarea id="scom" data-sm="comment" rows="2" placeholder="e.g. Sorry for the late upload">${esc(m.comment)}</textarea></div></section>
-      <section class="sec"><button class="btn full" data-act="subreview" ${m.files.length || m.text.trim() ? '' : 'disabled'}>Review submission</button><p class="note" style="margin-top:12px">You'll see a confirmation before anything happens.</p></section></div>`;
+    const stepTitle = m.step === 'confirm' ? tx('subm.checkConfirm') : m.step === 'done' ? tx('asg.submitted') : m.step === 'handoff' ? tx('subm.finishInEclass') : m.step === 'error' ? tx('subm.notSubmitted') : tx('subm.title');
+    const h = hero({ kick: `<button class="link back" data-back="assignment">‹ ${esc(tx('asg.oneTitle'))}</button>`, title: stepTitle, sub: `${esc(it.course || tx('alerts.eclass'))} · ${esc(it.title)}`, art: 'icon_eclass_256.svg' });
+    const where = `<b>${esc(it.course || tx('alerts.eclass'))}</b> – <b>${esc(it.title)}</b>`;
+    const filesHtml = m.files.length ? `<div class="glass rows">${m.files.map((f, i) => `<div class="row"><div class="ic fi">${I.doc}</div><div class="bd"><div class="t">${esc(f.name)}</div><div class="s">${fsize(f.size)} · ${esc((f.name.split('.').pop() || '').toUpperCase())}${f.size > MAXF ? ' · ' + esc(tx('subm.tooLarge')) : ''}</div></div>${m.step === 'form' ? `<button class="mailbtn" data-sfdel="${i}" aria-label="${esc(tx('subm.removeAria', { name: f.name }))}">✕</button>` : ''}</div>`).join('')}</div>` : '';
+    if (m.step === 'done') return h + `<div class="wrap"><section class="sec"><div class="glass caught" data-confetti="1"><span class="em">🎉</span><div><b>${esc(tx('asg.submitted'))}</b><p>${esc(tx('subm.accepted'))}</p></div></div></section><section class="sec"><button class="btn full" data-back="assignment">${esc(tx('subm.backToAssignment'))}</button></section></div>`;
+    if (m.step === 'handoff') return h + `<div class="wrap"><section class="sec"><div class="glass pad in handoff"><span class="em">🧭</span><b>${esc(tx('subm.uploadOffTitle'))}</b><p>${esc(m.files.length ? tx('subm.uploadOffBodyFiles') : tx('subm.uploadOffBody'))}</p></div></section>${filesHtml ? `<section class="sec">${secH(tx('subm.yourFiles'), m.files.length)}${filesHtml}</section>` : ''}<section class="sec"><div class="btnrow">${it.url ? `<button class="btn" data-open="${esc(it.url)}">${I.ext}${esc(tx('subm.openEclassAgain'))}</button>` : ''}${m.text ? `<button class="btn ghost" data-act="copysubtext">${esc(tx('subm.copyMyText'))}</button>` : ''}</div></section></div>`;
+    if (m.step === 'error') return h + `<div class="wrap"><section class="sec"><div class="banner err in">${I.warn.replace('<svg', '<svg class="bi"')}<div class="bt"><b>${esc(tx('subm.nothingSubmitted'))}</b><span class="clamp2">${esc(m.err || tx('subm.unknownError'))}</span></div></div></section><section class="sec"><div class="btnrow"><button class="btn" data-act="subretry">${esc(tx('common.tryAgain'))}</button>${it.url ? `<button class="btn ghost" data-open="${esc(it.url)}">${I.ext}${esc(tx('asg.openEclass'))}</button>` : ''}</div></section></div>`;
+    if (m.step === 'confirm') return h + `<div class="wrap"><section class="sec"><div class="glass pad in confirm"><div class="k">${esc(tx('subm.aboutTo'))}</div><div class="where">${where}</div>${a.l ? `<div class="s">${esc(a.over ? tx('subm.overdueWasDue', { when: fmtDue(a.l.d) }) : tx('subm.dueAt', { when: fmtDue(a.l.d) }))}</div>` : ''}</div></section>
+      <section class="sec">${secH(tx('subm.files'), m.files.length)}${filesHtml || `<p class="muted">${esc(tx('subm.noFiles'))}</p>`}</section>
+      ${m.text ? `<section class="sec">${secH(tx('subm.textEntry'), null)}<div class="glass pad desc" style="margin:0">${esc(m.text)}</div></section>` : ''}${m.comment ? `<section class="sec">${secH(tx('subm.comment'), null)}<div class="glass pad desc" style="margin:0">${esc(m.comment)}</div></section>` : ''}
+      <section class="sec"><p class="note">${esc(tx('subm.uploadNote'))}</p><div class="btnrow"><button class="btn ghost" data-act="subedit">${esc(tx('common.edit'))}</button><button class="btn" data-act="subgo" ${S.subBusy ? 'disabled' : ''}>${I.ext}${esc(tx('subm.opensInEclass'))}</button></div></section></div>`;
+    return h + `<div class="wrap"><section class="sec"><label class="drop in" for="sfile"><span class="ti">${I.clip}</span><b>${esc(tx('subm.addFiles'))}</b><small>${esc(tx('subm.addFilesHint'))}</small><input id="sfile" type="file" multiple accept=".pdf,.doc,.docx,.hwp,.ppt,.pptx,.xlsx,.zip,.txt,image/*"></label></section>
+      ${filesHtml ? `<section class="sec">${secH(tx('subm.attached'), m.files.length)}${filesHtml}</section>` : ''}
+      <section class="sec"><div class="fld"><label for="stext">${esc(tx('subm.textEntry'))} <span class="opt">${esc(tx('common.optional'))}</span></label><textarea id="stext" data-sm="text" rows="5" placeholder="${esc(tx('subm.textPlaceholder'))}">${esc(m.text)}</textarea></div>
+      <div class="fld"><label for="scom">${esc(tx('subm.commentLabel'))} <span class="opt">${esc(tx('common.optional'))}</span></label><textarea id="scom" data-sm="comment" rows="2" placeholder="${esc(tx('subm.commentPlaceholder'))}">${esc(m.comment)}</textarea></div></section>
+      <section class="sec"><button class="btn full" data-act="subreview" ${m.files.length || m.text.trim() ? '' : 'disabled'}>${esc(tx('subm.review'))}</button><p class="note" style="margin-top:12px">${esc(tx('subm.reviewNote'))}</p></section></div>`;
   },
 });
 async function subGo() {
@@ -887,44 +939,44 @@ function findItem(key) { const [tab, id] = key.split('::'); return (all()[tab] |
 function itemSheet(it) {
   const l = it.due ? L.left(it.due) : null; const col = it.course ? D().C.color(it.course) : '#7B3FE4';
   const kv = (k, v) => v ? `<div class="kv"><span>${k}</span><b>${esc(v)}</b></div>` : '';
-  const cd = l => l.ms < 0 ? `<div style="grid-column:span 3"><b style="color:var(--red)">Overdue</b><small>${esc(l.txt)}</small></div>` : (() => { const a = l.ms; return `<div><b>${Math.floor(a / 864e5)}</b><small>days</small></div><div><b>${Math.floor(a % 864e5 / 36e5)}</b><small>hours</small></div><div><b>${Math.floor(a % 36e5 / 6e4)}</b><small>min</small></div>`; })();
-  openSheet(`<div class="sh-hero" style="--c:${col}"><div class="k">${esc(LABEL[it.tab])}${it.type && it.type !== 'notice' ? ' · ' + esc(it.type) : ''}</div><h3>${esc(it.title)}</h3>${it.course || it.label ? `<p>${esc(it.course || it.label)}</p>` : ''}</div>
-    ${l ? `<div class="cdown" id="cd">${cd(l)}</div>` : ''}<div class="kvs">${kv('Due', l ? fmtDue(l.d) : '')}${kv('Score', it.score)}${kv('Status', it.status)}${kv('Date', it.date)}${kv('Professor', it.professor)}${kv('Credits', it.credits)}</div>
-    ${it.desc ? `<div class="desc">${esc(it.desc)}</div>` : ''}${it.ko ? `<details class="desc" style="margin-top:12px"><summary>Show original (Korean)</summary>${Object.values(it.ko).map(v => `<div lang="ko" class="ko">${esc(v)}</div>`).join('')}</details>` : ''}${it.url ? `<button class="btn full" style="margin-top:20px" data-open="${esc(it.url)}">Open original ↗</button>` : ''}`);
+  const cd = l => l.ms < 0 ? `<div style="grid-column:span 3"><b style="color:var(--red)">${esc(tx('common.overdue'))}</b><small>${esc(fmtLeft(l))}</small></div>` : (() => { const a = l.ms; return `<div><b>${Math.floor(a / 864e5)}</b><small>${esc(tx('common.day'))}</small></div><div><b>${Math.floor(a % 864e5 / 36e5)}</b><small>${esc(tx('common.hours'))}</small></div><div><b>${Math.floor(a % 36e5 / 6e4)}</b><small>${esc(tx('common.min'))}</small></div>`; })();
+  openSheet(`<div class="sh-hero" style="--c:${col}"><div class="k">${esc(tabLabel(it.tab))}${it.type && it.type !== 'notice' ? ' · ' + esc(fmtItemType(it.type)) : ''}</div><h3>${esc(it.title)}</h3>${it.course || it.label ? `<p>${esc(it.course || it.label)}</p>` : ''}</div>
+    ${l ? `<div class="cdown" id="cd">${cd(l)}</div>` : ''}<div class="kvs">${kv(tx('sheet.due'), l ? fmtDue(l.d) : '')}${kv(tx('sheet.score'), it.score)}${kv(tx('sheet.status'), fmtItemStatus(it.status))}${kv(tx('sheet.date'), it.date)}${kv(tx('sheet.professor'), it.professor)}${kv(tx('sheet.credits'), it.credits)}</div>
+    ${it.desc ? `<div class="desc">${esc(it.desc)}</div>` : ''}${it.ko ? `<details class="desc" style="margin-top:12px"><summary>${esc(tx('sheet.showOriginalKo'))}</summary>${Object.values(it.ko).map(v => `<div lang="ko" class="ko">${esc(v)}</div>`).join('')}</details>` : ''}${it.url ? `<button class="btn full" style="margin-top:20px" data-open="${esc(it.url)}">${esc(tx('sheet.openOriginal'))} ↗</button>` : ''}`);
   if (l && l.ms > 0) openSheet.t = setInterval(() => { const n = L.left(it.due), e = $('#cd'); if (e && n) e.innerHTML = cd(n); }, 30000);
 }
 function statTiles(r, col) {
   const a = r.attCnt; const sc = r.total ? esc(r.total.label) : r.pct != null ? Math.round(r.pct) : null;
-  const t2 = sc != null ? `<div class="st"><b style="color:${col}">${sc}</b><small>${r.total ? 'Grade' : 'Average'}</small></div>`
-    : a ? `<div class="st"><b class="${a.absent >= 3 ? 'bad' : ''}">${a.absent}</b><small>Absences${a.late ? ' · ' + a.late + ' late' : ''}</small></div>`
-    : `<div class="st"><span class="ng">Not graded</span><small>Score</small></div>`;
+  const t2 = sc != null ? `<div class="st"><b style="color:${col}">${sc}</b><small>${esc(r.total ? tx('sheet.grade') : tx('sheet.average'))}</small></div>`
+    : a ? `<div class="st"><b class="${a.absent >= 3 ? 'bad' : ''}">${a.absent}</b><small>${esc(tx('sheet.absences'))}${a.late ? ' · ' + esc(tx('sheet.late', { n: a.late })) : ''}</small></div>`
+    : `<div class="st"><span class="ng">${esc(tx('grades.notGraded'))}</span><small>${esc(tx('sheet.score'))}</small></div>`;
   return `<div class="cdown">
-    <div class="st">${ring(r.attPct, 44, 5, col, r.attPct == null ? null : Math.round(r.attPct) + '<small>%</small>')}<small>Attendance</small></div>
-    ${t2}<div class="st"><b>${r.done}<span class="of">/${r.asg.length}</span></b><small>Submitted</small></div></div>`;
+    <div class="st">${ring(r.attPct, 44, 5, col, r.attPct == null ? null : Math.round(r.attPct) + '<small>%</small>')}<small>${esc(tx('sheet.attendance'))}</small></div>
+    ${t2}<div class="st"><b>${r.done}<span class="of">/${r.asg.length}</span></b><small>${esc(tx('sheet.submitted'))}</small></div></div>`;
 }
 function classSheet(id) {
   const d = D(); const c = d.tt.find(x => x.id === id); if (!c) return;
   const col = d.C.color(c.name); const r = d.perf.rows.find(x => d.C.find(c.name) && x.key === d.C.find(c.name).k);
-  const sessions = d.tt.filter(x => L.norm(x.name) === L.norm(c.name)).map(x => DNAME[x.dk] + ' ' + fmtMin(x.s)).join(', ');
+  const sessions = d.tt.filter(x => L.norm(x.name) === L.norm(c.name)).map(x => dowShort(x.dk) + ' ' + fmtMin(x.s)).join(', ');
   const nextDl = d.dl.find(x => x.l.ms > 0 && d.C.find(x.course) === d.C.find(c.name));
   const kv = (k, v) => v ? `<div class="kv"><span>${k}</span><b>${esc(v)}</b></div>` : '';
-  openSheet(`<div class="sh-hero" style="--c:${col}"><div class="k">${DNAME[c.dk]} · ${fmtMin(c.s)}–${fmtMin(c.e)}</div><h3>${esc(c.name)}</h3><p>${esc(roomText(c.room))}</p></div>
+  openSheet(`<div class="sh-hero" style="--c:${col}"><div class="k">${dowShort(c.dk)} · ${fmtMin(c.s)}–${fmtMin(c.e)}</div><h3>${esc(c.name)}</h3><p>${esc(roomText(c.room))}</p></div>
   ${r ? statTiles(r, col) : ''}
-  <div class="kvs">${kv('Professor', c.professor)}${kv('Credits', c.credits)}${kv('Sessions', sessions)}${kv('Next deadline', nextDl ? nextDl.title + ' · ' + nextDl.l.txt : '')}</div>
-  <div class="btnrow"><button class="btn" data-mail="${esc(c.name)}">${I.mail}Email</button><button class="btn ghost" data-asgc="${esc(r ? r.key : L.norm(c.name))}">${I.doc}Assignments</button>${r ? `<button class="btn ghost" data-course="${esc(r.key)}">Performance</button>` : ''}</div>`);
+  <div class="kvs">${kv(tx('sheet.professor'), c.professor)}${kv(tx('sheet.credits'), c.credits)}${kv(tx('sheet.sessions'), sessions)}${kv(tx('sheet.nextDeadline'), nextDl ? nextDl.title + ' · ' + fmtLeft(nextDl.l) : '')}</div>
+  <div class="btnrow"><button class="btn" data-mail="${esc(c.name)}">${I.mail}${esc(tx('sheet.email'))}</button><button class="btn ghost" data-asgc="${esc(r ? r.key : L.norm(c.name))}">${I.doc}${esc(tx('sheet.assignments'))}</button>${r ? `<button class="btn ghost" data-course="${esc(r.key)}">${esc(tx('sheet.performance'))}</button>` : ''}</div>`);
 }
 function courseSheet(key) {
   const r = D().perf.rows.find(x => x.key === key); if (!r) return;
-  openSheet(`<div class="sh-hero" style="--c:${r.color}"><div class="k">Course performance</div><h3>${esc(r.name)}</h3><p>${esc([r.professor, r.credits && r.credits + ' credits'].filter(Boolean).join(' · '))}</p></div>
+  openSheet(`<div class="sh-hero" style="--c:${r.color}"><div class="k">${esc(tx('sheet.coursePerformance'))}</div><h3>${esc(r.name)}</h3><p>${esc([r.professor, r.credits ? tx('grades.credits', { n: r.credits }) : ''].filter(Boolean).join(' · '))}</p></div>
   ${statTiles(r, r.color)}
-  ${r.risk.length ? `<div class="flags" style="margin-top:12px">${r.risk.map(x => `<span class="flag r">⚠ ${esc(x)}</span>`).join('')}</div>` : ''}
-  <button class="btn full" style="margin-top:16px" data-mail="${esc(r.name)}">Email professor</button><div class="sec-h" style="margin-top:20px"><h2>Scores</h2></div>${r.grades.length ? `<div class="glass rows">${r.grades.map(g => `<div class="row"><div class="bd"><div class="t">${esc(g.title)}</div>${g.sc && g.sc.pct != null ? `<div class="meter" style="--c:${r.color}"><i style="width:${g.sc.pct}%"></i></div>` : ''}</div><div class="grade" style="font-size:17px">${esc(g.score)}</div></div>`).join('')}</div>` : '<p class="muted">No item scores yet.</p>'}
-  <div class="sec-h" style="margin-top:20px"><h2>Assignments</h2></div>${r.asg.length ? `<div class="glass rows">${r.asg.map(a => `<div class="row"><div class="bd"><div class="t">${esc(a.title)}</div><div class="s">${esc(a.due || '')}</div></div><span class="badge ${a.sub ? 'ok' : a.missing ? 'over' : 'warm'}">${a.sub ? 'Submitted' : a.missing ? 'Missing' : 'Open'}</span></div>`).join('')}</div>` : '<p class="muted">No assignments yet.</p>'}`);
+  ${r.risk.length ? `<div class="flags" style="margin-top:12px">${r.risk.map(x => `<span class="flag r">⚠ ${esc(riskText(x))}</span>`).join('')}</div>` : ''}
+  <button class="btn full" style="margin-top:16px" data-mail="${esc(r.name)}">${esc(tx('sheet.emailProfessor'))}</button><div class="sec-h" style="margin-top:20px"><h2>${esc(tx('sheet.scores'))}</h2></div>${r.grades.length ? `<div class="glass rows">${r.grades.map(g => `<div class="row"><div class="bd"><div class="t">${esc(g.title)}</div>${g.sc && g.sc.pct != null ? `<div class="meter" style="--c:${r.color}"><i style="width:${g.sc.pct}%"></i></div>` : ''}</div><div class="grade" style="font-size:17px">${esc(g.score)}</div></div>`).join('')}</div>` : `<p class="muted">${esc(tx('sheet.noScores'))}</p>`}
+  <div class="sec-h" style="margin-top:20px"><h2>${esc(tx('sheet.assignments'))}</h2></div>${r.asg.length ? `<div class="glass rows">${r.asg.map(a => `<div class="row"><div class="bd"><div class="t">${esc(a.title)}</div><div class="s">${esc(a.due || '')}</div></div><span class="badge ${a.sub ? 'ok' : a.missing ? 'over' : 'warm'}">${esc(a.sub ? tx('asg.submitted') : a.missing ? tx('sheet.missing') : tx('sheet.open'))}</span></div>`).join('')}</div>` : `<p class="muted">${esc(tx('sheet.noAssignments'))}</p>`}`);
 }
 function syncSheet() {
   const s = syncState(); const busy = ['requested', 'running'].includes(s.ps.status);
-  openSheet(`<div class="sh-hero"><div class="k">Portal & e-class</div><h3>${esc(s.txt)}</h3><p>Last synced ${esc(ago(s.ps.lastSynced))}${s.ps.message ? ' · ' + esc(s.ps.message) : ''}</p></div>
-  <button class="btn full" style="margin-top:20px" data-act="sync" ${busy ? 'disabled' : ''}>${busy ? 'Sync requested' : 'Sync now'}</button>`);
+  openSheet(`<div class="sh-hero"><div class="k">${esc(tx('sync.portalEclass'))}</div><h3>${esc(s.txt)}</h3><p>${esc(tx('sync.lastSynced'))} ${esc(ago(s.ps.lastSynced))}${s.ps.message ? ' · ' + esc(s.ps.message) : ''}</p></div>
+  <button class="btn full" style="margin-top:20px" data-act="sync" ${busy ? 'disabled' : ''}>${esc(busy ? tx('sync.requested') : tx('sync.syncNow'))}</button>`);
 }
 
 // ---------- confetti ----------
@@ -962,8 +1014,8 @@ function go(v, sub = null) { if (S.view === v && S.sub === sub) return; hap('sel
 let contRun = false;
 async function runContinue() { if (contRun) return; contRun = true; let r = {};
   try { for (let i = 0; i < 15; i++) { r = await api('/api/sync/continue', {}); if (r.privateSync && S.data) { S.data.state.privateSync = r.privateSync; render(); } if (!r.continue) break; if (r.busy) await new Promise(x => setTimeout(x, 2500)); }
-    if (r.done) { toast('E-class synced'); hap('ok'); } else if (r.again) { toast('Code accepted. Enter the next code'); } else if (r.ok === false) { toast((r.privateSync && r.privateSync.message) || 'E-class sync stopped'); hap('error'); }
-  } catch { toast('E-class is still loading — reopen the app to continue'); } finally { contRun = false; } await load(); }
+    if (r.done) { toast(tx('toast.eclassSynced')); hap('ok'); } else if (r.again) { toast(tx('toast.codeNext')); } else if (r.ok === false) { toast((r.privateSync && r.privateSync.message) || tx('toast.eclassStopped')); hap('error'); }
+  } catch { toast(tx('toast.eclassStillLoading')); } finally { contRun = false; } await load(); }
 async function load(trigger) {
   S.loading = true; render();
   try {
@@ -1156,7 +1208,7 @@ function showLogin(why, msg) {
     <form class="glass lg-card" id="lgForm" autocomplete="on" novalidate>
       ${note ? `<div class="lg-note">${esc(note)}</div>` : ''}
       <div class="lg-f"><label for="lgId">${esc(tx('login.studentId'))}</label><div class="lg-in"><input id="lgId" name="username" inputmode="text" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="a20xxxxxxx" value="${esc(S.login.id || '')}" required></div></div>
-      <div class="lg-f"><label for="lgPw">${esc(tx('login.password'))}</label><div class="lg-in"><input id="lgPw" name="password" type="password" autocomplete="current-password" placeholder="${esc(tx('login.placeholderPw'))}" required><button type="button" class="lg-eye" data-act="pweye" aria-label="Show password" aria-pressed="false">${EYE}</button></div></div>
+      <div class="lg-f"><label for="lgPw">${esc(tx('login.password'))}</label><div class="lg-in"><input id="lgPw" name="password" type="password" autocomplete="current-password" placeholder="${esc(tx('login.placeholderPw'))}" required><button type="button" class="lg-eye" data-act="pweye" aria-label="${esc(tx('login.showPw'))}" aria-pressed="false">${EYE}</button></div></div>
       <button type="button" class="lg-switch" data-act="keeptoggle" role="switch" aria-checked="${keep}"><span class="sw ${keep ? 'on' : ''}"></span><span class="lks"><b>${esc(tx('login.stay'))}</b><small>${esc(keep ? tx('login.stayOn') : tx('login.stayOff'))}</small></span></button>
       <div class="lg-steps" id="lgSteps" aria-live="polite">${[tx('login.stepConnecting'), tx('login.stepSigning'), tx('login.stepLoading'), tx('login.stepDone')].map((s, i) => `<div class="lgs" data-step="${i}"><i></i><span>${s}</span></div>`).join('')}</div>
       <div class="lg-err" id="lgErr" role="alert" aria-live="assertive"></div>
@@ -1290,19 +1342,19 @@ async function connectStart(password) {
     C.busy = false;
     if (e.status === 401) { showLogin(e.why || 'signed out'); return; }
     if (e.status === 403) { gate(e.why); return; }
-    C.step = 'error'; C.error = e.message || 'The request failed.'; connectRender();
+    C.step = 'error'; C.error = e.message || tx('refresh.requestFailed'); connectRender();
   }
 }
 function applyConnect(r) {
   const C = S.connect || (S.connect = {}); C.busy = false;
   if (r.otpExpiresAt) C.otpExpiresAt = r.otpExpiresAt;
   if (r.status === 'needs_password' || r.error === 'needs_password') { C.step = 'start'; connectRender(); askPassword('connect'); return; }
-  if (r.throttled) { C.step = 'error'; C.error = `A new code can be requested at ${kclock(r.retryAt) || 'a later time'} KST.`; connectRender(); return; }
+  if (r.throttled) { C.step = 'error'; C.error = tx('connect.retryAtCode', { when: kclock(r.retryAt) || tx('refresh.laterTime') }); connectRender(); return; }
   if (r.error === 'locked' || r.error === 'wrong' || r.status === 'login_blocked') { showLogin('login_blocked', r.message || ''); return; }
-  if (r.status === 'otp_needed' || r.again) { C.step = 'otp'; C.msg = r.again ? 'Code accepted. E-class asks for one more code.' : ''; C.error = ''; connectRender(); return; }
-  if (r.continue || r.status === 'eclass_loading') { C.step = 'loading'; C.msg = 'Loading your e-class courses…'; connectRender(); runConnectContinue(); return; }
+  if (r.status === 'otp_needed' || r.again) { C.step = 'otp'; C.msg = r.again ? tx('connect.codeOneMore') : ''; C.error = ''; connectRender(); return; }
+  if (r.continue || r.status === 'eclass_loading') { C.step = 'loading'; C.msg = tx('connect.loadingCourses'); connectRender(); runConnectContinue(); return; }
   if (r.ok) { C.step = 'done'; connectRender(); return; }
-  C.step = 'error'; C.error = r.error || 'E-class did not answer. Try again in a moment.'; connectRender();
+  C.step = 'error'; C.error = r.error || tx('connect.noAnswer'); connectRender();
 }
 let connectRun = false;
 async function runConnectContinue() {
@@ -1312,29 +1364,29 @@ async function runConnectContinue() {
       const r = await api('/api/sync/continue', {});
       const ps = r.privateSync || (S.data && S.data.state.privateSync) || {};
       if (r.busy) { await new Promise(x => setTimeout(x, 2500)); continue; }
-      if (r.again) { C.busy = false; C.step = 'otp'; C.msg = 'Code accepted. E-class asks for one more code.'; if (ps.otpExpiresAt) C.otpExpiresAt = ps.otpExpiresAt; connectRender(); return; }
+      if (r.again) { C.busy = false; C.step = 'otp'; C.msg = tx('connect.codeOneMore'); if (ps.otpExpiresAt) C.otpExpiresAt = ps.otpExpiresAt; connectRender(); return; }
       if (!r.continue) {
         C.busy = false;
-        if (r.ok === false) { C.step = 'error'; C.error = ps.message || r.error || 'E-class could not finish signing in.'; } else { C.step = 'done'; }
+        if (r.ok === false) { C.step = 'error'; C.error = ps.message || r.error || tx('connect.signInFail'); } else { C.step = 'done'; }
         connectRender(); break;
       }
-      C.msg = ps.message || 'Loading e-class…'; connectRender();
+      C.msg = ps.message || tx('sync.loadingEclass'); connectRender();
     }
-  } catch (e) { C.busy = false; C.step = 'error'; C.error = e.message || 'E-class is still loading. Open the app again to continue.'; connectRender(); }
+  } catch (e) { C.busy = false; C.step = 'error'; C.error = e.message || tx('connect.stillLoading'); connectRender(); }
   finally { connectRun = false; api('/api/feed').then(d => { d._v = Date.now(); S.data = d; }).catch(() => { }); }
 }
 async function submitConnectOtp() {
   const C = S.connect || (S.connect = {}); const code = [...document.querySelectorAll('[data-otpi]')].map(i => i.value).join('');
-  if (!/^\d{6}$/.test(code)) { toast('Enter the 6-digit code'); hap('error'); return; }
+  if (!/^\d{6}$/.test(code)) { toast(tx('toast.enterOtp')); hap('error'); return; }
   C.busy = true; C.error = ''; C.msg = ''; connectRender();
   try {
     const r = await api('/api/otp', { code });
     C.busy = false;
-    if (r.continue) { C.step = 'loading'; C.msg = 'Code accepted. Connecting e-class…'; connectRender(); runConnectContinue(); return; }
-    if (r.again) { C.step = 'otp'; C.msg = 'Code accepted. E-class asks for one more code.'; C.error = ''; connectRender(); return; }
+    if (r.continue) { C.step = 'loading'; C.msg = tx('connect.codeConnecting'); connectRender(); runConnectContinue(); return; }
+    if (r.again) { C.step = 'otp'; C.msg = tx('connect.codeOneMore'); C.error = ''; connectRender(); return; }
     if (r.stopped) { C.step = 'error'; C.error = r.error; connectRender(); return; }
-    C.step = 'otp'; C.error = (r.error || 'Code not accepted.') + (r.left != null ? ` ${r.left} attempt${r.left === 1 ? '' : 's'} left.` : ''); connectRender();
-  } catch (e) { C.busy = false; C.step = 'otp'; C.error = e.message || 'The code was not accepted.'; connectRender(); }
+    C.step = 'otp'; C.error = r.left != null ? tx('connect.codeRejectedLeft', { error: r.error || tx('connect.codeNotAccepted'), n: r.left }) : (r.error || tx('connect.codeNotAccepted')); connectRender();
+  } catch (e) { C.busy = false; C.step = 'otp'; C.error = e.message || tx('connect.codeNotAccepted'); connectRender(); }
 }
 function resumeApp(sub) {
   clearInterval(startConnectTimer.h); clearInterval(lockTick.h); S.connect = null; $('#nav').style.display = '';
@@ -1346,36 +1398,36 @@ const connectDone = () => { hap('ok'); resumeApp(); go('timetable'); };
 
 function refreshSheetHtml() {
   const R = S.refresh || { steps: [] };
-  const title = R.busy ? 'Refreshing your data' : (R.error ? 'Refresh finished with an error' : (R.result && R.result.throttled ? 'Refresh paused' : 'Refresh complete'));
-  const steps = (R.steps || []).map((s, i) => `<div class="step"><span class="num ${s.st}">${s.st === 'ok' ? '✓' : s.st === 'busy' ? '…' : s.st === 'bad' ? '!' : (i + 1)}</span><div><div class="t">${esc(s.t)}</div>${s.d ? `<div class="s">${esc(s.d)}</div>` : ''}</div></div>`).join('');
+  const title = R.busy ? tx('refresh.running') : (R.error ? tx('refresh.errorTitle') : (R.result && R.result.throttled ? tx('refresh.pausedTitle') : tx('refresh.complete')));
+  const steps = (R.steps || []).map((st, i) => `<div class="step"><span class="num ${st.st}">${st.st === 'ok' ? '✓' : st.st === 'busy' ? '…' : st.st === 'bad' ? '!' : (i + 1)}</span><div><div class="t">${esc(st.t)}</div>${st.d ? `<div class="s">${esc(st.d)}</div>` : ''}</div></div>`).join('');
   const res = R.result;
   let summary = '';
   if (res) {
-    const last = res.lastSynced ? kday(res.lastSynced) + ' KST' : 'Not yet';
+    const last = res.lastSynced ? kday(res.lastSynced) + ' KST' : tx('sync.notYet');
     summary = `<div style="margin-top:12px">
-      <div class="refresh-kv"><span>Last synced</span><b>${esc(last)}</b></div>
-      <div class="refresh-kv"><span>Portal items</span><b>${res.portal == null ? '—' : res.portal}</b></div>
-      <div class="refresh-kv"><span>E-class items</span><b>${res.eclass == null ? '—' : res.eclass}</b></div>
-      <div class="refresh-kv"><span>Campus boards</span><b>${res.boards == null ? '—' : res.boards}</b></div></div>`
-      + (res.throttled ? `<div class="banner warning" style="margin:12px 0 0"><div class="bt2"><b>Too soon to sync again</b><span>Next allowed at ${esc(kclock(res.next) || 'a later time')} KST. Showing the latest saved data. The app did not retry the portal login.</span></div></div>` : '')
-      + (res.errors && res.errors.length ? `<div class="banner danger" style="margin:12px 0 0"><div class="bt2"><b>Some parts failed</b><span>${esc(res.errors.join(' · '))}</span></div></div>` : '');
+      <div class="refresh-kv"><span>${esc(tx('sync.lastSynced'))}</span><b>${esc(last)}</b></div>
+      <div class="refresh-kv"><span>${esc(tx('refresh.portalItems'))}</span><b>${res.portal == null ? '—' : res.portal}</b></div>
+      <div class="refresh-kv"><span>${esc(tx('refresh.eclassItems'))}</span><b>${res.eclass == null ? '—' : res.eclass}</b></div>
+      <div class="refresh-kv"><span>${esc(tx('sync.campusBoards'))}</span><b>${res.boards == null ? '—' : res.boards}</b></div></div>`
+      + (res.throttled ? `<div class="banner warning" style="margin:12px 0 0"><div class="bt2"><b>${esc(tx('refresh.tooSoonTitle'))}</b><span>${esc(tx('refresh.tooSoonBody', { when: kclock(res.next) || tx('refresh.laterTime') }))}</span></div></div>` : '')
+      + (res.errors && res.errors.length ? `<div class="banner danger" style="margin:12px 0 0"><div class="bt2"><b>${esc(tx('refresh.someFailed'))}</b><span>${esc(res.errors.join(' · '))}</span></div></div>` : '');
   }
-  if (R.error) summary += `<div class="banner danger" style="margin:12px 0 0"><div class="bt2"><b>Couldn't finish</b><span>${esc(R.error)}</span></div></div>`;
-  return `<div class="sh-hero" style="--c:var(--color-brand-violet)"><div class="k" id="sheetTitle">Refresh my data</div><h3>${title}</h3><p>This pulls your portal and e-class now, then reloads the boards. The app never retries a portal sign-in on its own.</p></div>
+  if (R.error) summary += `<div class="banner danger" style="margin:12px 0 0"><div class="bt2"><b>${esc(tx('refresh.couldntFinish'))}</b><span>${esc(R.error)}</span></div></div>`;
+  return `<div class="sh-hero" style="--c:var(--color-brand-violet)"><div class="k" id="sheetTitle">${esc(tx('refresh.kicker'))}</div><h3>${esc(title)}</h3><p>${esc(tx('refresh.lead'))}</p></div>
     <div class="refresh-card" style="padding:8px 2px 0">${steps}${summary}
-      ${R.busy ? '<div style="display:flex;justify-content:center;padding:16px"><span class="spin2"></span></div>' : `<button class="btn full" data-act="refreshdata" style="margin-top:16px">Refresh again</button><button class="btn ghost full" data-act="closesheet" style="margin-top:8px">Close</button>`}
+      ${R.busy ? '<div style="display:flex;justify-content:center;padding:16px"><span class="spin2"></span></div>' : `<button class="btn full" data-act="refreshdata" style="margin-top:16px">${esc(tx('refresh.again'))}</button><button class="btn ghost full" data-act="closesheet" style="margin-top:8px">${esc(tx('common.close'))}</button>`}
     </div>`;
 }
 function paintRefresh() { if (S.refresh) openSheet(refreshSheetHtml()); }
 function showRefreshPreset(kind) {
   const now = new Date().toISOString();
-  if (kind === 'busy') S.refresh = { busy: true, steps: [{ t: 'Requesting a fresh portal & e-class sync', st: 'ok', d: 'Reached the school servers' }, { t: 'Loading e-class courses and assignments', st: 'busy', d: 'This can take a moment' }], result: null, error: null };
-  else S.refresh = { busy: false, steps: [{ t: 'Portal & e-class sync', st: 'ok', d: 'Completed' }, { t: 'Campus boards', st: 'ok', d: 'Checked' }], result: { lastSynced: now, portal: 24, eclass: 18, boards: 6, errors: [] }, error: null };
+  if (kind === 'busy') S.refresh = { busy: true, steps: [{ t: tx('refresh.stepRequest'), st: 'ok', d: tx('refresh.stepRequestOk') }, { t: tx('refresh.stepEclass'), st: 'busy', d: tx('refresh.stepEclassHint') }], result: null, error: null };
+  else S.refresh = { busy: false, steps: [{ t: tx('refresh.stepPortalOk'), st: 'ok', d: tx('refresh.stepCompleted') }, { t: tx('refresh.stepBoards'), st: 'ok', d: tx('refresh.stepChecked') }], result: { lastSynced: now, portal: 24, eclass: 18, boards: 6, errors: [] }, error: null };
   paintRefresh();
 }
 async function refreshData() {
   if (S.refresh && S.refresh.busy) return;
-  S.refresh = { busy: true, steps: [{ t: 'Requesting a fresh portal & e-class sync', st: 'busy', d: 'One request, no automatic retries' }], result: null, error: null };
+  S.refresh = { busy: true, steps: [{ t: tx('refresh.stepRequest'), st: 'busy', d: tx('refresh.stepRequestHint') }], result: null, error: null };
   paintRefresh(); render();
   const step = (t, st, d) => { const steps = S.refresh.steps.map(s => s.st === 'busy' && st !== 'busy' ? { ...s, st: 'ok' } : s); steps.push({ t, st, d }); S.refresh.steps = steps; paintRefresh(); };
   try {
@@ -1383,27 +1435,27 @@ async function refreshData() {
     if (S.data && r.privateSync) S.data.state.privateSync = r.privateSync;
     if (r.status === 'needs_password' || r.error === 'needs_password') { S.refresh.busy = false; closeSheet(); askPassword('sync'); return; }
     if (r.error === 'locked' || r.error === 'wrong' || r.status === 'login_blocked') { S.refresh.busy = false; closeSheet(); showLogin('login_blocked', r.message || ''); return; }
-    if (r.status === 'otp_needed' || r.again) { S.refresh.busy = false; closeSheet(); toast('Enter your Google Authenticator code for e-class'); showConnect(); return; }
+    if (r.status === 'otp_needed' || r.again) { S.refresh.busy = false; closeSheet(); toast(tx('toast.enterAuth')); showConnect(); return; }
     if (r.throttled) {
-      S.refresh.steps[0] = { t: 'Portal sync is rate-limited', st: 'warn', d: 'The previous request was recent. Saved data is still shown.' };
+      S.refresh.steps[0] = { t: tx('refresh.stepRateLimited'), st: 'warn', d: tx('refresh.stepRateLimitedHint') };
       S.refresh.result = { throttled: true, next: r.nextAllowedAt || (r.privateSync && r.privateSync.nextAllowedAt) };
     } else if (r.skipped) {
-      S.refresh.steps[0] = { t: 'A sync is already running', st: 'warn', d: 'Waiting for the current request to finish' };
+      S.refresh.steps[0] = { t: tx('refresh.stepAlready'), st: 'warn', d: tx('refresh.stepAlreadyHint') };
     } else if (r.ok === false) {
-      S.refresh.steps[0] = { t: 'Portal sync did not finish', st: 'bad', d: (r.privateSync && r.privateSync.message) || r.error || 'Sync failed' };
-      S.refresh.result = { errors: [(r.privateSync && r.privateSync.message) || r.error || 'Sync failed'] };
+      S.refresh.steps[0] = { t: tx('refresh.stepPortalFail'), st: 'bad', d: (r.privateSync && r.privateSync.message) || r.error || tx('sync.failed') };
+      S.refresh.result = { errors: [(r.privateSync && r.privateSync.message) || r.error || tx('sync.failed')] };
     } else {
-      S.refresh.steps[0] = { t: 'Portal data requested', st: 'ok', d: r.status === 'ok' ? 'Portal answered' : (r.status || 'Requested') };
+      S.refresh.steps[0] = { t: tx('refresh.stepPortalReq'), st: 'ok', d: r.status === 'ok' ? tx('refresh.stepPortalAnswered') : (r.status || tx('refresh.stepRequested')) };
       if (r.continue || r.status === 'eclass_loading') {
-        step('Loading e-class courses and assignments', 'busy', 'This happens in small steps');
+        step(tx('refresh.stepEclass'), 'busy', tx('refresh.stepEclassSmall'));
         for (let i = 0; i < 15; i++) {
           const c = await api('/api/sync/continue', {});
           if (c.privateSync && S.data) S.data.state.privateSync = c.privateSync;
-          if (c.again || (c.privateSync && c.privateSync.status === 'otp_needed')) { S.refresh.busy = false; closeSheet(); toast('E-class asks for an Authenticator code'); showConnect(); return; }
+          if (c.again || (c.privateSync && c.privateSync.status === 'otp_needed')) { S.refresh.busy = false; closeSheet(); toast(tx('toast.eclassAsksCode')); showConnect(); return; }
           if (!c.continue) {
             const msg = (c.privateSync && c.privateSync.message) || '';
-            step(c.ok === false ? 'E-class sync stopped' : 'E-class data loaded', c.ok === false ? 'bad' : 'ok', msg);
-            if (c.ok === false) S.refresh.result = { ...(S.refresh.result || {}), errors: [msg || c.error || 'E-class sync stopped'] };
+            step(c.ok === false ? tx('refresh.stepEclassStop') : tx('refresh.stepEclassLoaded'), c.ok === false ? 'bad' : 'ok', msg);
+            if (c.ok === false) S.refresh.result = { ...(S.refresh.result || {}), errors: [msg || c.error || tx('refresh.stepEclassStop')] };
             break;
           }
           if (c.busy) await new Promise(x => setTimeout(x, 2500));
@@ -1411,7 +1463,7 @@ async function refreshData() {
         }
       }
     }
-    step('Refreshing boards and your saved data', 'busy');
+    step(tx('refresh.stepFeed'), 'busy');
     const d = await api('/api/feed'); d._v = Date.now(); maybeSwitchStudent(d.me && d.me.studentId); S.data = d; if (d.invite) S.invite = { ...S.invite, ...d.invite };
     const ps = (d.state && d.state.privateSync) || {};
     const items = d.items || {};
@@ -1422,11 +1474,11 @@ async function refreshData() {
     res.boards = (items.news || []).length + (items.scholar || []).length + (items.jobs || []).length;
     if (ps.message && ps.status === 'error') res.errors = (res.errors || []).concat(ps.message);
     S.refresh.result = res;
-    step('Done', 'ok', res.throttled ? 'Showing saved data' : 'Everything we could update is on screen');
+    step(tx('refresh.stepDone'), 'ok', res.throttled ? tx('refresh.stepDoneSaved') : tx('refresh.stepDoneOk'));
   } catch (e) {
     if (e.status === 401) { S.refresh.busy = false; closeSheet(); return; }
     if (e.status === 403) { S.refresh.busy = false; closeSheet(); gate(e.why); return; }
-    S.refresh.error = e.message || 'The request failed.';
+    S.refresh.error = e.message || tx('refresh.requestFailed');
     const last = S.refresh.steps[S.refresh.steps.length - 1]; if (last && last.st === 'busy') last.st = 'bad';
   } finally {
     if (S.refresh) S.refresh.busy = false;
@@ -1439,31 +1491,31 @@ async function refreshData() {
 // ---- password prompt ----
 function askPassword(kind) {
   S.ppw = { kind, remember: false };
-  openSheet(`<div class="sh-hero" style="--c:#7B3FE4"><div class="k">Password needed</div><h3>${kind === 'connect' ? 'Connect e-class' : 'Sync your portal'}</h3><p>You chose not to stay signed in, so the app needs your portal password for this one request. It is used once and not stored unless you switch Remember on.</p></div>
-    <label class="fld" style="margin-top:16px"><span>Portal password</span><div class="lg-in"><input id="ppw" type="password" autocomplete="current-password" placeholder="${esc(tx('login.placeholderPw'))}"><button type="button" class="lg-eye" data-act="ppweye" aria-label="Show password">${EYE}</button></div></label>
-    <button class="act" data-act="ppwtoggle" style="margin-top:14px;height:auto;padding:8px 12px;color:var(--tx)"><span class="sw ${S.ppw.remember ? 'on' : ''}" id="ppwSw"></span> Remember (encrypted)</button>
+  openSheet(`<div class="sh-hero" style="--c:#7B3FE4"><div class="k">${esc(tx('account.passwordNeeded'))}</div><h3>${esc(kind === 'connect' ? tx('home.connectEclass') : tx('account.syncYourPortal'))}</h3><p>${esc(tx('account.passwordOnceHint'))}</p></div>
+    <label class="fld" style="margin-top:16px"><span>${esc(tx('login.password'))}</span><div class="lg-in"><input id="ppw" type="password" autocomplete="current-password" placeholder="${esc(tx('login.placeholderPw'))}"><button type="button" class="lg-eye" data-act="ppweye" aria-label="${esc(tx('login.showPw'))}">${EYE}</button></div></label>
+    <button class="act" data-act="ppwtoggle" style="margin-top:14px;height:auto;padding:8px 12px;color:var(--tx)"><span class="sw ${S.ppw.remember ? 'on' : ''}" id="ppwSw"></span> ${esc(tx('account.rememberEncrypted'))}</button>
     <div class="lg-err" id="ppwErr" role="alert"></div>
-    <button class="btn full" style="margin-top:14px" data-act="ppwgo">Continue</button>`);
+    <button class="btn full" style="margin-top:14px" data-act="ppwgo">${esc(tx('common.continue'))}</button>`);
 }
 async function submitPassword() {
   const pw = ($('#ppw') || {}).value || ''; const err = $('#ppwErr');
-  if (!pw) { if (err) err.textContent = 'Enter your password.'; return; }
+  if (!pw) { if (err) err.textContent = tx('login.enterPw'); return; }
   const { kind, remember } = S.ppw || {};
-  const b = document.querySelector('[data-act="ppwgo"]'); if (b) { b.disabled = true; b.innerHTML = '<span class="spin2"></span>Working…'; }
+  const b = document.querySelector('[data-act="ppwgo"]'); if (b) { b.disabled = true; b.innerHTML = '<span class="spin2"></span>' + esc(tx('common.working')); }
   if (kind === 'connect') { closeSheet(); S.connect = S.connect || { step: 'start' }; connectStart(pw); return; }
   try {
     const r = await api('/api/sync', { password: pw, remember: !!remember });
     if (S.data) S.data.state.privateSync = r.privateSync || S.data.state.privateSync;
     closeSheet(); hap('ok');
     if (r.status === 'needs_password') { askPassword('sync'); return; }
-    if (r.error === 'locked' || r.error === 'wrong') { toast(r.message || 'Sign-in is paused to protect your account.'); }
-    else if (r.ok === false) toast(r.privateSync && r.privateSync.message || 'Sync failed');
-    else toast(r.throttled ? 'Next sync allowed later' : 'Syncing…');
+    if (r.error === 'locked' || r.error === 'wrong') { toast(r.message || tx('toast.signInPaused')); }
+    else if (r.ok === false) toast(r.privateSync && r.privateSync.message || tx('sync.failed'));
+    else toast(r.throttled ? tx('toast.nextSyncLater') : tx('sync.syncing'));
     if (r.continue) runContinue();
     render();
   } catch (e) {
-    if (b) { b.disabled = false; b.textContent = 'Continue'; }
-    if (err) err.textContent = e.status === 429 ? 'Sign-in is paused to protect your account. Try again later.' : (e.body && e.body.message) || e.message || 'Request failed';
+    if (b) { b.disabled = false; b.textContent = tx('common.continue'); }
+    if (err) err.textContent = e.status === 429 ? tx('account.pausedLater') : (e.body && e.body.message) || e.message || tx('refresh.requestFailed');
   }
 }
 
@@ -1471,29 +1523,29 @@ async function submitPassword() {
 async function loadAccount() { try { S.acct = await api('/api/account'); } catch { S.acct = S.acct || {}; } }
 async function forgetPassword() {
   hap('medium');
-  try { await api('/api/account/forget-password', {}); if (S.acct) S.acct.savedPassword = false; toast('Saved password removed'); render(); }
-  catch { toast('Could not remove it. Try again.'); }
+  try { await api('/api/account/forget-password', {}); if (S.acct) S.acct.savedPassword = false; toast(tx('toast.pwRemoved')); render(); }
+  catch { toast(tx('toast.pwRemoveFailed')); }
 }
 async function disconnectEclass() {
   hap('medium');
-  try { await api('/api/eclass/disconnect', {}); if (S.acct) S.acct.eclass = { connected: false }; toast('E-class disconnected'); render(); }
-  catch { toast('Could not disconnect. Try again.'); }
+  try { await api('/api/eclass/disconnect', {}); if (S.acct) S.acct.eclass = { connected: false }; toast(tx('toast.eclassDisconnected')); render(); }
+  catch { toast(tx('toast.eclassDisconnectFailed')); }
 }
 function deleteSheet() {
-  openSheet(`<div class="sh-hero danger"><div class="k">This cannot be undone</div><h3>Delete my account &amp; data</h3><p>Every row the app stores for you is erased: student ID, saved password, e-class sessions, timetable, grades, attendance, assignments, notices, contacts and settings. For your safety, deletion only works within 10 minutes of opening the app from Telegram.</p></div>
-    <label class="fld" style="margin-top:16px"><span>Type DELETE to confirm</span><input id="delWord" autocomplete="off" autocapitalize="characters" placeholder="DELETE"></label>
-    <button class="btn danger full" data-act="delaccount" id="delGo" style="margin-top:14px" disabled>Delete everything</button>
-    <p class="note" style="margin-top:10px">Your Telegram account and the bot stay. Only this app's data is deleted. A one-way hash of your student ID is kept to stop password lockout attacks (no personal data).</p>`);
+  openSheet(`<div class="sh-hero danger"><div class="k">${esc(tx('delete.undone'))}</div><h3>${esc(tx('delete.title'))}</h3><p>${esc(tx('delete.body'))}</p></div>
+    <label class="fld" style="margin-top:16px"><span>${esc(tx('delete.typeDelete'))}</span><input id="delWord" autocomplete="off" autocapitalize="characters" placeholder="DELETE"></label>
+    <button class="btn danger full" data-act="delaccount" id="delGo" style="margin-top:14px" disabled>${esc(tx('delete.confirm'))}</button>
+    <p class="note" style="margin-top:10px">${esc(tx('delete.hashNote'))}</p>`);
 }
 async function deleteAccount() {
   const w = ($('#delWord') || {}).value || ''; const b = $('#delGo');
-  if (w !== 'DELETE') { toast('Type DELETE to confirm'); return; }
-  if (b) { b.disabled = true; b.innerHTML = '<span class="spin2"></span>Deleting…'; }
+  if (w !== 'DELETE') { toast(tx('delete.typeHint')); return; }
+  if (b) { b.disabled = true; b.innerHTML = '<span class="spin2"></span>' + esc(tx('delete.deleting')); }
   try {
     await api('/api/account/delete', { confirm: 'DELETE' });
     Sess.clear(); closeSheet(); S.data = null; S.acct = null; S.celebrated = false; hap('ok');
-    showConsent('Your account and data were deleted.');
-  } catch (e) { hap('error'); const j = e.body || {}; toast(j.error === 'stale' ? 'Reopen the app from Telegram, then delete within 10 minutes.' : 'Delete failed. Try again.'); if (b) { b.disabled = false; b.textContent = 'Delete everything'; } }
+    showConsent(tx('delete.doneNote'));
+  } catch (e) { hap('error'); const j = e.body || {}; toast(j.error === 'stale' ? tx('delete.stale') : tx('delete.failed')); if (b) { b.disabled = false; b.textContent = tx('delete.confirm'); } }
 }
 
 // ---- gate ----
@@ -1552,11 +1604,11 @@ document.addEventListener('click', async e => {
   if (t.dataset.lang) { hap('sel'); applyTpl(S.mail.tpl, t.dataset.lang); render(); return; }
   if (t.dataset.mailact) { mailAct(t.dataset.mailact); return; }
   if (t.dataset.cdel) { saveContacts((S.contacts || []).filter(x => x.id !== t.dataset.cdel)); return; }
-  if (t.dataset.act === 'otp') { const c = (($('#otp') || {}).value || '').replace(/\s/g, ''); if (!/^\d{6}$/.test(c)) { toast('Enter the 6-digit code'); hap('error'); return; } t.disabled = true; t.textContent = 'Checking…';
-    try { const r = await api('/api/otp', { code: c }); if (r.continue) { toast('Code accepted. Connecting e-class…'); hap('ok'); await load(); runContinue(); return; } else if (r.again) { toast('Code accepted. Enter the next code'); hap('ok'); } else if (r.ok === false) { toast(r.wrong ? 'Wrong code, try the next one' : (r.error || 'Code not accepted')); hap('error'); } else { toast('E-class connected'); hap('ok'); } } catch (er) { toast(er.message); hap('error'); }
+  if (t.dataset.act === 'otp') { const c = (($('#otp') || {}).value || '').replace(/\s/g, ''); if (!/^\d{6}$/.test(c)) { toast(tx('toast.enterOtp')); hap('error'); return; } t.disabled = true; t.textContent = tx('common.checking');
+    try { const r = await api('/api/otp', { code: c }); if (r.continue) { toast(tx('toast.codeConnecting')); hap('ok'); await load(); runContinue(); return; } else if (r.again) { toast(tx('toast.codeNext')); hap('ok'); } else if (r.ok === false) { toast(r.wrong ? tx('toast.wrongCodeNext') : (r.error || tx('toast.codeRejected'))); hap('error'); } else { toast(tx('toast.eclassConnected')); hap('ok'); } } catch (er) { toast(er.message); hap('error'); }
     await load(); return; }
   if (t.dataset.act === 'aisend') { aiSend(); return; }
-  if (t.dataset.act === 'pweye') { const i = $('#lgPw'); const show = i.type === 'password'; i.type = show ? 'text' : 'password'; t.innerHTML = show ? EYE_OFF : EYE; t.setAttribute('aria-pressed', show); t.setAttribute('aria-label', show ? 'Hide password' : 'Show password'); hap('sel'); return; }
+  if (t.dataset.act === 'pweye') { const i = $('#lgPw'); const show = i.type === 'password'; i.type = show ? 'text' : 'password'; t.innerHTML = show ? EYE_OFF : EYE; t.setAttribute('aria-pressed', show); t.setAttribute('aria-label', show ? tx('login.hidePw') : tx('login.showPw')); hap('sel'); return; }
   if (t.dataset.act === 'themetoggle') { toggleTheme(); return; }
   if (t.dataset.act === 'signout') { signOut(); return; }
   if (t.dataset.act === 'asgorig') { hap('sel'); S.asgOrig = !S.asgOrig; render(); return; }
@@ -1564,14 +1616,14 @@ document.addEventListener('click', async e => {
   if (t.dataset.act === 'subreview') { hap('medium'); S.sm.step = 'confirm'; render(); scrollTo({ top: 0 }); return; }
   if (t.dataset.act === 'subedit' || t.dataset.act === 'subretry') { hap('sel'); S.sm.step = 'form'; render(); return; }
   if (t.dataset.act === 'subgo') { hap('heavy'); subGo(); return; }
-  if (t.dataset.act === 'copysubtext') { try { await navigator.clipboard.writeText(S.sm.text); toast('Text copied'); hap('ok'); } catch { toast('Copy failed'); } return; }
+  if (t.dataset.act === 'copysubtext') { try { await navigator.clipboard.writeText(S.sm.text); toast(tx('subm.textCopied')); hap('ok'); } catch { toast(tx('subm.copyFailed')); } return; }
   if (t.dataset.act === 'addcontact') { addContactSheet(); return; }
-  if (t.dataset.act === 'savecontact') { const f = n => ($('#c_' + n) || {}).value || ''; const c = { id: Math.random().toString(36).slice(2, 10), name: f('name').trim(), email: f('email').trim(), role: f('role').trim(), course: f('course').trim() }; if (!c.name) { toast('Name is required'); hap('error'); return; } if (c.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email)) { toast('Check the email address'); hap('error'); return; } closeSheet(); saveContacts((S.contacts || []).concat(c)); return; }
+  if (t.dataset.act === 'savecontact') { const f = n => ($('#c_' + n) || {}).value || ''; const c = { id: Math.random().toString(36).slice(2, 10), name: f('name').trim(), email: f('email').trim(), role: f('role').trim(), course: f('course').trim() }; if (!c.name) { toast(tx('contacts.nameRequired')); hap('error'); return; } if (c.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email)) { toast(tx('contacts.checkEmail')); hap('error'); return; } closeSheet(); saveContacts((S.contacts || []).concat(c)); return; }
   if (t.dataset.cls) { classSheet(t.dataset.cls); return; }
   if (t.dataset.course) { courseSheet(t.dataset.course); return; }
   if (t.dataset.id) { const it = findItem(t.dataset.id); if (it) itemSheet(it); return; }
   if (t.dataset.open) { hap('medium'); tg && tg.openLink ? tg.openLink(t.dataset.open) : open(t.dataset.open, '_blank', 'noopener'); return; }
-  if (t.dataset.alert) { const k = t.dataset.alert; const v = !(S.data.state.alerts[k] !== false); S.data.state.alerts[k] = v; render(); hap('light'); try { S.data.state = (await api('/api/state', { alerts: { [k]: v } })).state; } catch { toast('Save failed'); S.data.state.alerts[k] = !v; render(); } return; }
+  if (t.dataset.alert) { const k = t.dataset.alert; const v = !(S.data.state.alerts[k] !== false); S.data.state.alerts[k] = v; render(); hap('light'); try { S.data.state = (await api('/api/state', { alerts: { [k]: v } })).state; } catch { toast(tx('contacts.saveFailed')); S.data.state.alerts[k] = !v; render(); } return; }
   const a = t.dataset.act;
   if (a === 'changeuni') { showPicker(); return; }
   if (a === 'consentagree') { acceptConsent(); return; }
@@ -1586,7 +1638,7 @@ document.addEventListener('click', async e => {
   if (a === 'connectotp') { submitConnectOtp(); return; }
   if (a === 'connectskip') { connectSkip(); return; }
   if (a === 'connectdone') { connectDone(); return; }
-  if (a === 'ppweye') { const i = $('#ppw'); if (!i) return; const show = i.type === 'password'; i.type = show ? 'text' : 'password'; t.innerHTML = show ? EYE_OFF : EYE; return; }
+  if (a === 'ppweye') { const i = $('#ppw'); if (!i) return; const show = i.type === 'password'; i.type = show ? 'text' : 'password'; t.innerHTML = show ? EYE_OFF : EYE; t.setAttribute('aria-label', show ? tx('login.hidePw') : tx('login.showPw')); return; }
   if (a === 'ppwtoggle') { S.ppw.remember = !S.ppw.remember; const sw = $('#ppwSw'); if (sw) sw.classList.toggle('on', S.ppw.remember); hap('sel'); return; }
   if (a === 'ppwgo') { submitPassword(); return; }
   if (a === 'forgetpw') { forgetPassword(); return; }
@@ -1600,11 +1652,11 @@ document.addEventListener('click', async e => {
   if (a === 'closesheet') { closeSheet(); return; }
   if (a === 'navback') { if (S.sub === 'compose') go('more', 'contacts'); else if (S.sub === 'submit') go('more', 'assignment'); else if (S.sub === 'assignment') go('more', 'assignments'); else if (S.sub === 'assignments' && S.asgFrom === 'home') go('home'); else if (S.sub) go('more'); else go('home'); return; }
   if (a === 'syncsheet') syncSheet();
-  if (a === 'pause') { const v = !S.data.state.paused; S.data.state.paused = v; render(); hap('medium'); try { S.data.state = (await api('/api/state', { paused: v })).state; toast(v ? 'Notifications paused' : 'Notifications on'); } catch { toast('Save failed'); } render(); }
-  if (a === 'sync') { hap('medium'); try { const r = await api('/api/sync', {}); if (r.status === 'needs_password') { closeSheet(); askPassword('sync'); return; } S.data.state.privateSync = r.privateSync; const hm = t => t ? new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }) : ''; if (r.throttled) { hap('warning'); toast('Too soon — next sync allowed at ' + hm(r.nextAllowedAt || r.privateSync.nextAllowedAt) + ' KST' + (r.eclassConnected === false ? ' (Connect e-class available again shortly)' : '')); } else if (r.skipped) { toast('A sync is already running'); } else if (r.ok === false) { hap('error'); toast(r.privateSync.message || 'Sync failed'); } else { hap('ok'); toast(r.status === 'otp_needed' ? 'Enter your Google Authenticator code for e-class' : r.continue ? 'Portal synced. Loading e-class…' : 'Sync complete'); if (r.continue) runContinue(); } } catch { hap('error'); toast('Sync request failed'); } closeSheet(); render(); }
+  if (a === 'pause') { const v = !S.data.state.paused; S.data.state.paused = v; render(); hap('medium'); try { S.data.state = (await api('/api/state', { paused: v })).state; toast(v ? tx('toast.alertsPaused') : tx('toast.alertsOn')); } catch { toast(tx('contacts.saveFailed')); } render(); }
+  if (a === 'sync') { hap('medium'); try { const r = await api('/api/sync', {}); if (r.status === 'needs_password') { closeSheet(); askPassword('sync'); return; } S.data.state.privateSync = r.privateSync; const hm = t => t ? new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }) : ''; if (r.throttled) { hap('warning'); toast(tx('toast.tooSoonSync', { when: hm(r.nextAllowedAt || r.privateSync.nextAllowedAt) }) + (r.eclassConnected === false ? tx('toast.tooSoonConnect') : '')); } else if (r.skipped) { toast(tx('toast.syncRunning')); } else if (r.ok === false) { hap('error'); toast(r.privateSync.message || tx('sync.failed')); } else { hap('ok'); toast(r.status === 'otp_needed' ? tx('toast.enterAuth') : r.continue ? tx('toast.portalThenEclass') : tx('toast.syncComplete')); if (r.continue) runContinue(); } } catch { hap('error'); toast(tx('toast.syncRequestFailed')); } closeSheet(); render(); }
 });
 document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.getAttribute && e.target.getAttribute('role') === 'button') { e.preventDefault(); e.target.click(); } });
-document.addEventListener('change', e => { if (e.target.id === 'ckAgree' || e.target.id === 'ckAge') { if (S.consent) S.consent[e.target.id === 'ckAgree' ? 'agree' : 'age'] = e.target.checked; updateConsentBtn(); return; } if (e.target.id === 'sfile') { const fs = [...e.target.files]; const bad = fs.filter(f => !DOCS.test(f.name) && !/^image\//.test(f.type)); const big = fs.filter(f => f.size > MAXF); S.sm.files = S.sm.files.concat(fs.filter(f => !bad.includes(f))).slice(0, 10); if (bad.length) toast(bad.length + ' file type not allowed'); else if (big.length) toast('A file is over 100 MB'); hap(bad.length || big.length ? 'warning' : 'light'); render(); return; } if (e.target.id === 'sortSel') { hap('sel'); S.sort = e.target.value; render(); } });
+document.addEventListener('change', e => { if (e.target.id === 'ckAgree' || e.target.id === 'ckAge') { if (S.consent) S.consent[e.target.id === 'ckAgree' ? 'agree' : 'age'] = e.target.checked; updateConsentBtn(); return; } if (e.target.id === 'sfile') { const fs = [...e.target.files]; const bad = fs.filter(f => !DOCS.test(f.name) && !/^image\//.test(f.type)); const big = fs.filter(f => f.size > MAXF); S.sm.files = S.sm.files.concat(fs.filter(f => !bad.includes(f))).slice(0, 10); if (bad.length) toast(tx('subm.fileTypeBad', { n: bad.length })); else if (big.length) toast(tx('subm.fileTooBig')); hap(bad.length || big.length ? 'warning' : 'light'); render(); return; } if (e.target.id === 'sortSel') { hap('sel'); S.sort = e.target.value; render(); } });
 document.addEventListener('input', e => { const oi = e.target.dataset && e.target.dataset.otpi;
   if (oi != null) { const v = (e.target.value || '').replace(/\D/g, '').slice(-1); e.target.value = v; if (v && +oi < 5) { const n = document.querySelector(`[data-otpi="${+oi + 1}"]`); if (n) n.focus(); } return; }
   if (e.target.id === 'delWord') { const b = $('#delGo'); if (b) b.disabled = e.target.value !== 'DELETE'; return; }
