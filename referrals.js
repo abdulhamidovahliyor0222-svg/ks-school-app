@@ -1,5 +1,6 @@
 // Invite-friends: opaque referral codes, join/sign-in counts, no personal data of referred users.
 import { friendlyPersonName, inviteLadder, inviteLinks, inviteShareText, parseRefCode } from './names.js';
+import { t } from './i18n.js';
 import { qrSvg } from './qr.js';
 import { parsePortalProfile, mergeProfile } from './ks.js';
 
@@ -35,7 +36,7 @@ export async function inviteCounts(env, code) {
   return { joined: Number(r && r.joined) || 0, signedIn: Number(r && r.signedIn) || 0 };
 }
 
-export async function inviteSummary(env, uid, { username } = {}) {
+export async function inviteSummary(env, uid, { username, lang } = {}) {
   const code = await ensureInvite(env, uid);
   const links = inviteLinks(code, username);
   const counts = await inviteCounts(env, code);
@@ -47,7 +48,7 @@ export async function inviteSummary(env, uid, { username } = {}) {
     link: links.link,
     pretty: links.pretty,
     startapp: links.startapp,
-    shareText: inviteShareText(links.link, username),
+    shareText: inviteShareText(links.link, username, lang),
     joined: counts.joined,
     signedIn: counts.signedIn,
     ...ladder,
@@ -95,33 +96,13 @@ export function welcomeHtml(invited) {
   return startWelcomeCaption(invited);
 }
 
-export function startWelcomeCaption(invited) {
-  const hello = invited
-    ? 'A classmate invited you to <b>Korean Universities</b> — your school life in English, starting with Kyungsung University.'
-    : 'Welcome to <b>Korean Universities</b> — your school life in English, starting with Kyungsung University.';
-  return [
-    hello,
-    '',
-    '• Timetable and classrooms',
-    '• Grades and GPA',
-    '• Assignments and deadlines',
-    '• Campus notices, in English',
-    '',
-    'Free, made by an international student. Sign in with your own portal account — your data stays private.',
-    '',
-    '<i>Unofficial student app, not affiliated with Kyungsung University. More universities coming.</i>',
-  ].join('\n');
+export function startWelcomeCaption(invited, lang = 'en') {
+  return t(invited ? 'bot.startInvited' : 'bot.start', {}, lang);
 }
 
-export function movedToNewBotHtml(username) {
+export function movedToNewBotHtml(username, lang = 'en') {
   const handle = '@' + String(username || 'korean_universities_bot').replace(/^@/, '');
-  return [
-    'We moved! This app is now <b>Korean Universities</b>, starting with Kyungsung University.',
-    '',
-    `Open ${handle} to keep your timetable, grades and notices.`,
-    '',
-    `경성대 앱이 ${handle} 으로 이전했어요. 새 봇을 열어주세요.`,
-  ].join('\n');
+  return t('bot.moved', { handle }, lang);
 }
 
 export async function savePortalProfile(us, profile) {

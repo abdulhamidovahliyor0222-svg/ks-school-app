@@ -45,7 +45,8 @@ const call = async (env, path, { m = 'GET', uid = '5001', token, b, ia, h = {} }
   return { status: r.status, body: await r.json().catch(() => null) };
 };
 const consent = (env, uid) => call(env, '/api/consent', { m: 'POST', uid, b: { accept: true, version: CONSENT_VERSION } });
-const login = (env, uid, id, password) => call(env, '/api/login', { m: 'POST', uid, b: { id, password } });
+const pick = (env, uid) => call(env, '/api/university', { m: 'POST', uid, b: { id: 'ks' } });
+const login = async (env, uid, id, password) => { await pick(env, uid); return call(env, '/api/login', { m: 'POST', uid, b: { id, password } }); };
 const clearWaits = env => { env.DB.raw.prepare('UPDATE login_guard SET until = 0').run(); env.DB.raw.prepare("DELETE FROM user_kv WHERE k = 'login:guard'").run(); };
 
 // ---- 1. three-strike hard lockout ----
@@ -128,6 +129,7 @@ console.log('\n# key rotation');
 console.log('\n# secrets');
 {
   const env = mkEnv({ SID_HASH_KEY: undefined }); await consent(env, '5003');
+  await pick(env, '5003');
   const r = await call(env, '/api/login', { m: 'POST', uid: '5003', b: { id: 'a202300021', password: 'x' } });
   ok(r.status === 503 && r.body.error === 'not_configured', 'missing SID_HASH_KEY fails closed (503), no fallback');
   const env2 = mkEnv({ SESSION_SECRET: undefined });

@@ -85,7 +85,7 @@ export async function touchUser(env, uid, patch = {}) {
   if (env.DB) {
     // last_seen_at only moves once an hour; the row itself is still created on first use
     await env.DB.prepare('INSERT INTO users (uid, created_at, last_seen_at) VALUES (?1, ?2, ?2) ON CONFLICT(uid) DO UPDATE SET last_seen_at = ?2 WHERE users.last_seen_at IS NULL OR users.last_seen_at < ?3').bind(String(uid), now, now - TOUCH_EVERY_MS).run();
-    const cols = Object.keys(patch).filter(c => ['sid_hash', 'prefs', 'eclass_until', 'alive_at'].includes(c));
+    const cols = Object.keys(patch).filter(c => ['sid_hash', 'prefs', 'eclass_until', 'alive_at', 'university_id', 'lang'].includes(c));
     if (cols.length) await env.DB.prepare('UPDATE users SET ' + cols.map((c, i) => c + ' = ?' + (i + 2)).join(', ') + ' WHERE uid = ?1').bind(String(uid), ...cols.map(c => patch[c] == null ? null : typeof patch[c] === 'object' ? JSON.stringify(patch[c]) : patch[c])).run();
     return;
   }

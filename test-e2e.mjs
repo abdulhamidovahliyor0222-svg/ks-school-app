@@ -40,6 +40,7 @@ ok((await call('/api/me', { ia: '' })).status === 403, 'no initData -> 403');
 let r = await call('/api/me'); ok(r.status === 200 && r.body.consent === false, 'new user starts at the consent screen');
 ok((await call('/api/login', { m: 'POST', b: { id: ID, password: PW } })).status === 428, 'sign-in blocked until consent (428)');
 await call('/api/consent', { m: 'POST', b: { accept: true, version: CONSENT_VERSION } });
+await call('/api/university', { m: 'POST', b: { id: 'ks' } });
 r = await call('/api/login', { m: 'POST', b: { id: ID, password: PW, keep: true } });
 ok(r.status === 200 && /^v1\./.test(r.body.token) && r.subs < 45, 'sign-in + first scrape under 45 subrequests (' + r.subs + ')');
 const token = r.body.token;

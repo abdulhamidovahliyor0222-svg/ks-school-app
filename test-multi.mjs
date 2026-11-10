@@ -28,7 +28,15 @@ const who = h => { const m = /(?:^|;\s*)ksid=([^;]+)/.exec(h || ''); return m ? 
 globalThis.fetch = async (url, opt = {}) => {
   url = String(url); mock.fetches++;
   const headers = (opt.headers) || {};
-  if (url.includes('api.telegram.org')) { mock.notif.push(JSON.parse(opt.body || '{}')); return J({ ok: true }); }
+  if (url.includes('api.telegram.org')) {
+    let body = {};
+    const raw = opt.body;
+    if (typeof raw === 'string') { try { body = JSON.parse(raw || '{}'); } catch { body = { _unparsed: true }; } }
+    else if (raw && typeof raw.get === 'function') { body = { _form: true }; }
+    else if (raw && typeof raw === 'object') { body = raw; }
+    mock.notif.push(body);
+    return J({ ok: true, result: { file_id: 'file-test', is_animated: false } });
+  }
   mock.portalFetches++;
   if (url.endsWith('/user/login.do')) {
     const p = new URLSearchParams(opt.body || '');
@@ -87,7 +95,8 @@ const call = async (path, { m = 'GET', uid = A, token, init, b, h = {} } = {}) =
   return [r.status, await r.json().catch(() => null)];
 };
 const consent = uid => call('/api/consent', { m: 'POST', uid, b: { accept: true, version: CONSENT_VERSION } });
-const login = (uid, id, password, keep = false) => call('/api/login', { m: 'POST', uid, b: { id, password, keep } });
+const pick = uid => call('/api/university', { m: 'POST', uid, b: { id: 'ks' } });
+const login = async (uid, id, password, keep = false) => { await pick(uid); return call('/api/login', { m: 'POST', uid, b: { id, password, keep } }); };
 const feed = (uid, token) => call('/api/feed', { uid, token });
 const store = uid => new UserStore(env, uid);
 // let a test sync again inside the 30-minute window (the throttle itself is covered separately)
@@ -366,14 +375,16 @@ console.log('\n# done');
   const inv = (await call('/api/invite', { uid: INV, token: tokInv }))[1];
   ok(inv && inv.link && inv.link.includes('t.me/korean_universities_bot?start=' + inv.code) && !inv.link.includes('start=ref_') && inv.code && inv.code.length === 6, 'invite link and 6-char code issued');
   ok(inv.pretty && inv.pretty === inv.link.replace(/^https:\/\//, '') && !inv.pretty.startsWith('https://'), 'pretty link hides https');
-  ok(inv.shareText && inv.shareText.startsWith('Hey!') && inv.shareText.includes('Korean Universities') && inv.shareText.trim().endsWith(inv.pretty), 'share text leads with the pitch, pretty link last');
+  ok(inv.shareText && inv.shareText.startsWith('Korean Universities') && inv.shareText.includes('unofficial app') && inv.shareText.includes('Kyungsung') && inv.shareText.trim().endsWith(inv.pretty), 'share text leads with the pitch, pretty link last');
   ok(inv.qr && String(inv.qr).includes('<svg'), 'invite payload includes a QR svg');
   ok(inv.joined === 0 && !String(JSON.stringify(inv)).includes(REF), 'fresh invite has zero friends and no referred uid');
 
   const [hs] = await call('/tg/webhook', { m: 'POST', init: null, h: { 'x-telegram-bot-api-secret-token': 'tgsecret', 'content-type': 'application/json' }, b: { message: { chat: { id: Number(REF), type: 'private' }, from: { id: Number(REF) }, text: '/start ref_' + inv.code } } });
   ok(hs === 200, 'bot /start records the referral (status ' + hs + ')');
   const welcome = [...mock.notif].reverse().find(x => x.photo || x.caption);
+  const sticker = [...mock.notif].reverse().find(x => x.sticker);
   ok(welcome && String(welcome.photo || '').includes('/promo/share-1200x630.jpg') && /Korean Universities/.test(welcome.caption || '') && /Open app/.test(JSON.stringify(welcome.reply_markup || {})), 'new bot /start sends the promo photo welcome');
+  ok(sticker && /stickers\/waving_hand\.webp/.test(String(sticker.sticker || '')), 'new bot /start sends one branded welcome sticker');
 
   const beforeLegacy = mock.notif.length;
   const [hl] = await call('/tg/legacy', { m: 'POST', init: null, h: { 'x-telegram-bot-api-secret-token': 'tgsecret', 'content-type': 'application/json' }, b: { message: { chat: { id: 1099, type: 'private' }, from: { id: 1099 }, text: '/start ab23cd' } } });

@@ -41,7 +41,7 @@ ok(parseSportalBoard(`<a href='?mCode=MN026-031&mode=view&mgr_seq=1&board_seq=99
   ok(inviteLinks('ab23cd').pretty === 't.me/korean_universities_bot?start=ab23cd', 'pretty link has no https');
   ok(inviteLinks('ab23cd', 'ksuni_bot').link.includes('t.me/ksuni_bot?start=ab23cd'), 'invite link uses the given bot username');
   const share = inviteShareText(inviteLinks('ab23cd').link);
-  ok(share.startsWith('Hey!') && share.trim().endsWith('t.me/korean_universities_bot?start=ab23cd') && !share.includes('https://'), 'share text leads with the pitch and puts the pretty link last');
+  ok(share.startsWith('Korean Universities') && share.includes('unofficial app') && share.trim().endsWith('t.me/korean_universities_bot?start=ab23cd') && !share.includes('https://'), 'share text leads with the pitch and puts the pretty link last');
   const svg = qrSvg(inviteLinks('demo8k2p').link, { sizePx: 240, pad: 3 });
   ok(/^<svg /.test(svg) && /viewBox="0 0 (35|39) \1"/.test(svg) && /width="240"/.test(svg) && svg.length > 2000, 'invite QR svg is a crisp 240px code');
   ok(inviteLadder(2).badge === 'Campus starter' && inviteLadder(2).next.at === 3, 'milestone ladder');
