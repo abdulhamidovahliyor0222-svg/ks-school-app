@@ -11,11 +11,14 @@ const ICON = { news: 'icon_news_256.svg', scholar: 'icon_scholarships_256.svg', 
 const LABEL = { news: 'News', scholar: 'Scholarships', jobs: 'Jobs', eclass: 'E-class', portal: 'Portal' };
 const DNAME = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' };
 const VIEWS_OK = ['home', 'timetable', 'perf', 'updates', 'more', 'account'];
-const S = { data: null, me: null, acct: null, consent: null, connect: null, ppw: null, aLoading: 0, view: VIEWS_OK.includes(Q.get('tab')) ? Q.get('tab') : 'home', sub: Q.get('sub') || null, seg: {}, q: '', loading: true, err: null, sort: 'score', calSel: null, calMonth: null, celebrated: false };
+const tabAlias = Q.get('tab') === 'grades' ? 'perf' : Q.get('tab');
+const S = { data: null, me: null, acct: null, consent: null, connect: null, ppw: null, aLoading: 0, view: VIEWS_OK.includes(tabAlias) ? tabAlias : 'home', sub: Q.get('sub') || null, seg: {}, q: '', loading: true, err: null, sort: 'score', calSel: null, calMonth: null, celebrated: false, refresh: null };
 if (Q.get('seg') === 'day') S.seg.tt = 'day';
 if (Q.get('seg')) S.seg.asg = Q.get('seg') === 'day' ? undefined : Q.get('seg');
-if (['deadlines', 'calendar', 'attendance', 'settings', 'sync', 'contacts', 'compose', 'ai', 'assignments', 'assignment', 'submit', 'account'].includes(Q.get('tab'))) { S.view = 'more'; S.sub = Q.get('tab'); }
+if (['deadlines', 'calendar', 'attendance', 'settings', 'sync', 'contacts', 'compose', 'assignments', 'assignment', 'submit', 'account'].includes(Q.get('tab'))) { S.view = 'more'; S.sub = Q.get('tab'); }
+if (Q.get('tab') === 'ai') { S.view = 'more'; S.sub = null; }
 if (Q.get('tab') === 'privacy') { S.view = 'more'; S.sub = 'account'; }
+if (Q.get('tab') === 'refresh') { S.view = Q.get('from') === 'more' ? 'more' : 'home'; if (!Q.get('open')) Q.set('open', 'refresh:' + (Q.get('rs') || 'busy')); }
 
 const esc = t => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const hap = (k = 'light') => { try { const H = tg.HapticFeedback; k === 'ok' ? H.notificationOccurred('success') : k === 'error' || k === 'warning' ? H.notificationOccurred(k) : k === 'sel' ? H.selectionChanged() : H.impactOccurred(k); } catch {} };
@@ -112,13 +115,17 @@ function hero({ kick, title, sub, art, extra = '', chip = true }) {
 function banners() {
   const s = syncState(); let h = '';
   const otpLeft = s.ps.otpExpiresAt ? Date.parse(s.ps.otpExpiresAt) - Date.now() : 1;
-  if (S.data && S.data.eclass && S.data.eclass.connected === false && !['otp_needed', 'otp_expired', 'running', 'requested'].includes(s.ps.status)) h += `<div class="banner warn in"><div style="flex:1">E-class isn't connected. Tap to get the Authenticator code prompt.</div><button class="act" data-act="eclassconnect">Connect e-class</button></div>`;
-  if (s.ps.status === 'otp_expired' || (s.ps.status === 'otp_needed' && otpLeft <= 0)) h += `<div class="banner warn in"><div style="flex:1">The e-class code request expired.${S.data && S.data.sync && S.data.sync.due === false ? ' A new one is possible after ' + new Date(Date.parse(s.ps.nextAllowedAt || 0)).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }) + ' KST.' : ''}</div><button class="act" data-act="eclassconnect">Request new code</button></div>`;
-  else if (s.ps.status === 'otp_needed') h += `<div class="banner warn in">${I.alarm.replace('<svg', '<svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"')}<div style="flex:1"><div>${/one more code/i.test(s.ps.message || '') ? '<b>Code accepted.</b> E-class asks for one more code. Wait for the next code, then enter it.' : 'E-class needs your Google Authenticator code.'} <span id="otpcd" data-exp="${esc(s.ps.otpExpiresAt || '')}"></span></div><div style="display:flex;gap:8px;margin-top:8px"><input id="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code" aria-label="E-class code" style="flex:1;min-width:0;padding:10px 12px;border-radius:12px;border:1px solid rgba(255,181,71,.4);background:rgba(0,0,0,.15);color:inherit;font:700 16px/20px Inter,system-ui,sans-serif;letter-spacing:4px"><button class="act" data-act="otp">Verify</button></div></div></div>`;
-  const errB = (title, msg, act) => `<div class="banner err in">${I.warn.replace('<svg', '<svg class="bi"')}<div class="bt"><b>${title}</b>${msg ? `<span class="clamp2">${esc(msg)}</span>` : ''}</div>${act || ''}</div>`;
-  if (s.ps.status === 'error') h += errB('Last sync failed', s.ps.message, '<button class="act red" data-act="sync">Retry</button>');
-  if (S.err) h += errB("Couldn't refresh", S.err + ' · showing saved data', '<button class="act red" data-act="refresh">Retry</button>');
-  return h ? `<div class="wrap gap8" style="margin-top:16px">${h}</div>` : '';
+  const ec = (S.data && S.data.eclass) || {};
+  if (S.data && ec.connected === false && !['otp_needed', 'otp_expired', 'running', 'requested'].includes(s.ps.status)) {
+    const expired = !!ec.expired;
+    h += `<div class="banner warning in"><span class="ic">${ICO.warn}</span><div class="bt2"><b>${expired ? 'Reconnect e-class' : 'Connect e-class'}</b><span>${expired ? 'Your e-class session ended. Connect again to keep assignments up to date.' : 'Connect once to get assignments, course notices and files in English.'}</span></div><button class="act" data-act="eclassconnect">Connect</button></div>`;
+  }
+  if (s.ps.status === 'otp_expired' || (s.ps.status === 'otp_needed' && otpLeft <= 0)) h += `<div class="banner warning in"><span class="ic">${ICO.warn}</span><div class="bt2"><b>Code request expired</b><span>${S.data && S.data.sync && S.data.sync.due === false ? 'A new one is possible after ' + new Date(Date.parse(s.ps.nextAllowedAt || 0)).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }) + ' KST.' : 'Ask for a new Authenticator code request.'}</span></div><button class="act" data-act="eclassconnect">Request new code</button></div>`;
+  else if (s.ps.status === 'otp_needed') h += `<div class="banner warning in"><span class="ic">${ICO.warn}</span><div class="bt2"><b>${/one more code/i.test(s.ps.message || '') ? 'Code accepted' : 'E-class needs a code'}</b><span>${/one more code/i.test(s.ps.message || '') ? 'E-class asks for one more code. Wait for the next code, then enter it.' : 'Type the 6-digit Google Authenticator code for Kyungsung e-class.'} <span id="otpcd" data-exp="${esc(s.ps.otpExpiresAt || '')}"></span></span><div style="display:flex;gap:8px;margin-top:8px"><input id="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code" aria-label="E-class code" style="flex:1;min-width:0;padding:10px 12px;border-radius:12px;border:1.5px solid var(--color-line);background:var(--color-surface);color:inherit;font:700 16px/20px var(--font-sans);letter-spacing:4px"><button class="act" data-act="otp">Verify</button></div></div></div>`;
+  const errB = (title, msg, act) => `<div class="banner danger in"><span class="ic">${ICO.warn}</span><div class="bt2"><b>${title}</b>${msg ? `<span class="clamp2">${esc(msg)}</span>` : ''}</div>${act || ''}</div>`;
+  if (s.ps.status === 'error') h += errB('Last sync failed', s.ps.message, '<button class="act" data-act="refreshdata">Retry</button>');
+  if (S.err) h += errB("Couldn't refresh", S.err + ' · showing saved data', '<button class="act" data-act="refreshdata">Retry</button>');
+  return h;
 }
 function classRow(c, i, live) {
   const col = D().C.color(c.name); const n = D().now;
@@ -136,48 +143,113 @@ function noteRow(it, i) {
 
 // ---------- views ----------
 const greet = () => { const h = Math.floor(D().now.mins / 60); return h < 5 ? 'Up late' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; };
+function weekOfTerm(now = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now);
+  const y = +parts.find(x => x.type === 'year').value, m = +parts.find(x => x.type === 'month').value, d = +parts.find(x => x.type === 'day').value;
+  const cur = Date.UTC(y, m - 1, d);
+  const start = m >= 8 ? Date.UTC(y, 7, 31) : Date.UTC(y, 2, 2);
+  const week = Math.max(1, Math.min(16, Math.floor((cur - start) / 6048e5) + 1));
+  return { week, total: 15, label: m >= 8 ? 'Fall' : 'Spring' };
+}
+
+function dayNum(dk) {
+  const map = { mon: 0, tue: 1, wed: 2, thu: 3, fri: 4, sat: 5, sun: 6 };
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short' }).formatToParts(new Date());
+  const y = +parts.find(x => x.type === 'year').value, m = +parts.find(x => x.type === 'month').value, d = +parts.find(x => x.type === 'day').value;
+  const wd = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 }[parts.find(x => x.type === 'weekday').value] ?? 0;
+  const cur = new Date(Date.UTC(y, m - 1, d));
+  cur.setUTCDate(cur.getUTCDate() + ((map[dk] ?? 0) - wd));
+  return cur.getUTCDate();
+}
+const HOME_ILLO = `<svg class="illo" width="120" height="96" viewBox="0 0 200 160" fill="none" aria-hidden="true"><circle cx="150" cy="40" r="40" fill="#fff" opacity=".12"/><rect x="58" y="58" width="96" height="70" rx="14" fill="#fff"/><rect x="58" y="58" width="96" height="20" rx="10" fill="var(--color-accent-mint)"/><rect x="58" y="68" width="96" height="10" fill="var(--color-accent-mint)"/><rect x="70" y="88" width="22" height="12" rx="3" fill="var(--color-brand-violet)"/><rect x="96" y="88" width="22" height="12" rx="3" fill="var(--color-brand-tint)"/><rect x="122" y="88" width="22" height="12" rx="3" fill="var(--color-brand-pink)"/><rect x="70" y="106" width="22" height="12" rx="3" fill="var(--color-brand-tint)"/><rect x="96" y="106" width="22" height="12" rx="3" fill="var(--color-warning)"/><path d="M30 120 60 30l30 90Z" fill="var(--color-warning)"/><circle cx="60" cy="58" r="9" fill="var(--color-bg)" opacity=".2"/><circle cx="168" cy="118" r="14" fill="var(--color-brand-pink)"/></svg>`;
+const ICO = {
+  doc: '<svg viewBox="0 0 24 24"><path d="M14 3H6.5A2.5 2.5 0 0 0 4 5.5v13A2.5 2.5 0 0 0 6.5 21h11a2.5 2.5 0 0 0 2.5-2.5V9Z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg>',
+  book: '<svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5Z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/></svg>',
+  bell: '<svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15Z"/><path d="M10 21h4"/></svg>',
+  cal: '<svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
+  user: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>',
+  link: '<svg viewBox="0 0 24 24"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/></svg>',
+  refresh: '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.8L4 8"/><path d="M4 3.5V8h4.5"/><path d="M4 13a8 8 0 0 0 14.3 4.8L20 16"/><path d="M20 20.5V16h-4.5"/></svg>',
+  gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
+  mail: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m3.5 7 8.5 6 8.5-6"/></svg>',
+  flag: '<svg viewBox="0 0 24 24"><path d="M5 4v16M5 4h14l-3 5 3 5H5"/></svg>',
+  grades: '<svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/></svg>',
+  chev: '<svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg>',
+  warn: '<svg viewBox="0 0 24 24"><path d="M12 3.5 2.5 20h19Z"/><path d="M12 10v4.5M12 17.5v.1"/></svg>',
+};
+const tileIcon = (name, tint) => `<span class="tile ${tint}"><span class="ic">${ICO[name] || ICO.doc}</span></span>`;
+function dueBadge(it) {
+  const l = it && it.l; if (!l) return ['tint-info', ''];
+  if (l.ms < 0) return ['tint-danger', 'Overdue'];
+  if (l.ms < 864e5) return ['tint-danger', l.ms < 12 * 36e5 ? (l.txt || 'Today') : '1 day'];
+  const days = Math.ceil(l.ms / 864e5);
+  return [days <= 3 ? 'tint-warning' : 'tint-info', days === 1 ? '1 day' : days + ' days'];
+}
+function pageHead({ title, sub, back, extra = '', refresh = true }) {
+  const backBtn = back ? `<button type="button" class="ph-back" data-act="navback" aria-label="Back">‹</button>` : '';
+  const spin = (S.loading || (S.refresh && S.refresh.busy)) ? ' spinning' : '';
+  const ref = refresh ? `<button class="iconbtn${spin}" data-act="refreshdata" aria-label="Refresh my data">${I.refresh}</button>` : '<span style="width:44px"></span>';
+  return `<header class="pagehead"><div class="ph-in">${backBtn}<div class="ph-titles"><h1>${title}</h1>${sub ? `<p>${sub}</p>` : ''}</div>${ref}</div>${extra}</header>`;
+}
 const VIEWS = {
   home() {
     const d = D(); const name = (S.data && S.data.me && S.data.me.first_name) || 'there';
-    const today = d.tt.filter(c => c.dk === d.now.day); const nx = d.next;
-    const dateStr = new Date().toLocaleDateString('en-GB', { timeZone: 'Asia/Seoul', weekday: 'long', day: 'numeric', month: 'long' });
-    const due7 = d.dl.filter(x => x.l.ms > 0 && x.l.ms < 7 * 864e5).length;
-    let nextCard = '';
-    if (S.loading && !S.data) nextCard = `<div class="next"><div class="sk" style="height:56px;flex:1;background-color:rgba(255,255,255,.1)"></div></div>`;
-    else if (nx) {
-      const cd = nx.live ? Math.max(0, nx.e - d.now.mins) : nx.inMin; const big = cd >= 1440 ? Math.floor(cd / 1440) : cd >= 120 ? Math.floor(cd / 60) : cd; const unit = cd >= 1440 ? (big === 1 ? 'day' : 'days') : cd >= 120 ? 'hours' : 'min';
-      const prog = nx.live && nx.e ? (d.now.mins - nx.s) / (nx.e - nx.s) * 100 : null;
-      nextCard = `<button class="next" data-cls="${esc(nx.id)}" style="width:100%;text-align:left;color:#fff"><div class="l"><div class="k">${nx.live ? '● In class now' : nx.off === 0 ? 'Next class' : 'Next · ' + DNAME[nx.dk]}</div><div class="n">${esc(nx.name)}</div><div class="m">${fmtMin(nx.s)}–${fmtMin(nx.e)} · ${nx.room ? 'Room ' + esc(nx.room) : 'Room TBA'}</div>${prog != null ? `<div class="bar"><i style="width:${prog}%"></i></div>` : ''}</div><div class="cd"><b>${big}</b><small>${nx.live ? unit + ' left' : unit}</small></div></button>`;
-    }
-    const sub = `${esc(dateStr)} · ${today.length} class${today.length === 1 ? '' : 'es'} today${due7 ? ` · ${due7} due this week` : ''}`;
+    const nx = d.next; const wk = weekOfTerm();
+    const dateStr = new Date().toLocaleDateString('en-GB', { timeZone: 'Asia/Seoul', weekday: 'short', day: 'numeric', month: 'short' });
+    const due7 = d.dl.filter(x => x.l.ms > 0 && x.l.ms < 7 * 864e5);
     const P = d.perf;
-    const stats = `<div class="wrap"><div class="stats">
-      <button class="glass stat in" data-go="perf">${ring(P.gpa != null ? P.gpa / 4.5 * 100 : P.avg, 32, 4, 'var(--mint)', '')}<div><div class="v">${P.gpa != null ? P.gpa.toFixed(2) : pct(P.avg)}</div><div class="lb">${P.gpa != null ? 'GPA' : 'Average'}</div></div></button>
-      <button class="glass stat in" style="animation-delay:60ms" data-go="more:attendance">${ring(P.attAvg, 32, 4, 'var(--blue)', '')}<div><div class="v">${pct(P.attAvg)}</div><div class="lb">Attendance</div></div></button>
-      <button class="glass stat in" style="animation-delay:120ms" data-go="more:assignments">${ring(P.totalAsg ? P.done / P.totalAsg * 100 : null, 32, 4, 'var(--pink)', '')}<div><div class="v">${P.done}/${P.totalAsg}</div><div class="lb">Submitted</div></div></button>
-    </div><button class="glass tile in" data-go="more:ai" style="--a:#FF7A59;--b:#FF5FA2;width:100%;min-height:0;flex-direction:row;align-items:center;margin-top:12px"><span class="ti">${I.mail}</span><div><b>Ask E-class AI</b><br><small>${(S.data && S.data.eclass && S.data.eclass.connected) ? 'Your study assistant' : 'Connect e-class first'}</small></div></button></div>`;
-    const loading = S.loading && !S.data;
-    const upcoming = d.dl.filter(x => x.l.ms > -864e5).slice(0, 4);
-    const nn = notices().slice(0, 4);
-    return hero({ kick: greet() + ',', title: esc(name) + ' <span style="display:inline-block;animation:bob 3s infinite">👋</span>', sub, art: 'icon_eclass_256.svg', extra: nextCard }) + stats + banners() +
-      `<div class="wrap"><section class="sec">${secH("Today's classes", today.length || null, ['timetable', 'Timetable'])}${loading ? `<div class="gap8">${skel(3)}</div>` : today.length ? `<div class="glass rows tl">${today.map((c, i) => classRow(c, i, nx && nx.live && nx.id === c.id)).join('')}</div>` : `<div class="glass caught"><span class="em">🌤️</span><div><b>No classes today</b><p>${nx ? 'Next: ' + esc(nx.name) + ' on ' + DNAME[nx.dk] + ' at ' + fmtMin(nx.s) : 'Sync your portal to load your timetable.'}</p></div></div>`}</section>
-      <section class="sec">${secH('Upcoming deadlines', d.dl.length || null, ['more:assignments', 'All assignments'])}${loading ? `<div class="gap8">${skel(2)}</div>` : upcoming.length ? `<div class="glass rows">${upcoming.map(dlRow).join('')}</div>` : `<div class="glass caught" data-confetti="1"><span class="em">🎉</span><div><b>You're all caught up</b><p>No open assignments. Enjoy it!</p></div></div>`}</section>
-      <section class="sec">${secH('New notices', null, ['updates', 'See all'])}${loading ? `<div class="gap8">${skel(3)}</div>` : nn.length ? `<div class="glass rows">${nn.map(noteRow).join('')}</div>` : emptyBox('Nothing new', 'Notices from e-class, the portal and campus boards land here.')}</section></div>`;
+    const spin = (S.loading || (S.refresh && S.refresh.busy)) ? ' spinning' : '';
+    let nextCard = '';
+    if (S.loading && !S.data) nextCard = `<div class="next"><div class="sk" style="height:56px;flex:1;background-color:color-mix(in srgb,var(--color-on-brand) 14%,transparent)"></div></div>`;
+    else if (nx) {
+      const cd = nx.live ? Math.max(0, nx.e - d.now.mins) : nx.inMin;
+      const when = nx.live ? 'In class now' : (cd < 120 ? 'in ' + Math.max(1, Math.round(cd)) + ' min' : (nx.off === 0 ? 'today' : DNAME[nx.dk]));
+      nextCard = `<button class="next" data-cls="${esc(nx.id)}" style="width:calc(100% - 40px);text-align:left;color:var(--color-on-brand)"><div class="l"><div class="k" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span>Next class · ${esc(when)}</span>${nx.room ? `<span class="room">Room ${esc(nx.room)}</span>` : ''}</div><div class="n">${esc(nx.name)}</div><div class="m">${fmtMin(nx.s)} – ${fmtMin(nx.e)}${nx.professor ? ' · ' + esc(nx.professor) : ''}</div></div></button>`;
+    }
+    const hero = `<header class="home-hero"><span class="blob b1"></span><span class="blob b2"></span>
+      <button class="iconbtn${spin}" data-act="refreshdata" aria-label="Refresh my data" style="position:absolute;top:calc(10px + var(--tg-safe-top,0px));right:16px;z-index:2">${I.refresh}</button>
+      <div class="hero-in"><div class="col g1"><span class="kicker">${esc(greet())},</span><h1>${esc(name)} 👋</h1><p class="sub">${esc(dateStr)} · Week ${wk.week} of ${wk.total}</p></div>${HOME_ILLO}</div>${nextCard}</header>`;
+    const gpa = P.gpa != null ? P.gpa.toFixed(2) : (P.avg != null ? pct(P.avg) : '—');
+    const att = pct(P.attAvg);
+    const stats = `<div class="statrow">
+      <button class="statc" data-go="perf"><span class="sm">GPA</span><span class="h3 gpa">${esc(gpa)}</span></button>
+      <button class="statc" data-go="more:attendance"><span class="sm">Attendance</span><span class="h3 att">${esc(att === '—' ? '—' : att)}</span></button>
+      <button class="statc" data-go="more:assignments"><span class="sm">Due this week</span><span class="h3 due">${due7.length}</span></button>
+    </div>`;
+    const upcoming = d.dl.filter(x => x.l.ms > -864e5).slice(0, 3);
+    const dueCard = `<div class="card tight"><div class="card-h"><span class="title">Due soon</span><button class="link" data-go="more:assignments">See all</button></div>
+      ${S.loading && !S.data ? `<div class="wrap" style="padding:8px 16px 16px">${skel(2, 56)}</div>` : upcoming.length ? upcoming.map(it => { const [tint, tx] = dueBadge(it); return `<button class="lrow" ${it.type === 'assignment' ? 'data-asg' : 'data-id'}="${esc(it.tab)}::${esc(it.id)}">${tileIcon('doc', tint)}<div class="main"><div class="t">${esc(it.title)}</div><div class="s">${esc(it.course || LABEL[it.tab] || '')} · ${esc(fmtDue(it.l.d))}</div></div><span class="badge ${tint}">${esc(tx)}</span></button>`; }).join('') : `<div class="empty-card"><div class="h3">Nothing due. Nice!</div><p>New assignments show up here after you connect e-class and refresh.</p></div>`}</div>`;
+    const nn = notices().filter(isNew).slice(0, 3);
+    const allN = nn.length ? nn : notices().slice(0, 3);
+    const newCard = `<div class="card tight"><div class="card-h"><span class="title">New for you</span>${nn.length ? `<span class="badge tint-brand">${nn.length} new</span>` : `<button class="link" data-go="updates">See all</button>`}</div>
+      ${S.loading && !S.data ? `<div class="wrap" style="padding:8px 16px 16px">${skel(2, 56)}</div>` : allN.length ? allN.map(it => `<button class="lrow" data-id="${esc(it.tab)}::${esc(it.id)}">${tileIcon('bell', 'tint-info')}<div class="main"><div class="t">${esc(it.title)}</div><div class="s">${esc([it.course || it.label || LABEL[it.tab], it.tr ? 'Translated from Korean' : '', shortDate(it.date)].filter(Boolean).join(' · '))}</div></div><span class="ic chev">${ICO.chev}</span></button>`).join('') : `<div class="empty-card"><p>Notices from the portal and e-class land here.</p></div>`}</div>`;
+    return hero + stats + banners() + `<div class="stack">${dueCard}${newCard}<button class="btn ghost full" data-act="refreshdata" style="color:var(--color-brand-text)">Refresh my data</button></div>`;
   },
 
   timetable() {
-    const d = D(); const mode = S.seg.tt || 'week';
+    const d = D(); if (!S.seg.tt) S.seg.tt = 'day'; const mode = S.seg.tt || 'day';
     const days = ['mon', 'tue', 'wed', 'thu', 'fri'].concat(d.tt.some(c => c.dk === 'sat') ? ['sat'] : []).concat(d.tt.some(c => c.dk === 'sun') ? ['sun'] : []);
     if (!S.ttDay) S.ttDay = days.includes(d.now.day) ? d.now.day : days[0];
     const credits = d.perf.rows.reduce((a, r) => a + (r.credits || 0), 0);
-    const h = hero({ kick: 'Semester timetable', title: 'Timetable', sub: `${d.C.list.length ? new Set(d.tt.map(c => L.norm(c.name))).size : 0} courses · ${d.tt.length} sessions a week${credits ? ' · ' + credits + ' credits' : ''}`, art: 'icon_portal_256.svg', extra: `<div style="margin-top:16px">${seg('tt', [['week', 'Week'], ['day', 'Day']])}</div>` });
-    if (S.loading && !S.data) return h + `<div class="wrap sec">${skel(1, 420)}</div>`;
-    if (!d.tt.length) return h + `<div class="wrap sec">${emptyBox('No timetable yet', 'Your timetable appears after the first portal sync. Tap the sync chip above.')}</div>`;
+    const h = pageHead({ title: 'Timetable', sub: `${d.C.list.length ? new Set(d.tt.map(c => L.norm(c.name))).size : 0} courses · ${d.tt.length} sessions a week${credits ? ' · ' + credits + ' credits' : ''}`, extra: `<div style="margin-top:12px">${seg('tt', [['day', 'Day'], ['week', 'Week']])}</div>` });
+    if (S.loading && !S.data) return h + `<div class="stack">${skel(1, 420)}</div>`;
+    if (!d.tt.length) return h + `<div class="stack"><div class="card empty-card"><div class="h3">No timetable yet</div><p>Your timetable appears after you sign in and tap Refresh my data.</p><button class="btn btn-primary" data-act="refreshdata">Refresh my data</button></div></div>`;
     if (mode === 'day') {
-      const counts = Object.fromEntries(days.map(k => [k, d.tt.filter(c => c.dk === k).length]));
-      const list = d.tt.filter(c => c.dk === S.ttDay); const nx = d.next;
-      return h + `<div class="wrap"><section class="sec"><div class="days">${days.map(k => `<button data-day="${k}" class="${k === S.ttDay ? 'on' : ''} ${k === d.now.day ? 'today' : ''}">${DNAME[k]}<b>${counts[k]}</b><i style="opacity:${counts[k] ? 1 : 0}"></i></button>`).join('')}</div></section>
-      <section class="sec">${secH(S.ttDay === d.now.day ? 'Today' : DNAME[S.ttDay], list.length)}${list.length ? `<div class="glass rows tl">${list.map((c, i) => classRow(c, i, nx && nx.live && nx.id === c.id)).join('')}</div>` : `<div class="glass caught"><span class="em">🛋️</span><div><b>Free day</b><p>No classes on ${DNAME[S.ttDay]}.</p></div></div>`}</section></div>`;
+      const list = d.tt.filter(c => c.dk === S.ttDay).slice().sort((a, b) => (a.s ?? 0) - (b.s ?? 0)); const nx = d.next;
+      const nowK = new Date().toLocaleDateString('en-GB', { timeZone: 'Asia/Seoul', month: 'long' });
+      const head = pageHead({ title: nowK, sub: 'Fall term timetable', extra: `<div class="daystrip" style="margin-top:12px">${days.map(k => { const dt = /* label is weekday name; number from today offset */ ''; return `<button data-day="${k}" class="${k === S.ttDay ? 'on' : ''}"><span>${DNAME[k]}</span><b>${dayNum(k)}</b></button>`; }).join('')}</div><div style="margin-top:12px">${seg('tt', [['day', 'Day'], ['week', 'Week']])}</div>` });
+      let rows = '';
+      for (let i = 0; i < list.length; i++) {
+        const c = list[i], next = list[i + 1];
+        const live = nx && nx.live && nx.id === c.id;
+        rows += `<button class="tt-row" data-cls="${esc(c.id)}" style="width:100%;background:none;padding:0;margin-top:10px"><div class="tt-time"><b>${fmtMin(c.s) || esc(c.start || '')}</b><span>${fmtMin(c.e) || esc(c.end || '')}</span></div><div class="tt-card${live ? ' now' : ''}" style="--c:${d.C.color(c.name)}"><div class="row-x between"><span class="nm">${esc(c.name)}</span>${live ? '<span class="badge tint-mint">Now</span>' : ''}</div><span class="md">${esc([c.room && 'Room ' + c.room, c.professor].filter(Boolean).join(' · ') || 'Room TBA')}</span></div></button>`;
+        if (next && c.e != null && next.s != null && next.s - c.e >= 60) {
+          const gap = next.s - c.e; const hh = Math.floor(gap / 60), mm = gap % 60;
+          rows += `<div class="lunch">Break · ${hh ? hh + ' h ' : ''}${mm ? mm + ' min' : ''}</div>`;
+        }
+      }
+      const empty = `<div class="card empty-card"><div class="h3">Free day</div><p>No classes on ${DNAME[S.ttDay]}.</p></div>`;
+      return head + `<div class="stack">${S.loading && !S.data ? skel(4, 80) : (list.length ? rows : empty)}</div>`;
     }
     const st = Math.floor(Math.min(...d.tt.map(c => c.s ?? 540)) / 60), en = Math.ceil(Math.max(...d.tt.map(c => c.e ?? (c.s ?? 540) + 75)) / 60);
     const PX = 52, H = (en - st) * PX + 8, y = m => (m / 60 - st) * PX + 8;
@@ -193,64 +265,73 @@ const VIEWS = {
   },
 
   perf() {
-    const P = D().perf; const mode = S.seg.pv || 'cards';
-    const kp = (v, l) => `<div class="kpi"><b>${v}</b><small>${l}</small></div>`;
-    const useG = P.avg == null && P.gpa != null;
-    const extra = `<div class="sum">${ring(useG ? P.gpa / 4.5 * 100 : P.avg, 104, 10, 'url(#rg)', `<div style="text-align:center"><div class="rbig">${useG ? P.gpa.toFixed(2) : P.avg == null ? '—' : Math.round(P.avg)}</div><div class="rlab">${useG ? 'CUM. GPA' : 'AVERAGE'}</div></div>`).replace('<svg ', '<svg ').replace('</svg>', '<defs><linearGradient id="rg" x1="0" x2="1"><stop offset="0" stop-color="#3DF5C4"/><stop offset="1" stop-color="#4C8DFF"/></linearGradient></defs></svg>')}
-      <div class="kp">${kp(P.gpaHist && P.gpaHist.length ? P.gpaHist.at(-1).gpa.toFixed(2) : P.gpa != null ? P.gpa.toFixed(2) : '—', P.gpaHist && P.gpaHist.length ? 'Last term GPA' : 'GPA / 4.5')}${kp(pct(P.attAvg), 'Attendance')}${kp(P.done + '/' + P.totalAsg, 'Submitted')}${kp(P.atRisk.length, 'At risk')}</div></div>`;
-    const h = hero({ kick: 'This semester', title: 'Performance', sub: `${P.rows.length} current course${P.rows.length === 1 ? '' : 's'}${P.term ? ' · ' + P.term.replace('-', ' term ') : ''}${P.earned ? ' · ' + P.earned + ' credits earned' : ''}`, extra });
-    if (S.loading && !S.data) return h + `<div class="wrap sec gap12">${skel(3, 150)}</div>`;
-    if (!P.rows.length) return h + `<div class="wrap sec">${emptyBox('No scores yet', 'Grades, attendance and assignments show up here after your first sync.')}</div>`;
+    const P = D().perf;
+    const term = P.term ? P.term.replace('-', ' · ') : (weekOfTerm().label + ' ' + new Date().toLocaleDateString('en-GB', { timeZone: 'Asia/Seoul', year: 'numeric' }));
+    const gpa = P.gpa != null ? P.gpa.toFixed(2) : '—';
+    const credits = P.rows.reduce((a, r) => a + (r.credits || 0), 0) || P.earned || 0;
+    const head = pageHead({ title: 'Grades', sub: term });
+    if (S.loading && !S.data) return head + `<div class="stack">${skel(3, 150)}</div>`;
+    if (!P.rows.length) return head + `<div class="stack"><div class="card empty-card"><div class="h3">No grades yet</div><p>Grades show up here after you sign in and refresh your data.</p><button class="btn full" data-act="refreshdata">Refresh my data</button></div></div>`;
+    const hero = `<div class="gpa-hero"><span class="kicker">Semester GPA</span><div class="row-x between" style="align-items:flex-end"><span class="big">${esc(gpa)}${P.gpa != null ? '<small> / 4.5</small>' : ''}</span>${P.gpaHist && P.gpaHist.length >= 2 ? `<span class="badge" style="background:var(--color-on-brand);color:var(--color-success)">${(P.gpaHist.at(-1).gpa - P.gpaHist.at(-2).gpa) >= 0 ? '▲' : '▼'} ${Math.abs(P.gpaHist.at(-1).gpa - P.gpaHist.at(-2).gpa).toFixed(2)}</span>` : ''}</div><div class="meta"><span>${credits} credits</span>${P.cumGpa != null ? `<span>Cumulative ${P.cumGpa.toFixed(2)}</span>` : ''}<span>${P.rows.length} courses</span></div></div>`;
+    const letter = r => (r.total && r.total.label) || (r.pct != null ? String(Math.round(r.pct)) : '—');
+    const tintFor = r => { const p = r.pct; if (p == null) return 'tint-brand'; if (p >= 90) return 'tint-success'; if (p >= 80) return 'tint-info'; if (p >= 70) return 'tint-warning'; return 'tint-danger'; };
+    const rows = P.rows.slice().sort(sorter(S.sort));
+    const list = `<div class="card tight"><div class="card-h"><span class="title">Courses</span><span class="sm">Updated ${esc(ago((S.data && S.data.state.privateSync || {}).lastSynced))}</span></div>
+      ${rows.map(r => `<button class="lrow" data-course="${esc(r.key)}">${tileIcon('grades', tintFor(r))}<div class="main"><div class="t">${esc(r.name)}</div><div class="s">${esc([r.credits ? r.credits + ' cr' : '', r.total && r.total.raw ? r.total.raw : (r.pct != null ? Math.round(r.pct) + '/100' : '')].filter(Boolean).join(' · ') || 'Course')}</div></div><span class="h3" style="color:var(--color-brand-text)">${esc(letter(r))}</span></button>`).join('')}</div>`;
     const flags = [];
     if (P.best) flags.push(`<button class="flag g" data-course="${esc(P.best.key)}">▲ Best · ${esc(P.best.name)} ${Math.round(P.best.pct)}</button>`);
     if (P.weakest && P.weakest !== P.best) flags.push(`<button class="flag b" data-course="${esc(P.weakest.key)}">▼ Weakest · ${esc(P.weakest.name)} ${Math.round(P.weakest.pct)}</button>`);
     P.atRisk.forEach(r => flags.push(`<button class="flag r" data-course="${esc(r.key)}">⚠ ${esc(r.name)} · ${esc(r.risk.join(', '))}</button>`));
-    const rows = P.rows.slice().sort(sorter(S.sort));
-    const sortSel = `<select class="sort" id="sortSel" aria-label="Sort">${[['score', 'Score'], ['att', 'Attendance'], ['missing', 'Missing'], ['name', 'Name']].map(([v, l]) => `<option value="${v}" ${S.sort === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
-    let body;
-    if (mode === 'table') {
-      const th = (k, l) => `<th data-sort="${k}" class="${S.sort === k ? 'on' : ''}">${l}${S.sort === k ? ' ↓' : ''}</th>`;
-      body = `<div class="glass in" style="overflow-x:auto"><table class="tbl"><thead><tr>${th('name', 'Course')}${th('score', 'Score')}${th('att', 'Att.')}${th('done', 'Done')}${th('missing', 'Miss')}</tr></thead><tbody>${rows.map(r => `<tr data-course="${esc(r.key)}"><td><span class="dotc" style="background:${r.color}"></span>${esc(r.name)}</td><td style="color:${r.color};font-weight:800">${r.total ? esc(r.total.label) : r.pct != null ? Math.round(r.pct) : '<span class="na">—</span>'}</td><td>${pct(r.attPct)}</td><td>${r.done}/${r.asg.length}</td><td style="${r.missing.length ? 'color:var(--red);font-weight:700' : ''}">${r.missing.length}</td></tr>`).join('')}</tbody></table></div>`;
-    } else {
-      body = `<div class="gap12">${rows.map((r, i) => `<div role="button" tabindex="0" class="glass pc in" style="--c:${r.color};animation-delay:${i * 50}ms" data-course="${esc(r.key)}">
-        <div class="h"><div class="nm">${esc(r.name)}<small>${esc([r.professor, r.credits ? r.credits + ' credits' : '', r.grades.length ? r.grades.length + ' scored items' : ''].filter(Boolean).join(' · ') || 'Course')}</small></div><div class="tot">${r.total || r.pct != null ? `<b>${r.total ? esc(r.total.label) : Math.round(r.pct)}</b><small>${r.total ? 'Course grade' : 'Item average'}</small>` : '<span class="ng">Not graded yet</span>'}</div></div>
-        <div class="m">${ring(r.attPct, 52, 5, r.color, r.attPct == null ? null : Math.round(r.attPct) + '<small>%</small>')}<div class="mi"><div class="lb">Assignments</div><div class="vv">${r.done}/${r.asg.length} submitted</div><div class="meter"><i style="width:${r.asg.length ? r.done / r.asg.length * 100 : 0}%"></i></div></div>${spark(r.trend, r.color)}</div>
-        ${r.grades.length || r.risk.length ? `<div class="chips">${r.risk.map(x => `<span class="mini r">⚠ ${esc(x)}</span>`).join('')}${r.grades.slice(0, 4).map(g => `<span class="mini">${esc(g.title)} · <b>${esc(g.score)}</b></span>`).join('')}${r.grades.length > 4 ? `<span class="mini">+${r.grades.length - 4}</span>` : ''}</div>` : ''}
-        <div class="acts"><button class="act" data-mail="${esc(r.name)}">${I.mail}Email professor</button></div>
-      </div>`).join('')}</div>`;
-    }
-    return h + `<div class="wrap">${flags.length ? `<section class="sec"><div class="flags">${flags.join('')}</div></section>` : ''}<section class="sec"><div class="toolbar">${seg('pv', [['cards', 'Cards'], ['table', 'Table']])}${sortSel}</div></section><section class="sec" style="margin-top:12px">${body}</section>${history(P)}</div>`;
+    return head + `<div class="stack">${hero}${flags.length ? `<div class="flags">${flags.join('')}</div>` : ''}${list}${history(P)}</div>`;
   },
 
   updates() {
     const t = S.seg.up || 'all'; const a = all();
-    const src = { all: notices(), eclass: a.eclass.filter(i => i.type !== 'timetable'), portal: a.portal.filter(i => !['timetable'].includes(i.type)), news: a.news, scholar: a.scholar, jobs: a.jobs }[t] || [];
+    const src = { all: notices(), eclass: a.eclass.filter(i => i.type !== 'timetable'), portal: a.portal.filter(i => !['timetable'].includes(i.type)), campus: [...a.news, ...a.scholar, ...a.jobs], news: a.news, scholar: a.scholar, jobs: a.jobs }[t] || [];
     const q = S.q.toLowerCase(); const items = src.filter(it => !q || (it.title + ' ' + (it.course || '') + ' ' + (it.label || '')).toLowerCase().includes(q));
     const newN = notices().filter(isNew).length;
-    const h = hero({ kick: 'Everything in one feed', title: 'Updates', sub: `${newN} new in the last 48 hours · boards checked ${ago(S.data && S.data.state.lastCheck)}`, art: 'icon_news_256.svg', extra: `<div style="margin-top:16px">${seg('up', [['all', 'All'], ['eclass', 'E-class'], ['portal', 'Portal'], ['news', 'News'], ['scholar', 'Scholarships'], ['jobs', 'Jobs']])}</div>` });
-    return h + `<div class="wrap"><section class="sec"><label class="search">${I.search}<input id="q" type="search" placeholder="Search titles, courses…" value="${esc(S.q)}" aria-label="Search"></label></section>
-      <section class="sec" style="margin-top:12px">${S.loading && !S.data ? `<div class="gap8">${skel(6)}</div>` : items.length ? `<div class="glass rows">${items.slice(0, 80).map(noteRow).join('')}</div>` : emptyBox(q ? 'No matches' : 'Nothing here yet', q ? 'Try a different word.' : 'New posts appear here automatically.')}</section></div>`;
+    const ec = (S.data && S.data.eclass) || {};
+    const head = pageHead({ title: 'Updates', sub: 'Notices from portal & e-class', extra: `<div class="chips-row" style="margin-top:12px" data-seg="up">${[['all', 'All'], ['portal', 'Portal'], ['eclass', 'E-class'], ['campus', 'Campus']].map(([k, l]) => `<button class="chip ${t === k ? 'on' : ''}" data-v="${k}">${l}</button>`).join('')}</div><label class="search" style="margin-top:12px">${I.search}<input id="q" type="search" placeholder="Search titles, courses…" value="${esc(S.q)}" aria-label="Search"></label>` });
+    let body;
+    if (t === 'eclass' && S.data && ec.connected === false) {
+      body = `<div class="card empty-card"><div class="h3">E-class isn't connected</div><p>Connect once to get course notices and assignments here, in English.</p><button class="btn full" data-act="eclassconnect">Connect e-class</button></div>`;
+    } else if (S.loading && !S.data) body = skel(6);
+    else if (!items.length) body = `<div class="card empty-card"><div class="h3">${q ? 'No matches' : 'Nothing here yet'}</div><p>${q ? 'Try a different word.' : 'New posts appear here automatically.'}</p></div>`;
+    else body = `<div class="card tight">${items.slice(0, 80).map(it => `<button class="lrow" data-id="${esc(it.tab)}::${esc(it.id)}">${tileIcon('bell', isNew(it) ? 'tint-brand' : 'tint-info')}<div class="main"><div class="t">${esc(it.title)}</div><div class="s">${esc([it.course || it.label || LABEL[it.tab], it.tr ? 'Translated' : '', shortDate(it.date)].filter(Boolean).join(' · '))}</div></div>${isNew(it) ? '<span class="badge tint-brand">New</span>' : `<span class="ic chev">${ICO.chev}</span>`}</button>`).join('')}</div>`;
+    return head + `<div class="stack">${newN && t === 'all' && !q ? `<div class="sm" style="padding:0 4px">${newN} new in the last 48 hours</div>` : ''}${body}</div>`;
   },
 
   more() {
+    if (S.sub === 'ai') S.sub = null;
     if (S.sub && SUBS[S.sub]) return SUBS[S.sub]();
     if (S.sub && SUBS_EXTRA[S.sub]) return SUBS_EXTRA[S.sub]();
     const d = D(); const s = syncState();
-    const tile = (sub, icon, a, b, t, m) => `<button class="glass tile in" data-sub="${sub}" style="--a:${a};--b:${b}"><span class="ti">${icon}</span><b>${t}</b><small>${m}</small></button>`;
-    return hero({ kick: 'Tools & settings', title: 'More', sub: 'Deadlines, calendar, attendance and sync', art: 'icon_settings_256.svg' }) + banners() +
-      `<div class="wrap"><section class="sec"><div class="tiles">
-      ${tile('assignments', I.doc, '#7B3FE4', '#4C8DFF', 'Assignments', (() => { const a = asgs(); return a.length ? `${a.filter(x => x.todo).length} to do · ${a.filter(x => x.over).length} overdue` : 'None yet'; })())}
-      ${tile('deadlines', I.alarm, '#FF5FA2', '#FF7A59', 'Deadlines', d.dl.filter(x => x.l.ms > 0).length + ' open')}
-      ${tile('calendar', I.cal, '#4C8DFF', '#7B61FF', 'Academic calendar', 'Month view')}
-      ${tile('attendance', I.user, '#00C2A8', '#3DF5C4', 'Attendance', pct(d.perf.attAvg) + ' overall')}
-      ${tile('ai', I.mail, '#FF7A59', '#FF5FA2', 'E-class AI', (S.data && S.data.eclass && S.data.eclass.connected) ? 'Ask a question' : 'Connect e-class first')}
-      ${tile('sync', I.sync, '#7B3FE4', '#FF5FA2', 'Sync', esc(s.txt))}
-      ${tile('settings', I.gear, '#F4B400', '#FF7A59', 'Settings', (S.data && S.data.state.paused) ? 'Alerts paused' : 'Alerts on')}
-      ${tile('contacts', I.mail, '#FF5FA2', '#7B3FE4', 'Contacts & email', 'Professors · offices')}
-      ${tile('account', I.user, '#3B2A9E', '#FF5FA2', 'Account & privacy', 'Data · sign out · delete')}
-      ${tile('about', I.flag, '#3A2A9E', '#4C8DFF', 'About', 'Unofficial · v3')}
-      </div><p class="unoff">${UNOFFICIAL}</p></section></div>`;
+    const a = asgs(); const todo = a.filter(x => x.todo).length;
+    const ec = (S.data && S.data.eclass) || {};
+    const connected = !!ec.connected;
+    const row = (go, icon, tint, title, sub, right = '') => `<button class="lrow" ${go.startsWith('act:') ? `data-act="${go.slice(4)}"` : go.includes(':') ? `data-go="${go}"` : `data-sub="${go}"`}>${tileIcon(icon, tint)}<div class="main"><div class="t">${title}</div><div class="s">${sub}</div></div>${right || `<span class="ic chev">${ICO.chev}</span>`}</button>`;
+    const head = pageHead({ title: 'More', sub: 'Assignments, account and refresh' });
+    return head + banners() + `<div class="stack">
+      <div class="card tight more-list">
+        ${row('act:eclassconnect', 'link', connected ? 'tint-success' : 'tint-warning', connected ? 'Reconnect e-class' : 'Connect e-class', connected ? 'Connected · tap to reconnect with a new code' : 'One Authenticator code unlocks assignments and notices', connected ? '<span class="badge tint-success">On</span>' : '<span class="badge tint-warning">Off</span>')}
+        ${row('act:refreshdata', 'refresh', 'tint-brand', 'Refresh my data', s.txt || 'Pull portal, e-class and campus boards now')}
+      </div>
+      <div class="card tight more-list">
+        ${row('assignments', 'doc', 'tint-brand', 'Assignments', a.length ? `${todo} to do · ${a.filter(x => x.over).length} overdue` : 'From e-class')}
+        ${row('attendance', 'user', 'tint-mint', 'Attendance', pct(d.perf.attAvg) + ' overall')}
+        ${row('calendar', 'cal', 'tint-info', 'Academic calendar', 'Month view')}
+        ${row('deadlines', 'book', 'tint-warning', 'Deadlines', d.dl.filter(x => x.l.ms > 0).length + ' open')}
+      </div>
+      <div class="card tight more-list">
+        ${row('account', 'user', 'tint-info', 'Account & privacy', 'Data, sign out, delete')}
+        ${row('settings', 'gear', 'tint-warning', 'Settings', (S.data && S.data.state.paused) ? 'Alerts paused' : 'Alerts on')}
+        ${row('contacts', 'mail', 'tint-danger', 'Contacts & email', 'Professors · offices')}
+        ${row('about', 'flag', 'tint-brand', 'About', 'Unofficial student-made app')}
+      </div>
+      <p class="unoff">${UNOFFICIAL}</p>
+    </div>`;
   },
+
 };
 function history(P) {
   if (!P.gpaHist || !P.gpaHist.length) return '';
@@ -273,7 +354,7 @@ function calendar(events) {
   return { html: `<div class="glass pad in"><div class="calh"><button data-calm="-1" aria-label="Previous month">${I.l}</button><b>${label}</b><button data-calm="1" aria-label="Next month">${I.r}</button></div><div class="cal">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(w => `<span class="w">${w}</span>`).join('')}${cells}</div></div>`, sel, list: by[sel] || [] };
 }
 const kdate = d => new Date(d.getTime() + 9 * 36e5).toISOString().slice(0, 10);
-const subHero = (t, sub, art) => hero({ kick: `<button class="link" data-sub="" style="color:#fff;opacity:.9">‹ More</button>`, title: t, sub, art });
+const subHero = (t, sub, art) => pageHead({ title: t, sub, back: 'More' });
 let SUBS_EXTRA = {};
 const SUBS = {
   deadlines() {
@@ -638,7 +719,7 @@ async function load(trigger) {
   } finally { S.loading = false; }
   if ($('#nav').style.display !== 'none') render();
   const op = Q.get('open'); if (op && S.data && !S.opened) { S.opened = 1; const [k, v] = op.split(':'); if (k === 'cls') classSheet(v || (D().tt[0] || {}).id); if (k === 'course') courseSheet(v || (D().perf.rows.find(r => r.asg.length) || {}).key);    if (k === 'mail') compose({ course: (D().tt[0] || {}).name }); if (k === 'privacy') openSheet(PRIVACY_HTML); if (k === 'delete') deleteSheet();
-    if (k === 'item') { const it = notices()[0]; if (it) itemSheet(it); } }
+    if (k === 'item') { const it = notices()[0]; if (it) itemSheet(it); } if (k === 'refresh') showRefreshPreset(v || Q.get('rs') || 'busy'); }
   if (Q.get('asg') && S.data && !S.asgId) { const A = asgs(); const a = A.find(x => x.todo && x.it.desc) || A.find(x => x.todo) || A[0]; if (a) { S.asgId = a.key; if (Q.get('orig')) S.asgOrig = true; if (['assignment', 'submit'].includes(Q.get('tab'))) S.sub = Q.get('tab');
     if (S.sub === 'submit') { S.sm = { for: a.key, step: Q.get('step') || 'form', files: Q.get('files') ? [{ name: 'Midterm_report_final_v3_AliMuhammad.pdf', size: 2411724, type: 'application/pdf' }, { name: 'IMG_20261103_scan.jpg', size: 846233, type: 'image/jpeg' }] : [], text: Q.get('files') ? 'Answers for questions 1-4 are in the PDF. Question 5 is below.' : '', comment: '' }; } render(); } }
 }
@@ -666,9 +747,9 @@ function showConsent(note) {
   S.consent = { agree: false, age: false, version: (S.me && S.me.consentVersion) || CONSENT_V };
   const card = (ci, t, p) => `<div class="c-card in"><span class="ci">${ci}</span><b>${t}</b><p>${p}</p></div>`;
   view.innerHTML = `<div class="consent in"><div class="lg-orb a"></div><div class="lg-orb b"></div>
-    <div class="c-top"><span class="badge-un">Unofficial app</span><div class="lg-mark"><span>KS</span></div>
-      <h1>Your campus,<br><span class="grad">in English.</span></h1>
-      <p>Timetable, grades, deadlines and e-class notices — for your own Kyungsung account.</p></div>
+    <div class="c-top"><span class="badge-un">Unofficial student-made app</span><div class="lg-mark"><span>KS</span></div>
+      <h1>Your data, your call</h1>
+      <p>KS Updates is built by a Kyungsung student. It isn't run or endorsed by Kyungsung University.</p></div>
     <div class="c-cards">
       ${card('🔐', 'What we store', 'Your student ID, your password only if you stay signed in (encrypted), e-class cookies (encrypted) and your synced school data.')}
       ${card('🎯', 'Why', 'To show your own data in English and alert you about your own courses.')}
@@ -790,7 +871,7 @@ function connectRender() {
     <div class="glass cx-tip in"><b>What happens</b><p>1. The app opens e-class through your portal session.<br>2. Google Authenticator shows a 6-digit code for Kyungsung.<br>3. You type it here once. The session is then kept warm automatically.</p></div>
     <button class="btn full" data-act="connectstart" ${C.busy ? 'disabled' : ''}>${C.busy ? '<span class="spin2"></span>Connecting…' : 'Connect e-class'}</button>
     <button class="btn ghost full" style="margin-top:10px" data-act="connectskip">Skip for now</button>
-    <p class="note" style="text-align:center;margin-top:12px">Skip and connect later from More → Account &amp; privacy.</p>`;
+    <p class="note" style="text-align:center;margin-top:12px">Skip and connect later from More → Connect e-class.</p>`;
   else if (C.step === 'otp') body = `<div class="cx-top"><div class="lg-mark"><span>🔐</span></div><h1>Enter your 6-digit code</h1><p>Open Google Authenticator and type the current code for Kyungsung e-class.</p></div>
     ${dots}
     <div class="cx-otp"><div class="cring"><svg viewBox="0 0 64 64"><circle class="tr" cx="32" cy="32" r="28"/><circle class="pr" data-cring cx="32" cy="32" r="28"/></svg><b data-cexp="${esc(C.otpExpiresAt || '')}" data-ctext>${esc(shiftTxt(C.otpExpiresAt))}</b></div>
@@ -883,6 +964,98 @@ function resumeApp(sub) {
 }
 const connectSkip = () => { hap('sel'); resumeApp(); };
 const connectDone = () => { hap('ok'); resumeApp(); go('timetable'); };
+
+function refreshSheetHtml() {
+  const R = S.refresh || { steps: [] };
+  const title = R.busy ? 'Refreshing your data' : (R.error ? 'Refresh finished with an error' : (R.result && R.result.throttled ? 'Refresh paused' : 'Refresh complete'));
+  const steps = (R.steps || []).map((s, i) => `<div class="step"><span class="num ${s.st}">${s.st === 'ok' ? '✓' : s.st === 'busy' ? '…' : s.st === 'bad' ? '!' : (i + 1)}</span><div><div class="t">${esc(s.t)}</div>${s.d ? `<div class="s">${esc(s.d)}</div>` : ''}</div></div>`).join('');
+  const res = R.result;
+  let summary = '';
+  if (res) {
+    const last = res.lastSynced ? kday(res.lastSynced) + ' KST' : 'Not yet';
+    summary = `<div style="margin-top:12px">
+      <div class="refresh-kv"><span>Last synced</span><b>${esc(last)}</b></div>
+      <div class="refresh-kv"><span>Portal items</span><b>${res.portal == null ? '—' : res.portal}</b></div>
+      <div class="refresh-kv"><span>E-class items</span><b>${res.eclass == null ? '—' : res.eclass}</b></div>
+      <div class="refresh-kv"><span>Campus boards</span><b>${res.boards == null ? '—' : res.boards}</b></div></div>`
+      + (res.throttled ? `<div class="banner warning" style="margin:12px 0 0"><div class="bt2"><b>Too soon to sync again</b><span>Next allowed at ${esc(kclock(res.next) || 'a later time')} KST. Showing the latest saved data. The app did not retry the portal login.</span></div></div>` : '')
+      + (res.errors && res.errors.length ? `<div class="banner danger" style="margin:12px 0 0"><div class="bt2"><b>Some parts failed</b><span>${esc(res.errors.join(' · '))}</span></div></div>` : '');
+  }
+  if (R.error) summary += `<div class="banner danger" style="margin:12px 0 0"><div class="bt2"><b>Couldn't finish</b><span>${esc(R.error)}</span></div></div>`;
+  return `<div class="sh-hero" style="--c:var(--color-brand-violet)"><div class="k" id="sheetTitle">Refresh my data</div><h3>${title}</h3><p>This pulls your portal and e-class now, then reloads the boards. The app never retries a portal sign-in on its own.</p></div>
+    <div class="refresh-card" style="padding:8px 2px 0">${steps}${summary}
+      ${R.busy ? '<div style="display:flex;justify-content:center;padding:16px"><span class="spin2"></span></div>' : `<button class="btn full" data-act="refreshdata" style="margin-top:16px">Refresh again</button><button class="btn ghost full" data-act="closesheet" style="margin-top:8px">Close</button>`}
+    </div>`;
+}
+function paintRefresh() { if (S.refresh) openSheet(refreshSheetHtml()); }
+function showRefreshPreset(kind) {
+  const now = new Date().toISOString();
+  if (kind === 'busy') S.refresh = { busy: true, steps: [{ t: 'Requesting a fresh portal & e-class sync', st: 'ok', d: 'Reached the school servers' }, { t: 'Loading e-class courses and assignments', st: 'busy', d: 'This can take a moment' }], result: null, error: null };
+  else S.refresh = { busy: false, steps: [{ t: 'Portal & e-class sync', st: 'ok', d: 'Completed' }, { t: 'Campus boards', st: 'ok', d: 'Checked' }], result: { lastSynced: now, portal: 24, eclass: 18, boards: 6, errors: [] }, error: null };
+  paintRefresh();
+}
+async function refreshData() {
+  if (S.refresh && S.refresh.busy) return;
+  S.refresh = { busy: true, steps: [{ t: 'Requesting a fresh portal & e-class sync', st: 'busy', d: 'One request, no automatic retries' }], result: null, error: null };
+  paintRefresh(); render();
+  const step = (t, st, d) => { const steps = S.refresh.steps.map(s => s.st === 'busy' && st !== 'busy' ? { ...s, st: 'ok' } : s); steps.push({ t, st, d }); S.refresh.steps = steps; paintRefresh(); };
+  try {
+    const r = await api('/api/sync', {});
+    if (S.data && r.privateSync) S.data.state.privateSync = r.privateSync;
+    if (r.status === 'needs_password' || r.error === 'needs_password') { S.refresh.busy = false; closeSheet(); askPassword('sync'); return; }
+    if (r.error === 'locked' || r.error === 'wrong' || r.status === 'login_blocked') { S.refresh.busy = false; closeSheet(); showLogin('login_blocked', r.message || ''); return; }
+    if (r.status === 'otp_needed' || r.again) { S.refresh.busy = false; closeSheet(); toast('Enter your Google Authenticator code for e-class'); showConnect(); return; }
+    if (r.throttled) {
+      S.refresh.steps[0] = { t: 'Portal sync is rate-limited', st: 'warn', d: 'The previous request was recent. Saved data is still shown.' };
+      S.refresh.result = { throttled: true, next: r.nextAllowedAt || (r.privateSync && r.privateSync.nextAllowedAt) };
+    } else if (r.skipped) {
+      S.refresh.steps[0] = { t: 'A sync is already running', st: 'warn', d: 'Waiting for the current request to finish' };
+    } else if (r.ok === false) {
+      S.refresh.steps[0] = { t: 'Portal sync did not finish', st: 'bad', d: (r.privateSync && r.privateSync.message) || r.error || 'Sync failed' };
+      S.refresh.result = { errors: [(r.privateSync && r.privateSync.message) || r.error || 'Sync failed'] };
+    } else {
+      S.refresh.steps[0] = { t: 'Portal data requested', st: 'ok', d: r.status === 'ok' ? 'Portal answered' : (r.status || 'Requested') };
+      if (r.continue || r.status === 'eclass_loading') {
+        step('Loading e-class courses and assignments', 'busy', 'This happens in small steps');
+        for (let i = 0; i < 15; i++) {
+          const c = await api('/api/sync/continue', {});
+          if (c.privateSync && S.data) S.data.state.privateSync = c.privateSync;
+          if (c.again || (c.privateSync && c.privateSync.status === 'otp_needed')) { S.refresh.busy = false; closeSheet(); toast('E-class asks for an Authenticator code'); showConnect(); return; }
+          if (!c.continue) {
+            const msg = (c.privateSync && c.privateSync.message) || '';
+            step(c.ok === false ? 'E-class sync stopped' : 'E-class data loaded', c.ok === false ? 'bad' : 'ok', msg);
+            if (c.ok === false) S.refresh.result = { ...(S.refresh.result || {}), errors: [msg || c.error || 'E-class sync stopped'] };
+            break;
+          }
+          if (c.busy) await new Promise(x => setTimeout(x, 2500));
+          else { const last = S.refresh.steps[S.refresh.steps.length - 1]; last.d = (c.privateSync && c.privateSync.message) || last.d; paintRefresh(); }
+        }
+      }
+    }
+    step('Refreshing boards and your saved data', 'busy');
+    const d = await api('/api/feed'); d._v = Date.now(); S.data = d;
+    const ps = (d.state && d.state.privateSync) || {};
+    const items = d.items || {};
+    const res = S.refresh.result || {};
+    res.lastSynced = ps.lastSynced || res.lastSynced;
+    res.portal = (items.portal || []).length;
+    res.eclass = (items.eclass || []).length;
+    res.boards = (items.news || []).length + (items.scholar || []).length + (items.jobs || []).length;
+    if (ps.message && ps.status === 'error') res.errors = (res.errors || []).concat(ps.message);
+    S.refresh.result = res;
+    step('Done', 'ok', res.throttled ? 'Showing saved data' : 'Everything we could update is on screen');
+  } catch (e) {
+    if (e.status === 401) { S.refresh.busy = false; closeSheet(); return; }
+    if (e.status === 403) { S.refresh.busy = false; closeSheet(); gate(e.why); return; }
+    S.refresh.error = e.message || 'The request failed.';
+    const last = S.refresh.steps[S.refresh.steps.length - 1]; if (last && last.st === 'busy') last.st = 'bad';
+  } finally {
+    if (S.refresh) S.refresh.busy = false;
+    paintRefresh();
+    if ($('#nav').style.display !== 'none') render();
+  }
+}
+
 
 // ---- password prompt ----
 function askPassword(kind) {
@@ -1027,6 +1200,9 @@ document.addEventListener('click', async e => {
   if (a === 'delaccount') { deleteAccount(); return; }
   if (a === 'unofficial') { openSheet(`<div class="sh-hero"><div class="k">About this app</div><h3>Unofficial student app</h3><p>${UNOFFICIAL}</p></div><div class="pn" style="padding:8px 2px"><p>Made by Ali, a Kyungsung student, for other students. It is not affiliated with, endorsed by, or supported by Kyungsung University. Campus boards are read publicly; your portal and e-class data comes from your own account.</p></div>`); return; }
   if (a === 'refresh') { hap('medium'); load('force'); }
+  if (a === 'refreshdata') { hap('medium'); closeSheet(); refreshData(); return; }
+  if (a === 'closesheet') { closeSheet(); return; }
+  if (a === 'navback') { if (S.sub === 'compose') go('more', 'contacts'); else if (S.sub === 'submit') go('more', 'assignment'); else if (S.sub === 'assignment') go('more', 'assignments'); else if (S.sub === 'assignments' && S.asgFrom === 'home') go('home'); else if (S.sub) go('more'); else go('home'); return; }
   if (a === 'syncsheet') syncSheet();
   if (a === 'pause') { const v = !S.data.state.paused; S.data.state.paused = v; render(); hap('medium'); try { S.data.state = (await api('/api/state', { paused: v })).state; toast(v ? 'Notifications paused' : 'Notifications on'); } catch { toast('Save failed'); } render(); }
   if (a === 'sync') { hap('medium'); try { const r = await api('/api/sync', {}); if (r.status === 'needs_password') { closeSheet(); askPassword('sync'); return; } S.data.state.privateSync = r.privateSync; const hm = t => t ? new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }) : ''; if (r.throttled) { hap('warning'); toast('Too soon — next sync allowed at ' + hm(r.nextAllowedAt || r.privateSync.nextAllowedAt) + ' KST' + (r.eclassConnected === false ? ' (Connect e-class available again shortly)' : '')); } else if (r.skipped) { toast('A sync is already running'); } else if (r.ok === false) { hap('error'); toast(r.privateSync.message || 'Sync failed'); } else { hap('ok'); toast(r.status === 'otp_needed' ? 'Enter your Google Authenticator code for e-class' : r.continue ? 'Portal synced. Loading e-class…' : 'Sync complete'); if (r.continue) runContinue(); } } catch { hap('error'); toast('Sync request failed'); } closeSheet(); render(); }
