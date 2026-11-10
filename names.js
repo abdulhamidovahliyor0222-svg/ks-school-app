@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 // Portal / greeting name helpers and room labels. ESM for the Worker and tests.
 const KR_SURNAMES = new Set(['kim','lee','park','choi','jung','jeong','kang','cho','jo','yoon','yun','jang','lim','im','han','oh','seo','shin','kwon','hwang','ahn','an','song','hong','yu','yoo','ko','go','moon','mun','son','yang','bae','baek','nam','ha','kwak','jeon','chun','ryu','no','noh','huh','heo']);
 
@@ -88,19 +89,9 @@ export function prettyInviteLink(link) {
   return String(link || '').replace(/^https:\/\//i, '');
 }
 
-export function inviteShareText(link, username) {
+export function inviteShareText(link, username, lang = 'en') {
   const href = prettyInviteLink(link || (username ? inviteLinks('', username).link : ''));
-  // Link last, no https:// — reads as a classmate tip, not a raw tracking URL.
-  return [
-    "Hey! I'm using Korean Universities, a free Telegram app for international students in Korea. It shows your timetable, grades/GPA and school notices in English, starting with Kyungsung University.",
-    '',
-    '경성대 시간표·성적·공지를 영어로 볼 수 있어요. 국제학생이 만든 무료 앱이에요.',
-    '',
-    'Unofficial — not affiliated with Kyungsung University. More universities coming.',
-    '',
-    'Try it:',
-    href,
-  ].join('\n');
+  return t('invite.sharePitch', { link: href }, lang);
 }
 
 export function inviteLinks(code, username = BOT_USERNAME) {

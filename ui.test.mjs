@@ -48,7 +48,8 @@ ok(/\(first \|\| \$\('#sheet'\)\)\.focus/.test(appSrc), 'opening a sheet moves f
 ok(/back\.focus\(\{ preventScroll: true \}\)/.test(appSrc), 'closing a sheet returns focus to the opener');
 ok(/key === 'Escape'/.test(appSrc), 'Escape closes the sheet');
 ok(/lang="ko"/.test(appSrc), 'Korean originals are marked lang="ko"');
-ok(/only when <b>Stay signed in<\/b> is on/.test(appSrc), 'sign-in footer says where the password goes and when it is saved');
+ok(/tx\('login\.foot'/.test(appSrc) && /tx\('login\.policy'/.test(appSrc), 'sign-in footer and policy copy come from the shared locale');
+ok(/#i-caret-right|#i-house/.test(htmlSrc), 'Phosphor icon sprite is inlined in the shell');
 ok(/j\.hard/.test(appSrc), 'the sign-in screen handles the hard-stop response');
 
 // ---------- browser ----------
@@ -73,7 +74,7 @@ await sleep(800);
 let headFlag = '--headless=new';
 const chrome = (args, q, theme = 'dark', demo = true) => {
   const url = `http://127.0.0.1:${PORT}/?${demo ? 'demo=1&' : ''}shot=1&${q}&theme=${theme}`;
-  const full = [headFlag, '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--hide-scrollbars', '--window-size=390,844', '--virtual-time-budget=3500', ...args, url];
+  const full = [headFlag, '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--hide-scrollbars', '--window-size=390,844', '--virtual-time-budget=5000', ...args, url];
   try { return execFileSync(CHROME, full, { encoding: 'utf8', maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'ignore'] }); }
   catch (e) {
     if (headFlag === '--headless=new') { headFlag = '--headless'; return chrome(args, q, theme); }
@@ -87,19 +88,20 @@ const clean = (t, name) => ok(!/undefined|NaN|\[object Object\]/.test(t), `${nam
 
 const S = [
   ['gate', 'shot=1', ['@korean_universities_bot', 'Unofficial app', 'Telegram']],
-  ['consent', 'consent', ['Your data, your call', 'What we store', 'I am 14 or older', 'Agree &amp; continue', 'Unofficial · not affiliated with Kyungsung University']],
-  ['login', 'tab=login', ['Sign in with your', 'Kyungsung portal', 'Stay signed in', '30 days', 'Unofficial app']],
-  ['login lock', 'tab=login&lock=900', ['Try again in 1', 'Sign-in is paused to protect your Kyungsung account', 'Reset on portal.ks.ac.kr']],
+  ['picker', 'tab=picker', ['Choose your university', 'Kyungsung University', 'Ready', 'Coming soon', 'Notify me']],
+  ['consent', 'consent', ['Your data, your call', 'What we store', 'I am 14 or older', 'Agree &amp; continue', 'Unofficial · not run or endorsed by any university']],
+  ['login', 'tab=login', ['Sign in with your', 'Kyungsung University portal', 'Stay signed in', '30 days', 'Unofficial app']],
+  ['login lock', 'tab=login&lock=900', ['Try again in 1', 'Sign-in is paused to protect your Kyungsung University account', 'Reset on portal.ks.ac.kr']],
   ['connect start', 'tab=connect', ['Connect e-class once', 'Authenticator', 'never sees or stores', 'Skip for now']],
   ['connect otp', 'tab=connect&cstep=otp', ['Enter your 6-digit code', 'Request a new code', 'Three wrong codes']],
   ['connect done', 'tab=connect&cstep=done', ['E-class connected', 'Open my timetable']],
   ['account', 'tab=account', ['Account &amp; privacy', 'Saved password', 'Connect e-class', 'Privacy notice', 'Delete my account &amp; data', 'Minjun']],
   ['privacy sheet', 'tab=account&open=privacy', ['Privacy notice · v2026-11-09', 'What is never stored', 'TOTP seeds']],
   ['delete sheet', 'tab=account&open=delete', ['Delete my account &amp; data', 'Type DELETE to confirm', 'one-way hash']],
-  ['more', 'tab=more', ['Account &amp; privacy', 'Unofficial · not affiliated with Kyungsung University']],
+  ['more', 'tab=more', ['Account &amp; privacy', 'Unofficial · not run or endorsed by any university']],
   ['updates', 'tab=updates', ['Notices from portal &amp; e-class']],
   ['home', 'tab=home', ['Due soon', 'New for you', 'Refresh my data', 'Connect e-class', 'Minjun', 'Invite classmates']],
-  ['more', 'tab=more', ['Account &amp; privacy', 'Connect e-class', 'Refresh my data', 'Unofficial · not affiliated with Kyungsung University', 'Invite friends', '2 joined', 'Campus starter']],
+  ['more', 'tab=more', ['Account &amp; privacy', 'Connect e-class', 'Refresh my data', 'Unofficial · not run or endorsed by any university', 'Invite friends', '2 joined', 'Campus starter']],
   ['invite', 'tab=invite', ['Invite friends', 'Share on Telegram', 'Copy link', 'QR code', 'Milestones', 'Campus starter', 'friends joined', 'What friends see']],
   ['invite qr', 'tab=invite&open=invite-qr', ['Scan to join Korean Universities', 'Copy link']],
   ['grades', 'tab=grades', ['Career Exploration', 'Att 100%', 'Independent Study', 'Not graded yet']],

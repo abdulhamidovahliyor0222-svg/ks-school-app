@@ -5,6 +5,9 @@ import { portalLogout, portalLogin, scrapePortalJar, eclassStart, eclassSubmitOt
 import { UserStore, validUid, touchUser, getUser, uidForSid, bindSid, unbindSid, listUsers, listFlowUsers, listInactiveUsers, getGuard, setGuard, enqueueAll, takeOutbox, dropOutbox, purgeExpired, purgeTrHashes } from './store.js';
 import { ensureInvite, inviteSummary, claimReferral, markReferredSignedIn, handleBotStart, welcomeHtml, startWelcomeCaption, movedToNewBotHtml, startPayload, savePortalProfile, readDisplayProfile } from './referrals.js';
 import { BOT_USERNAME as FALLBACK_BOT_USERNAME, BOT_USERNAME_OLD, inviteLinks, inviteShareText, parseRefCode, prettyInviteLink } from './names.js';
+import { t, i18n, telegramLang, detectLang, LANGS } from './i18n.js';
+import { userUniversity, userLang, setUserLang, setUserUniversity, addWaitlist, userWaitlist, wipeWaitlist, waitlistCounts, isUniversityReady, catalog } from './waitlist.js';
+import { ensureStickerSet, sendFlowSticker, STICKER_SET_URL } from './stickers.js';
 
 const TABS = ['news', 'scholar', 'jobs', 'eclass', 'portal'];
 const PUBLIC_TABS = ['news', 'scholar', 'jobs'], PRIVATE_TABS = ['eclass', 'portal'];
@@ -207,18 +210,26 @@ const BOT_DISPLAY_NAME = 'Korean Universities';
 export async function ensureBotProfile(env, origin, { photo = false } = {}) {
   const out = {};
   out.name = await tg(env, 'setMyName', { name: BOT_DISPLAY_NAME });
-  // Same short EN text is the About text Ali asked for (≤120). Korean clients get a short KO line.
-  const short = [['', BOT_SHORT_DESC.en], ['en', BOT_SHORT_DESC.en], ['ko', BOT_SHORT_DESC.ko]];
-  for (const [lang, text] of short) {
-    const body = { short_description: text }; if (lang) body.language_code = lang;
+  for (const lang of ['', ...LANGS]) {
+    const L = lang || 'en';
+    const body = { short_description: t('bot.short', {}, L) }; if (lang) body.language_code = lang;
     out['short_' + (lang || 'default')] = await tg(env, 'setMyShortDescription', body);
   }
-  // Everyone sees the bilingual description, including Korean-language clients.
-  for (const lang of ['', 'en', 'ko']) {
-    const body = { description: BOT_DESC_TEXT }; if (lang) body.language_code = lang;
+  out.short_ko = await tg(env, 'setMyShortDescription', { short_description: '유학생을 위한 영어 시간표·성적·공지 앱. 무료 · 경성대부터 시작.', language_code: 'ko' });
+  for (const lang of ['', ...LANGS]) {
+    const L = lang || 'en';
+    const body = { description: t('bot.description', {}, L) }; if (lang) body.language_code = lang;
     out['desc_' + (lang || 'default')] = await tg(env, 'setMyDescription', body);
   }
+  out.desc_ko = await tg(env, 'setMyDescription', { description: t('bot.description', {}, 'en'), language_code: 'ko' });
+  for (const lang of ['', ...LANGS]) {
+    const L = lang || 'en';
+    const body = { commands: [{ command: 'start', description: t('bot.cmdStart', {}, L) }, { command: 'delete', description: t('bot.cmdDelete', {}, L) }] };
+    if (lang) body.language_code = lang;
+    out['cmds_' + (lang || 'default')] = await tg(env, 'setMyCommands', body);
+  }
   if (photo) out.photo = await setBotProfilePhoto(env, origin);
+  if (photo) out.stickers = await ensureStickerSet(env, origin, tg, tgForm);
   cachedBotUsername = '';
   out.username = await resolveBotUsername(env);
   return out;
@@ -226,15 +237,19 @@ export async function ensureBotProfile(env, origin, { photo = false } = {}) {
 
 async function setBotProfilePhoto(env, origin) {
   const base = String(origin || (env && env.APP_ORIGIN) || DEFAULT_ORIGIN).replace(/\/$/, '');
-  const urls = [base + '/promo/avatar_640.jpg', base + '/promo/avatar_640.png'];
+  const urls = ['/promo/avatar_640.jpg', '/promo/avatar_640.png'];
   let buf = null, type = 'image/jpeg', name = 'avatar.jpg';
-  for (const u of urls) {
+  for (const path of urls) {
     try {
-      const r = await fetch(u);
-      if (!r.ok) continue;
-      type = (r.headers.get('content-type') || '').split(';')[0].trim() || (u.endsWith('.png') ? 'image/png' : 'image/jpeg');
+      let r = null;
+      if (env && env.ASSETS && typeof env.ASSETS.fetch === 'function') {
+        try { r = await env.ASSETS.fetch(new Request('https://assets' + path)); } catch {}
+      }
+      if (!r || !r.ok) r = await fetch(base + path);
+      if (!r || !r.ok) continue;
+      type = (r.headers.get('content-type') || '').split(';')[0].trim() || (path.endsWith('.png') ? 'image/png' : 'image/jpeg');
       buf = await r.arrayBuffer();
-      if (buf && buf.byteLength > 1000) { name = u.endsWith('.png') ? 'avatar.png' : 'avatar.jpg'; break; }
+      if (buf && buf.byteLength > 1000) { name = path.endsWith('.png') ? 'avatar.png' : 'avatar.jpg'; break; }
       buf = null;
     } catch { buf = null; }
   }
@@ -288,7 +303,8 @@ async function prepareInviteShare(env, origin, code, username, uid) {
 
 async function invitePayload(env, uid, origin) {
   const username = await resolveBotUsername(env);
-  const inv = await inviteSummary(env, uid, { username });
+  const lang = (await userLang(env, uid)) || 'en';
+  const inv = await inviteSummary(env, uid, { username, lang });
   let preparedId = '';
   try { preparedId = await prepareInviteShare(env, origin, inv.code, username, uid); } catch {}
   try { await maybeEnsureBotProfile(env); } catch {}
@@ -329,15 +345,16 @@ async function inviteOgPage(env, origin, raw) {
 </body></html>`;
   return new Response(html, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=300' } });
 }
-const itemsText = items => { const lines = items.slice(0, 5).map(i => `${TAB_META[i.tab][0]} <b>${escH(String(i.title).slice(0, 90))}</b>${i.due ? ' · ⏰ ' + escH(i.due) : ''}`); return `🎓 <b>${items.length} new</b>\n\n${lines.join('\n')}${items.length > 5 ? `\n…and ${items.length - 5} more` : ''}`; };
+const itemsText = (items, lang = 'en') => { const lines = items.slice(0, 5).map(i => `${TAB_META[i.tab][0]} <b>${escH(String(i.title).slice(0, 90))}</b>${i.due ? ' · ⏰ ' + escH(i.due) : ''}`); return `🎓 <b>${t('notify.newCount', { n: items.length }, lang)}</b>\n\n${lines.join('\n')}${items.length > 5 ? '\n' + t('notify.andMore', { n: items.length - 5 }, lang) : ''}`; };
 // private chat id == Telegram user id, so a student's notifications only ever go to that student
 async function notify(env, uid, origin, added, prefs) {
   const items = added.filter(i => (prefs.alerts || {})[i.tab] !== false);
   if (prefs.paused || !items.length || !validUid(uid) || !(env.BOT_TOKEN || env.BOT_TOKEN_OLD)) return false;
   const us = new UserStore(env, uid);
   const startedNew = !!(await us.get('bot:new_started'));
-  const text = itemsText(items);
-  const openApp = { text: '📱 Open in app', web_app: { url: origin + '/?tab=' + items[0].tab } };
+  const lang = (await userLang(env, uid)) || 'en';
+  const text = itemsText(items, lang);
+  const openApp = { text: t('notify.openApp', {}, lang), web_app: { url: origin + '/?tab=' + items[0].tab } };
   if ((startedNew || !env.BOT_TOKEN_OLD) && env.BOT_TOKEN) {
     const r = await tg(env, 'sendMessage', { chat_id: Number(uid), parse_mode: 'HTML', disable_web_page_preview: true, text,
       reply_markup: { inline_keyboard: [[openApp]] } });
@@ -346,7 +363,7 @@ async function notify(env, uid, origin, added, prefs) {
   // Until they /start the new bot, keep delivering on the old one and point them to the move.
   if (env.BOT_TOKEN_OLD) {
     const username = await resolveBotUsername(env);
-    const moved = text + `\n\n➡️ We moved to @${username}. Open it to keep getting updates.`;
+    const moved = text + '\n\n➡️ ' + t('notify.movedLine', { handle: '@' + username }, lang);
     const r = await tg(env, 'sendMessage', {
       chat_id: Number(uid), parse_mode: 'HTML', disable_web_page_preview: true, text: moved,
       reply_markup: { inline_keyboard: [[{ text: 'Open @' + username, url: 'https://t.me/' + username }]] },
@@ -360,15 +377,18 @@ async function handleNewStart(env, origin, m) {
   const appOrigin = (env.APP_ORIGIN || origin || DEFAULT_ORIGIN).replace(/\/$/, '');
   const us = new UserStore(env, m.from.id);
   try { await markNewBotStarted(us); } catch {}
+  const lang = (await userLang(env, m.from.id)) || telegramLang(m.from);
+  try { if (!(await userLang(env, m.from.id))) await setUserLang(env, m.from.id, lang); } catch {}
   const del = /^\/delete\b/.test(m.text || '');
   const invited = del ? null : await handleBotStart(env, m.from.id, m.text || '');
   const openUrl = appOrigin + (del ? '/?tab=privacy' : '/');
-  const markup = { inline_keyboard: [[{ text: del ? '⚙️ Open Account & privacy' : 'Open app 📲', web_app: { url: openUrl } }]] };
+  const markup = { inline_keyboard: [[{ text: del ? t('bot.openAccount', {}, lang) : t('bot.openApp', {}, lang), web_app: { url: openUrl } }]] };
   if (del) {
-    await tg(env, 'sendMessage', { chat_id: m.chat.id, parse_mode: 'HTML', text: '🗑 To delete your account and every piece of data the app stores for you, open the app → More → Account &amp; privacy → <b>Delete my account &amp; data</b>.', reply_markup: markup });
+    await tg(env, 'sendMessage', { chat_id: m.chat.id, parse_mode: 'HTML', text: t('bot.deleteHelp', {}, lang), reply_markup: markup });
     return;
   }
-  const caption = startWelcomeCaption(!!(invited && invited.ok));
+  try { await sendFlowSticker(env, m.chat.id, 'start', appOrigin, tg); } catch {}
+  const caption = startWelcomeCaption(!!(invited && invited.ok), lang);
   const photo = appOrigin + '/promo/share-1200x630.jpg';
   const sent = await tg(env, 'sendPhoto', { chat_id: m.chat.id, photo, caption, parse_mode: 'HTML', reply_markup: markup });
   if (!sent.ok) await tg(env, 'sendMessage', { chat_id: m.chat.id, parse_mode: 'HTML', text: caption, reply_markup: markup });
@@ -380,10 +400,12 @@ async function handleLegacyStart(env, origin, m) {
   const payload = startPayload(m.text || '');
   const code = parseRefCode(payload) || parseRefCode(m.text || '') || (invited && invited.code) || '';
   const start = code ? `https://t.me/${username}?start=${code}` : `https://t.me/${username}`;
+  const lang = telegramLang(m.from);
+  const handle = '@' + username;
   await tg(env, 'sendMessage', {
     chat_id: m.chat.id, parse_mode: 'HTML', disable_web_page_preview: true,
-    text: movedToNewBotHtml(username),
-    reply_markup: { inline_keyboard: [[{ text: 'Open @' + username, url: start }]] },
+    text: movedToNewBotHtml(username, lang),
+    reply_markup: { inline_keyboard: [[{ text: t('bot.movedButton', { handle }, lang), url: start }]] },
   }, env.BOT_TOKEN_OLD || env.BOT_TOKEN);
 }
 
@@ -508,6 +530,7 @@ export async function wipeUser(env, uid) {
       await env.DB.prepare('DELETE FROM referrals WHERE uid = ?1').bind(String(uid)).run();
     } catch (e) { if (!/no such table/i.test(String(e && e.message))) throw e; }
   }
+  await wipeWaitlist(env, uid);
   await us.wipe();
 }
 
@@ -527,6 +550,8 @@ export async function handleLogin(req, env, uid, origin) {
   const b = await req.json().catch(() => ({}));
   const consent = await us.get('consent', 'json');
   if (!consent || consent.v !== CONSENT_VERSION) return json({ ok: false, error: 'consent_required', version: CONSENT_VERSION }, 428);
+  const uniRow = await getUser(env, uid);
+  if (!isUniversityReady(uniRow && uniRow.university_id)) return json({ ok: false, error: 'university_not_ready' }, 400);
   if (!secretsReady(env)) return json({ ok: false, error: 'not_configured' }, 503);
   const id = String(b.id || '').trim(), pw = String(b.password || ''), keep = !!b.keep;
   if (!/^[A-Za-z0-9]{4,20}$/.test(id) || !pw || pw.length > 128) return json({ ok: false, error: 'invalid', message: 'Enter your student ID and portal password.' }, 400);
@@ -562,6 +587,7 @@ export async function handleLogin(req, env, uid, origin) {
     await markReferredSignedIn(env, uid);
     const s = await issueSession(env, us, uid, keep, now);
     const me = await readDisplayProfile(us, '');
+    try { await sendFlowSticker(env, uid, 'login', origin, tg); } catch {}
     return json({ ok: true, token: s.token, exp: new Date(s.exp).toISOString(), keep, savedPassword: keep, eclass: { connected: eclassOn }, portal: { items: portal.items.length }, me, invitePrompt: true });
   } finally { await us.delete('login:busy'); }
 }
@@ -845,6 +871,10 @@ export default {
         if (!bearer(req, env.PRIVATE_PUSH_TOKEN) || !validUid(env.OWNER_UID)) return json({ error: 'unauthorized' }, 401);
         const us = new UserStore(env, env.OWNER_UID); const o = {}; for (const k of ['login', 'portal', 'flow', 'otp']) o[k] = await us.get('debug:' + k, 'json'); return json(o);
       }
+      if (p === '/admin/waitlist' && req.method === 'GET') { // counts per school only — never Telegram user ids
+        if (!(bearer(req, env.PUSH_TOKEN) || bearer(req, env.PRIVATE_PUSH_TOKEN))) return json({ error: 'unauthorized' }, 401);
+        return json(await waitlistCounts(env));
+      }
       if (p === '/admin/setup' && req.method === 'POST') {
         if (!bearer(req, env.PUSH_TOKEN)) return json({ error: 'unauthorized' }, 401);
         const appOrigin = env.APP_ORIGIN || origin;
@@ -856,7 +886,8 @@ export default {
         const profile = await ensureBotProfile(env, appOrigin, { photo: true });
         const legacy = await setupLegacyBot(env, appOrigin);
         const profileErrs = Object.values(profile).filter(v => v && typeof v === 'object' && v.ok === false).map(v => v.description).filter(Boolean);
-        return json({ menu: menu.ok, commands: cmds.ok, webhook: hook.ok, bot: profile.username, photo: !!(profile.photo && profile.photo.ok), legacy: legacy && legacy.ok, errs: [menu.description, cmds.description, hook.description, ...(legacy && legacy.description ? [legacy.description] : []), ...profileErrs].filter(Boolean) });
+        const stickers = profile.stickers || {};
+        return json({ menu: menu.ok, commands: cmds.ok, webhook: hook.ok, bot: profile.username, photo: !!(profile.photo && profile.photo.ok), stickers: { ok: !!stickers.ok, name: stickers.name || '', url: stickers.ok ? STICKER_SET_URL : '', count: stickers.count || 0 }, legacy: legacy && legacy.ok, errs: [menu.description, cmds.description, hook.description, ...(legacy && legacy.description ? [legacy.description] : []), ...(stickers.ok ? [] : [stickers.description].filter(Boolean)), ...profileErrs].filter(Boolean) });
       }
 
       // ---- mini app API: Telegram initData identifies the user; nothing here can name another user ----
@@ -869,7 +900,28 @@ export default {
         if (p === '/api/me' && req.method === 'GET') {
           const c = await us.get('consent', 'json'); const ss = await checkSession(env, us, req.headers.get('x-session'), uid);
           const me = await readDisplayProfile(us, v.user.first_name);
-          return json({ consent: !!(c && c.v === CONSENT_VERSION), consentVersion: CONSENT_VERSION, signedIn: ss.ok, configured: !!env.CRED_KEY, me });
+          let lang = await userLang(env, uid);
+          if (!lang) { lang = telegramLang(v.user); try { await setUserLang(env, uid, lang); } catch {} }
+          const university = await userUniversity(env, uid);
+          const waitlist = await userWaitlist(env, uid);
+          return json({ consent: !!(c && c.v === CONSENT_VERSION), consentVersion: CONSENT_VERSION, signedIn: ss.ok, configured: !!env.CRED_KEY, me, lang, university, waitlist });
+        }
+        if (p === '/api/lang' && req.method === 'POST') {
+          const b = await req.json().catch(() => ({}));
+          return json(await setUserLang(env, uid, b.lang || b.language || ''));
+        }
+        if (p === '/api/university' && req.method === 'POST') {
+          const b = await req.json().catch(() => ({}));
+          const r = await setUserUniversity(env, uid, b.id || b.university_id);
+          return json(r, r.ok ? 200 : (r.error === 'unknown' ? 404 : 400));
+        }
+        if (p === '/api/university/notify' && req.method === 'POST') {
+          const b = await req.json().catch(() => ({}));
+          const r = await addWaitlist(env, uid, b.id || b.university_id);
+          return json(r, r.ok ? 200 : (r.error === 'unknown' ? 404 : 400));
+        }
+        if (p === '/api/universities' && req.method === 'GET') {
+          return json(catalog());
         }
         if (p === '/api/invite' && req.method === 'GET') {
           return json(await invitePayload(env, uid, origin));

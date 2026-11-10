@@ -41,8 +41,8 @@
   --leading-2xs:12px;--leading-xs:14px;--leading-sm:16px;--leading-md:18px;--leading-base:22px;--leading-lg:24px;--leading-xl:24px;--leading-2xl:28px;--leading-3xl:32px;--leading-display:36px;
   --dur-press:120ms;--dur-fast:200ms;--dur-base:300ms;--dur-slow:450ms;--dur-ambient:9000ms;
   --z-nav:20;--z-scrim:30;--z-sheet:31;--z-toast:40;--z-fx:50;
-  --font-sans:Inter,Pretendard,"Noto Sans KR",system-ui,sans-serif;
-  --font-ko:Pretendard,"Noto Sans KR",Inter,system-ui,sans-serif;
+  --font-sans:Inter,Pretendard,"Noto Sans KR","Noto Sans",system-ui,sans-serif;
+  --font-ko:Pretendard,"Noto Sans KR","Noto Sans",Inter,system-ui,sans-serif;
   --ease-spring:cubic-bezier(.34,1.56,.64,1);--ease-out:cubic-bezier(.2,.8,.2,1);--ease-in:cubic-bezier(.4,0,1,1);
   --ring-focus:0 0 0 3px color-mix(in srgb,var(--color-focus-ring) 35%,transparent);
   /* brand gradients: the pink end is the audited #C92A74, never the lighter #FF5FA2, so white text keeps contrast */
