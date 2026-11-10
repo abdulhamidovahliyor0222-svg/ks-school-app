@@ -146,7 +146,16 @@ export function shape(html) { return { len: html.length, title: (/<title>([^<]*)
 
 // Student name from a portal / sugang / menu page. English name wins over Korean.
 const looksLikeId = s => /^[A-Za-z]?\d{5,}$/.test(s) || /^\d{8,}$/.test(s);
-const looksLikeNameKo = s => /^[\uac00-\ud7a3]{2,6}(?:\s+[\uac00-\ud7a3]{1,6})?$/.test(s);
+const NOT_A_NAME_KO = /^(학생|교수|전공|학부|학과|학번|학적|학년|이름|성명|과목|출석|성적)$/;
+const looksLikeNameKo = s => {
+  const t = String(s || '').trim();
+  if (!t || looksLikeId(t) || /\d/.test(t) || NOT_A_NAME_KO.test(t)) return false;
+  const parts = t.split(/\s+/);
+  if (parts.length < 1 || parts.length > 8) return false;
+  if (!parts.every(p => /^[\uac00-\ud7a3]{1,8}$/.test(p))) return false;
+  const n = parts.join('').length;
+  return n >= 2 && n <= 24;
+};
 const looksLikeNameEn = s => /^[A-Za-z][A-Za-z .'\-]{1,60}$/.test(s) && /[A-Za-z]{2,}/.test(s) && !looksLikeId(s);
 export function parsePortalProfile(html) {
   const h = String(html || '');

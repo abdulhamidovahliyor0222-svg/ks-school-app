@@ -1,6 +1,6 @@
 // Multi-user backend tests. Everything is offline: the portal, e-class/Canvas, Telegram and AI are mocked.
 // No real credentials: the student ids and passwords below are invented.
-import w, { verifyInitData, CONSENT_VERSION, continueEclass, eclassKeepAlive, drainOutbox, migrateOwner } from './worker.js';
+import w, { verifyInitData, verifyInitDataEnv, CONSENT_VERSION, continueEclass, eclassKeepAlive, drainOutbox, migrateOwner } from './worker.js';
 import { UserStore, enqueueAll } from './store.js';
 import { makeD1, makeKV } from './d1mock.mjs';
 import crypto from 'node:crypto';
@@ -101,6 +101,11 @@ ok((await call('/api/me', { init: mkInit(A, 90000) }))[1].why === 'expired', 'ex
 ok((await call('/api/me', { init: mkInit('abc') }))[0] === 403, 'non-numeric Telegram id rejected');
 { const r = await call('/api/me', { uid: 99999 }); ok(r[0] === 200 && r[1].consentVersion === CONSENT_VERSION && r[1].signedIn === false, 'any valid user accepted, no allowlist'); }
 { const v = await verifyInitData(mkInit(A), BOT); ok(v.ok && String(v.user.id) === A, 'verifyInitData accepts a valid signature'); }
+{
+  const envBoth = { BOT_TOKEN: '9:NEWTOKEN', BOT_TOKEN_OLD: BOT };
+  const vNewPrimary = await verifyInitDataEnv(mkInit(A), envBoth);
+  ok(vNewPrimary.ok && vNewPrimary.bot === 'old', 'initData signed by the previous bot is still accepted');
+}
 
 // ---- 5. consent ----
 console.log('\n# consent');
@@ -359,12 +364,22 @@ console.log('\n# done');
   ok(acctN && acctN.name === 'Minjun', 'Account & privacy shows the portal name');
 
   const inv = (await call('/api/invite', { uid: INV, token: tokInv }))[1];
-  ok(inv && inv.link && inv.link.includes('start=ref_') && inv.code && inv.code.length === 8, 'invite link and code issued');
+  ok(inv && inv.link && inv.link.includes('t.me/korean_universities_bot?start=' + inv.code) && !inv.link.includes('start=ref_') && inv.code && inv.code.length === 6, 'invite link and 6-char code issued');
+  ok(inv.pretty && inv.pretty === inv.link.replace(/^https:\/\//, '') && !inv.pretty.startsWith('https://'), 'pretty link hides https');
+  ok(inv.shareText && inv.shareText.startsWith('Hey!') && inv.shareText.includes('Korean Universities') && inv.shareText.trim().endsWith(inv.pretty), 'share text leads with the pitch, pretty link last');
   ok(inv.qr && String(inv.qr).includes('<svg'), 'invite payload includes a QR svg');
   ok(inv.joined === 0 && !String(JSON.stringify(inv)).includes(REF), 'fresh invite has zero friends and no referred uid');
 
   const [hs] = await call('/tg/webhook', { m: 'POST', init: null, h: { 'x-telegram-bot-api-secret-token': 'tgsecret', 'content-type': 'application/json' }, b: { message: { chat: { id: Number(REF), type: 'private' }, from: { id: Number(REF) }, text: '/start ref_' + inv.code } } });
   ok(hs === 200, 'bot /start records the referral (status ' + hs + ')');
+  const welcome = [...mock.notif].reverse().find(x => x.photo || x.caption);
+  ok(welcome && String(welcome.photo || '').includes('/promo/share-1200x630.jpg') && /Korean Universities/.test(welcome.caption || '') && /Open app/.test(JSON.stringify(welcome.reply_markup || {})), 'new bot /start sends the promo photo welcome');
+
+  const beforeLegacy = mock.notif.length;
+  const [hl] = await call('/tg/legacy', { m: 'POST', init: null, h: { 'x-telegram-bot-api-secret-token': 'tgsecret', 'content-type': 'application/json' }, b: { message: { chat: { id: 1099, type: 'private' }, from: { id: 1099 }, text: '/start ab23cd' } } });
+  ok(hl === 200, 'legacy webhook accepts /start');
+  const move = mock.notif.slice(beforeLegacy).find(x => /We moved/.test(x.text || ''));
+  ok(move && String(JSON.stringify(move.reply_markup || '')).includes('korean_universities_bot') && String(JSON.stringify(move.reply_markup || '')).includes('start=ab23cd'), 'old bot points friends to the new bot with the same code');
   const after = (await call('/api/invite', { uid: INV, token: tokInv }))[1];
   ok(after.joined === 1 && after.signedIn === 0 && after.badge === 'Campus starter', 'join counted; sign-in not yet; starter badge');
 

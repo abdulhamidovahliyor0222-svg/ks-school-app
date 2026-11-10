@@ -3,7 +3,7 @@ import { runPrivateSync, eclassConnect, submitOtp, continueEclass } from './work
 import { UserStore } from './store.js';
 import { makeD1, makeKV } from './d1mock.mjs';
 import { parseTimetable, parseGrades, parseAttendance, parseSportalBoard, parsePortalProfile, Jar, decodeBody, iframeLogin, portalReason } from './ks.js';
-import { friendlyPersonName, formatRoom, displayName, parseRefCode, inviteLadder, inviteLinks } from './names.js';
+import { friendlyPersonName, formatRoom, displayName, parseRefCode, inviteLadder, inviteLinks, inviteShareText } from './names.js';
 import { qrSvg } from './qr.js';
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
 
@@ -23,22 +23,27 @@ ok(parseSportalBoard(`<a href='?mCode=MN026-031&mode=view&mgr_seq=1&board_seq=99
   const p2 = parsePortalProfile('<div>박민준님 환영합니다</div><script>var userNm="박민준"; var engNm="PARK MINJUN";</script>');
   ok(p2.nameKo === '박민준' && p2.nameEn === 'PARK MINJUN', 'profile from menu greeting + JS');
   ok(!parsePortalProfile('<th>학번</th><td>a202312345</td>').nameEn && !parsePortalProfile('<th>학번</th><td>a202312345</td>').nameKo, 'student id is not a name');
+  const p3 = parsePortalProfile("<td class='tdttlC1-1'>이름</td><td class='tdcontentC1-1'>가 나 다 라</td>");
+  ok(p3.nameKo === '가 나 다 라', 'multi-token hangul name from 이름 field');
   ok(friendlyPersonName('PARK MINJUN', '박민준', 'Akhliyor') === 'Minjun', 'Korean-order English name -> given name');
   ok(friendlyPersonName('MINJUN PARK', '', 'Akhliyor') === 'Minjun', 'Western-order English name -> given name');
   ok(friendlyPersonName('ABDULKHAMIDOV AKHLIYOR', '', 'X') === 'Akhliyor', 'all-caps family given -> given name');
   ok(friendlyPersonName('', '박민준', 'Akhliyor') === '박민준', 'Korean name when no English');
   ok(friendlyPersonName('', '', 'Akhliyor') === 'Akhliyor', 'Telegram fallback');
   ok(displayName({ first_name: 'Akhliyor', name: 'Minjun' }) === 'Minjun', 'displayName prefers portal name');
+  ok(displayName({ first_name: 'Akhliyor' }) === 'Student', 'displayName never uses Telegram first name');
   ok(formatRoom('Bldg.30 #702') === 'Bldg 30 · Room 702', 'format Bldg.30 #702');
   ok(formatRoom('Bldg.30 #402') === 'Bldg 30 · Room 702'.replace('702','402'), 'format Bldg.30 #402');
   ok(formatRoom('9-301') === 'Bldg 9 · Room 301', 'format 9-301');
-  ok(parseRefCode('ref_ab23cd45') === 'ab23cd45' && !parseRefCode('ref_OWNUID01'), 'ref code shape');
-  ok(inviteLinks('ab23cd45').link.includes('start=ref_ab23cd45'), 'invite deep link');
-{
+  ok(parseRefCode('ref_ab23cd45') === 'ab23cd45' && !parseRefCode('ref_OWNUID01'), 'legacy ref_ code still parses');
+  ok(parseRefCode('ab23cd') === 'ab23cd' && parseRefCode('https://t.me/korean_universities_bot?start=ab23cd') === 'ab23cd', 'bare 6-char code and t.me URL parse');
+  ok(inviteLinks('ab23cd').link.includes('start=ab23cd') && !inviteLinks('ab23cd').link.includes('start=ref_'), 'new invite links drop ref_ prefix');
+  ok(inviteLinks('ab23cd').pretty === 't.me/korean_universities_bot?start=ab23cd', 'pretty link has no https');
+  ok(inviteLinks('ab23cd', 'ksuni_bot').link.includes('t.me/ksuni_bot?start=ab23cd'), 'invite link uses the given bot username');
+  const share = inviteShareText(inviteLinks('ab23cd').link);
+  ok(share.startsWith('Hey!') && share.trim().endsWith('t.me/korean_universities_bot?start=ab23cd') && !share.includes('https://'), 'share text leads with the pitch and puts the pretty link last');
   const svg = qrSvg(inviteLinks('demo8k2p').link, { sizePx: 240, pad: 3 });
-  ok(/^<svg /.test(svg) && /viewBox="0 0 39 39"/.test(svg) && /width="240"/.test(svg) && svg.length > 2000, 'invite QR svg is a crisp 240px code');
-}
-
+  ok(/^<svg /.test(svg) && /viewBox="0 0 (35|39) \1"/.test(svg) && /width="240"/.test(svg) && svg.length > 2000, 'invite QR svg is a crisp 240px code');
   ok(inviteLadder(2).badge === 'Campus starter' && inviteLadder(2).next.at === 3, 'milestone ladder');
 }
 

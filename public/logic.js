@@ -146,9 +146,11 @@ function friendlyPersonName(nameEn, nameKo, fallback) {
   return cleanNm(fallback) || '';
 }
 function displayName(me, fallback) {
-  fallback = fallback || 'there';
+  fallback = fallback || 'Student';
   if (!me) return fallback;
-  return cleanNm(me.name) || friendlyPersonName(me.name_en || me.nameEn, me.name_ko || me.nameKo, me.telegram_first_name || me.first_name) || fallback;
+  const portal = cleanNm(me.name) || friendlyPersonName(me.name_en || me.nameEn, me.name_ko || me.nameKo, '');
+  if (portal) return portal;
+  return fallback;
 }
 function formatRoom(raw) {
   const s = cleanNm(raw); if (!s) return '';
