@@ -4,6 +4,7 @@ import { UserStore } from './store.js';
 import { makeD1, makeKV } from './d1mock.mjs';
 import { parseTimetable, parseGrades, parseAttendance, parseSportalBoard, parsePortalProfile, Jar, decodeBody, iframeLogin, portalReason } from './ks.js';
 import { friendlyPersonName, formatRoom, displayName, parseRefCode, inviteLadder, inviteLinks } from './names.js';
+import { qrSvg } from './qr.js';
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
 
 // ---- parsers ----
@@ -33,6 +34,11 @@ ok(parseSportalBoard(`<a href='?mCode=MN026-031&mode=view&mgr_seq=1&board_seq=99
   ok(formatRoom('9-301') === 'Bldg 9 · Room 301', 'format 9-301');
   ok(parseRefCode('ref_ab23cd45') === 'ab23cd45' && !parseRefCode('ref_OWNUID01'), 'ref code shape');
   ok(inviteLinks('ab23cd45').link.includes('start=ref_ab23cd45'), 'invite deep link');
+{
+  const svg = qrSvg(inviteLinks('demo8k2p').link, { sizePx: 240, pad: 3 });
+  ok(/^<svg /.test(svg) && /viewBox="0 0 39 39"/.test(svg) && /width="240"/.test(svg) && svg.length > 2000, 'invite QR svg is a crisp 240px code');
+}
+
   ok(inviteLadder(2).badge === 'Campus starter' && inviteLadder(2).next.at === 3, 'milestone ladder');
 }
 

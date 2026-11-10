@@ -133,14 +133,14 @@ const cleanNm = s => String(s || '').replace(/\s+/g, ' ').replace(/[<>]/g, '').t
 function friendlyPersonName(nameEn, nameKo, fallback) {
   const en = cleanNm(nameEn), ko = cleanNm(nameKo);
   if (en && isLatin(en)) {
-    const tokens = en.split(' ').filter(Boolean);
-    if (tokens.length === 1) return titleCase(tokens[0]);
-    const low = tokens.map(t => t.toLowerCase().replace(/[^a-z]/g, ''));
+    const parts = en.split(' ').filter(Boolean);
+    if (parts.length === 1) return titleCase(parts[0]);
+    const low = parts.map(t => t.toLowerCase().replace(/[^a-z]/g, ''));
     const firstIsKr = KR_SURNAMES.has(low[0]), lastIsKr = KR_SURNAMES.has(low[low.length - 1]);
-    if (firstIsKr && !lastIsKr) return titleCase(tokens[1] || tokens[0]);
-    if (lastIsKr && !firstIsKr) return titleCase(tokens[0]);
-    if (tokens.every(t => t === t.toUpperCase())) return titleCase(tokens[tokens.length - 1]);
-    return titleCase(tokens[0]);
+    if (firstIsKr && !lastIsKr) return titleCase(parts[1] || parts[0]);
+    if (lastIsKr && !firstIsKr) return titleCase(parts[0]);
+    if (parts.every(t => t === t.toUpperCase())) return titleCase(parts[parts.length - 1]);
+    return titleCase(parts[0]);
   }
   if (ko && isHangul(ko)) return ko;
   return cleanNm(fallback) || '';
