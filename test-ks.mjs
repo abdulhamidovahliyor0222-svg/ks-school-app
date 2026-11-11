@@ -14,6 +14,9 @@ ok(parseAttendance(`<table><tr><td>2026</td><td>2</td><td>OA212004</td><td>HRM</
 const list = `<table><tr><th>과목코드</th><th>교과목명</th><th>학점</th><th>담당교수</th><th>강의시간</th><th>강의실</th></tr><tr><td>C1</td><td>운영체제</td><td>3</td><td>김교수</td><td>월1-2</td><td>A101</td></tr></table>`;
 ok(parseTimetable(list)[0].professor === '김교수', 'list timetable');
 ok(parseGrades(`<table><tr><th>년도</th><th>교과목명</th><th>학점</th><th>등급</th><th>평점</th></tr><tr><td>2026-1</td><td>운영체제</td><td>3</td><td>A+</td><td>4.5</td></tr></table>`)[0].score === 'A+ · 4.5', 'grades');
+const gCat = parseGrades(`<table><tr><th>년도</th><th>교과목명</th><th>학점</th><th>등급</th><th>이수구분</th></tr><tr><td>2023-1</td><td>경영학원론</td><td>3</td><td>A+</td><td>학부기초</td></tr></table>`);
+ok(gCat[0] && gCat[0].category === '학부기초' && gCat[0].credits === '3', 'grades include 이수구분');
+
 ok(parseAttendance(`<table><tr><th>교과목명</th><th>출석</th><th>결석</th><th>지각</th></tr><tr><td>운영체제</td><td>10</td><td>1</td><td>0</td></tr></table>`)[0].status.includes('absent 1'), 'attendance');
 ok(parseSportalBoard(`<a href='?mCode=MN026-031&mode=view&mgr_seq=1&board_seq=99'>공지 <b>A</b></a></td><td class="date">2026.11.01</td>`)[0].id === 'sp|99', 'sportal board');
 

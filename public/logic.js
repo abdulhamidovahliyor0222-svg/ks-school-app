@@ -63,6 +63,64 @@ const attCounts = st => { const m = /present\s*(\d+)\D+late\s*(\d+)\D+early\s*(\
 const attVal = st => { const s = String(st || '').toLowerCase(); if (/결석|absent|결/.test(s) && !/출석/.test(s)) return 0; if (/지각|late|조퇴|early/.test(s)) return 0.5; if (/출석|present|attend|ok|인정|excused/.test(s)) return 1; return null; };
 const submitted = it => /submit|제출|완료|done|graded|채점|turned/i.test(String(it.status || '')) && !/미제출|not|un/i.test(String(it.status || ''));
 
+
+function creditCategory(raw) {
+  const s = String(raw || '').replace(/\s+/g, '');
+  if (!s) return '';
+  if (/공학기초|약학기초|EngineeringBasic|PharmacyBasic/i.test(s)) return 'genedElective';
+  if (/기초교양|기본공통교양|교양필수|BasicGeneral/i.test(s)) return 'genedBasic';
+  if (/선택교양|역량교양|일반교양|ElectiveGeneral|핵심역량/i.test(s)) return 'genedElective';
+  if (/^교양$|교양과정|GeneralEducation/i.test(s)) return 'gened';
+  if (/학부\(전공\)기초|학부기초|전공기초|BasicUnder|UndergraduateBasic/i.test(s)) return 'majorFound';
+  if (/자유선택|FreeElective/i.test(s)) return 'elective';
+  if (/전공필수|전공학점|^전공$|전공과목|Major|융합전|복부전|\b부전/i.test(s) || (/전공/.test(s) && !/기초/.test(s))) return 'major';
+  if (/교직|Teaching|기타|Other/i.test(s)) return 'other';
+  return 'other';
+}
+function catBucket(cat) {
+  if (cat === 'genedBasic' || cat === 'genedElective' || cat === 'gened') return 'gened';
+  return cat || '';
+}
+function countsAsEarned(v) {
+  const s = String(v == null ? '' : v).trim();
+  if (!s) return false;
+  const head = s.split('·')[0].trim();
+  if (/^(F|NP|WF|W|Fail|낙제)$/i.test(head.replace(/\s/g, ''))) return false;
+  const sc = score(s);
+  if (sc && sc.letter === 'F') return false;
+  if (sc && sc.letter === 'P') return true;
+  if (sc && sc.gp != null) return sc.gp > 0;
+  if (/^[A-D][+-]?0?$/i.test(head.replace(/\s/g, ''))) return true;
+  if (/^(P(ASS)?|S|이수|급제)$/i.test(head.replace(/\s/g, ''))) return true;
+  return false;
+}
+
+const KS_TRACKS = [
+  { id: 'general', total: 130, categories: { gened: 28, majorFound: 18, major: 54, elective: 30 } },
+  { id: 'nursing', total: 140, categories: null },
+  { id: 'architecture', total: 160, categories: null },
+  { id: 'pharmacyTransfer', total: 160, categories: null },
+  { id: 'pharmacy6', total: 240, categories: null }
+];
+function graduationRules(uniId) {
+  const id = String(uniId || '');
+  if (id === 'ks') return { uni: 'ks', defaultTrack: 'general', tracks: KS_TRACKS, total: 130 };
+  return { uni: id, defaultTrack: '', tracks: [], total: null };
+}
+function graduationPlan({ earned, required, planned, pace }) {
+  const e = Math.max(0, Number(earned) || 0);
+  const req = Math.max(0, Number(required) || 0);
+  const plan = Math.max(0, Number(planned) || 0);
+  const p = Math.max(0, Number(pace) || 0);
+  const remaining = Math.max(0, req - e);
+  const afterThis = Math.max(0, remaining - plan);
+  let moreSemesters = null;
+  if (!req) moreSemesters = null;
+  else if (remaining === 0 || plan >= remaining) moreSemesters = 0;
+  else if (p > 0) moreSemesters = Math.ceil(afterThis / p);
+  return { earned: e, required: req, planned: plan, pace: p, remaining, afterThis, moreSemesters, pct: req ? Math.min(100, e / req * 100) : 0 };
+}
+
 function performance(items, now = Date.now()) {
   const C = courses(items); const map = new Map();
   // Current term = latest YYYY-N seen on timetable/attendance; older portal grades are transcript, "GPA YYYY-N" rows are term GPAs.
@@ -71,13 +129,13 @@ function performance(items, now = Date.now()) {
   const get = n => { const c = C.find(n); if (!c) return null; if (!map.has(c.k)) map.set(c.k, { key: c.k, name: c.name, color: c.color, grades: [], att: [], asg: [], total: null, credits: null, attPct: null }); return map.get(c.k); };
   for (const it of items) {
     if (it.type === 'grade' && it.tab === 'portal' && (it.label === 'term' || /^GPA\s*\d{4}-\d$/i.test(it.title || ''))) { const g = parseFloat(it.score); if (!isNaN(g)) gpaHist.push({ term: it.date || String(it.title).replace(/^GPA\s*/i, ''), gpa: g, credits: +it.credits || 0 }); continue; }
-    if (it.type === 'grade' && it.tab === 'portal' && TERM.test(it.date || '') && term && it.date < term) { transcript.push({ term: it.date, title: it.title, score: it.score, credits: +it.credits || 0, sc: score(it.score) }); continue; }
+    if (it.type === 'grade' && it.tab === 'portal' && TERM.test(it.date || '') && term && it.date < term) { transcript.push({ term: it.date, title: it.title, score: it.score, credits: +it.credits || 0, sc: score(it.score), category: it.category || '' }); continue; }
     const n = courseName(it); const r = get(n); if (!r) continue;
     if (it.type === 'timetable') { r.tt = 1; if (it.credits) r.credits = +it.credits || r.credits; if (it.professor) r.professor = it.professor; }
     else if (it.type === 'grade') {
       const sc = score(it.score);
       const courseLevel = it.tab === 'portal' && (!it.course || norm(it.title) === norm(it.course) || /total|final grade|총점|성적/i.test(it.title));
-      if (courseLevel && sc) { r.total = { ...sc, label: it.score }; if (it.credits) r.credits = +it.credits || r.credits; }
+      if (courseLevel && sc) { r.total = { ...sc, label: it.score }; if (it.credits) r.credits = +it.credits || r.credits; if (it.category) r.category = it.category; }
       else r.grades.push({ title: it.title, score: it.score, sc, ts: it.ts, date: it.date || it.due });
     } else if (it.type === 'attendance') {
       if (it.credits && !r.credits) r.credits = +it.credits || null; if (it.professor && !r.professor && !it.ko) r.professor = it.professor;
@@ -118,7 +176,25 @@ function performance(items, now = Date.now()) {
   const attAvg = cT ? cnts.reduce((a, r) => a + r.attCnt.present, 0) / cT * 100 : att.length ? att.reduce((a, r) => a + r.attPct, 0) / att.length : null;
   const sorted = scored.slice().sort((a, b) => b.pct - a.pct);
   const asgAll = rows.flatMap(r => r.asg);
-  return { rows, gpa, avg, attAvg, best: sorted[0] || null, weakest: sorted.length > 1 ? sorted.at(-1) : null, atRisk: rows.filter(r => r.risk.length), done: asgAll.filter(a => a.sub).length, totalAsg: asgAll.length, term, gpaHist, cumGpa: cum, transcript, earned: hc };
+  const earnedByCat = {};
+  const seenE = new Set();
+  let courseSum = 0;
+  const addEarned = (title, credits, scoreStr, category, termKey) => {
+    const cr = +credits || 0;
+    if (!cr || !countsAsEarned(scoreStr)) return;
+    const id = (termKey || '') + '|' + (title || '');
+    if (seenE.has(id)) return;
+    seenE.add(id);
+    courseSum += cr;
+    if (category) {
+      const b = catBucket(creditCategory(category)) || 'other';
+      earnedByCat[b] = (earnedByCat[b] || 0) + cr;
+    }
+  };
+  transcript.forEach(c => addEarned(c.title, c.credits, c.score, c.category, c.term));
+  rows.forEach(r => { if (r.total && r.total.label) addEarned(r.name, r.credits, r.total.label, r.category, term || 'current'); });
+  const earned = hc > 0 ? hc : courseSum;
+  return { rows, gpa, avg, attAvg, best: sorted[0] || null, weakest: sorted.length > 1 ? sorted.at(-1) : null, atRisk: rows.filter(r => r.risk.length), done: asgAll.filter(a => a.sub).length, totalAsg: asgAll.length, term, gpaHist, cumGpa: cum, transcript, earned, earnedByCat: Object.keys(earnedByCat).length ? earnedByCat : null, courseCredits: courseSum };
 }
 
 function left(due, now = Date.now()) { const d = parseDate(due); if (!d) return null; const ms = d - now; const a = Math.abs(ms); const days = Math.floor(a / 864e5), hrs = Math.floor(a % 864e5 / 36e5), mins = Math.floor(a % 36e5 / 6e4); return { ms, d, txt: ms < 0 ? 'Overdue' : days ? `${days}d ${hrs}h` : hrs ? `${hrs}h ${mins}m` : `${mins}m`, level: ms < 0 ? 'over' : ms < 864e5 ? 'hot' : ms < 3 * 864e5 ? 'warm' : 'cool' }; }
@@ -164,7 +240,7 @@ function formatRoom(raw) {
 }
 function roomLine(raw) { return formatRoom(raw) || 'Room TBA'; }
 
-const api = { PALETTE, DAYS, parseDate, dayKey, kstNow, toMin, norm, courses, timetable, nextClass, score, attVal, attCounts, submitted, performance, left, deadlines, courseName, friendlyPersonName, displayName, formatRoom, roomLine };
+const api = { PALETTE, DAYS, parseDate, dayKey, kstNow, toMin, norm, courses, timetable, nextClass, score, attVal, attCounts, submitted, performance, left, deadlines, courseName, friendlyPersonName, displayName, formatRoom, roomLine, creditCategory, catBucket, countsAsEarned, graduationRules, graduationPlan };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 g.KSL = api;

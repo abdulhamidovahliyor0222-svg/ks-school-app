@@ -19,6 +19,27 @@ ok(typeof ctx.__L === 'object', 'logic.js evaluates without throwing');
 ok(!/password|otp|secret|token/i.test(src.replace(/\/\/.*/g, '')), 'logic.js contains no credential handling');
 if (ctx.__L.score) ok(typeof ctx.__L.score(10, 3) === 'number', 'score() returns a number');
 if (ctx.__L.gpa) ok(ctx.__L.gpa([{ score: 'A+', credits: '3' }]) >= 0, 'gpa() handles a graded course');
+const GL = ctx.KSL;
+ok(!!GL, 'KSL is exported');
+if (GL) {
+  ok(GL.creditCategory('기초교양') === 'genedBasic' && GL.creditCategory('선택교양') === 'genedElective' && GL.creditCategory('학부기초') === 'majorFound' && GL.creditCategory('전공') === 'major' && GL.creditCategory('자유선택') === 'elective', 'credit categories map');
+  ok(GL.countsAsEarned('A+ · 4.5') && GL.countsAsEarned('P') && GL.countsAsEarned('B0') && !GL.countsAsEarned('F') && !GL.countsAsEarned('86/100'), 'only completed passing grades count as earned');
+  ok(GL.graduationRules('ks').total === 130 && GL.graduationRules('ks').tracks[0].categories.major === 54, 'Kyungsung default is 130, with 2023 general-major category split');
+  ok(GL.graduationRules('pnu').total == null, 'other universities have no prefilled total');
+  const plan = GL.graduationPlan({ earned: 114, required: 130, planned: 16, pace: 15 });
+  ok(plan.remaining === 16 && plan.moreSemesters === 0 && Math.round(plan.pct) === 88, '16 credits this semester finishes a 114/130 plan');
+  const plan2 = GL.graduationPlan({ earned: 90, required: 130, planned: 15, pace: 15 });
+  ok(plan2.afterThis === 25 && plan2.moreSemesters === 2, '25 credits after this semester is two more terms at 15');
+  const perf = GL.performance([
+    { type: 'attendance', tab: 'portal', title: 'Now', course: 'Now', date: '2026-2', status: 'present 1 · late 0 · left early 0 · absent 0' },
+    { type: 'grade', tab: 'portal', title: 'GPA 2025-2', label: 'term', score: '3.8', credits: '15', date: '2025-2' },
+    { type: 'grade', tab: 'portal', title: 'Old', course: 'Old', score: 'A+', credits: '3', date: '2025-2', category: '전공' },
+    { type: 'grade', tab: 'portal', title: 'Fail', course: 'Fail', score: 'F', credits: '3', date: '2025-2', category: '전공' }
+  ]);
+  ok(perf.earned === 15, 'term confirmed credits are preferred for the earned total');
+  ok(perf.earnedByCat && perf.earnedByCat.major === 3, 'failed courses are excluded from the category tally');
+}
+
 
 
 // ---------- static checks: design tokens, contrast, a11y, sizes ----------

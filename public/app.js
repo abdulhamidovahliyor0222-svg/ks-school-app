@@ -337,6 +337,95 @@ function riskText(x) {
   if (x === 'Dropping') return tx('grades.dropping');
   return x || '';
 }
+function uniId() { return ((S.me && S.me.university) || {}).id || ''; }
+function loadGradPrefs(uni, rules, defaultPlanned) {
+  let p = {};
+  try { p = JSON.parse(localStorage.getItem('ks_grad') || '{}') || {}; } catch {}
+  if (p.uni && uni && p.uni !== uni) p = {};
+  const track = (rules.tracks || []).find(x => x.id === p.track) || (rules.defaultTrack ? (rules.tracks || []).find(x => x.id === rules.defaultTrack) : null);
+  const required = Number(p.required) > 0 ? Number(p.required) : (track ? track.total : (rules.total || ''));
+  const planned = (p.planned != null && p.planned !== '' && Number.isFinite(Number(p.planned))) ? Number(p.planned) : defaultPlanned;
+  const pace = Number(p.pace) > 0 ? Number(p.pace) : 15;
+  return { uni, track: p.track || (track && track.id) || '', required, planned, pace };
+}
+function saveGradPrefs(p) { if (Q.has('shot')) return; try { localStorage.setItem('ks_grad', JSON.stringify(p)); } catch {} }
+function gradPlanText(plan) {
+  if (!plan.required) return tx('grades.gradPlanEnterRequired');
+  if (plan.remaining === 0) return tx('grades.gradDone');
+  if (plan.moreSemesters === 0) return tx('grades.gradPlanDoneThis', { n: plan.planned });
+  if (plan.moreSemesters == null) return tx('grades.gradPlanNeedPace');
+  return tx('grades.gradPlanMore', { left: plan.afterThis, pace: plan.pace, n: plan.moreSemesters });
+}
+function currentGradState() {
+  const uni = uniId();
+  const required = Math.max(0, Number(($('#gradRequired') || {}).value) || 0);
+  const planned = Math.max(0, Number(($('#gradPlanned') || {}).value) || 0);
+  const pace = Math.max(0, Number(($('#gradPace') || {}).value) || 0);
+  const on = document.querySelector('.grad-track.on');
+  return { uni, track: on ? on.dataset.gradtrack : '', required, planned, pace };
+}
+function paintGradLive() {
+  if (!L.graduationPlan) return;
+  const P = D().perf;
+  const st = currentGradState();
+  saveGradPrefs(st);
+  const plan = L.graduationPlan({ earned: P.earned || 0, required: st.required, planned: st.planned, pace: st.pace });
+  const out = $('#gradOut'); if (out) out.textContent = gradPlanText(plan);
+  const rem = $('#gradRemain'); if (rem) rem.textContent = st.required ? (plan.remaining === 0 ? tx('grades.gradDone') : tx('grades.gradRemaining', { n: plan.remaining })) : tx('grades.gradEditHint');
+  const earned = $('#gradEarned'); if (earned) earned.textContent = st.required ? tx('grades.gradEarnedOf', { earned: plan.earned, required: st.required }) : String(plan.earned || 0);
+  const ringEl = document.querySelector('#gradCard .ring .pr');
+  const label = document.querySelector('#gradCard .ring .c');
+  const size = 88, stroke = 8, r = (size - stroke) / 2, c = 2 * Math.PI * r;
+  const off = c * (1 - Math.max(0, Math.min(100, plan.pct)) / 100);
+  if (ringEl) { ringEl.dataset.off = String(off); ringEl.style.strokeDashoffset = off; }
+  if (label) label.textContent = st.required ? Math.round(plan.pct) + '%' : '—';
+}
+const GRAD_TRACK_KEY = { general: 'gradTrackGeneral', nursing: 'gradTrackNursing', architecture: 'gradTrackArchitecture', pharmacyTransfer: 'gradTrackPharmacyT', pharmacy6: 'gradTrackPharmacy6' };
+const GRAD_CAT_KEY = { gened: 'gradCatGened', majorFound: 'gradCatMajorFound', major: 'gradCatMajor', elective: 'gradCatElective', other: 'gradCatOther' };
+function gradCard(P) {
+  const uni = uniId();
+  const rules = L.graduationRules ? L.graduationRules(uni) : { uni, tracks: [], total: null };
+  const currentCr = (P.rows || []).reduce((a, r) => a + (r.credits || 0), 0);
+  const prefs = loadGradPrefs(uni, rules, currentCr || 15);
+  const plan = L.graduationPlan ? L.graduationPlan({ earned: P.earned || 0, required: prefs.required, planned: prefs.planned, pace: prefs.pace }) : { earned: P.earned || 0, required: prefs.required, remaining: 0, pct: 0 };
+  const trackObj = (rules.tracks || []).find(x => x.id === prefs.track) || ((prefs.track || uni !== 'ks') ? null : (rules.tracks || [])[0]);
+  const cats = trackObj && trackObj.categories;
+  const catOrder = ['gened', 'majorFound', 'major', 'elective'];
+  let catRows = '';
+  if (cats) {
+    catRows = catOrder.map(id => {
+      if (!cats[id]) return '';
+      const got = (P.earnedByCat && P.earnedByCat[id]) || 0;
+      const pct = Math.min(100, got / cats[id] * 100);
+      return `<div class="grad-cat"><div class="grad-cat-h"><span>${esc(tx('grades.' + GRAD_CAT_KEY[id]))}</span><b>${esc(tx('grades.gradCatOf', { earned: got, required: cats[id] }))}</b></div><div class="grad-bar" aria-hidden="true"><i style="width:${pct}%"></i></div></div>`;
+    }).join('');
+  } else if (P.earnedByCat) {
+    catRows = Object.entries(P.earnedByCat).map(([id, got]) => `<div class="grad-cat"><div class="grad-cat-h"><span>${esc(tx('grades.' + (GRAD_CAT_KEY[id] || 'gradCatOther')))}</span><b>${got}</b></div></div>`).join('');
+  }
+  const tracks = (rules.tracks || []).map(x => `<button type="button" class="grad-track${prefs.track === x.id ? ' on' : ''}" data-gradtrack="${x.id}">${esc(tx('grades.' + (GRAD_TRACK_KEY[x.id] || x.id)))}</button>`).join('');
+  const remainTxt = plan.required ? (plan.remaining === 0 ? tx('grades.gradDone') : tx('grades.gradRemaining', { n: plan.remaining })) : tx('grades.gradEditHint');
+  const showGeneralNote = uni === 'ks' && (prefs.track === 'general' || !prefs.track);
+  return `<section class="card grad-card" id="gradCard">
+    <div class="card-h"><span class="title">${ico('cap', 20)}${esc(tx('grades.gradTitle'))}</span></div>
+    <div class="grad-top">${ring(plan.pct, 88, 8, 'var(--color-brand-violet)', plan.required ? Math.round(plan.pct) + '%' : '—')}
+      <div class="grad-stats"><div class="grad-earned" id="gradEarned">${esc(plan.required ? tx('grades.gradEarnedOf', { earned: plan.earned, required: plan.required }) : String(plan.earned || 0))}</div>
+      <div class="grad-remain" id="gradRemain">${esc(remainTxt)}</div>
+      <p class="grad-hint">${esc(tx('grades.gradEditHint'))}</p></div></div>
+    ${catRows ? `<div class="grad-cats">${catRows}</div>` : ''}
+    ${tracks ? `<div class="grad-tracks" role="group" aria-label="${esc(tx('grades.gradRequired'))}">${tracks}</div>` : ''}
+    <div class="grad-fields">
+      <label class="fld"><span>${esc(tx('grades.gradRequired'))}</span><input id="gradRequired" data-grad="required" type="number" min="1" max="400" inputmode="decimal" value="${prefs.required || ''}"></label>
+      <label class="fld"><span>${esc(tx('grades.gradPlanned'))}</span><input id="gradPlanned" data-grad="planned" type="number" min="0" max="30" inputmode="decimal" value="${prefs.planned ?? ''}"></label>
+      <label class="fld"><span>${esc(tx('grades.gradPace'))}</span><input id="gradPace" data-grad="pace" type="number" min="0" max="30" inputmode="decimal" value="${prefs.pace || ''}"></label>
+    </div>
+    <p class="grad-out" id="gradOut">${esc(gradPlanText(plan))}</p>
+    <p class="grad-note">${esc(tx('grades.gradNote'))}</p>
+    ${showGeneralNote ? `<p class="grad-note">${esc(tx('grades.gradNoteCats'))}</p>` : ''}
+    <p class="grad-note">${esc(tx('grades.gradAlso'))}</p>
+    ${!(P.earned || P.courseCredits) ? `<p class="grad-note">${esc(tx('grades.gradNoData'))}</p>` : ''}
+  </section>`;
+}
+
 const VIEWS = {
   home() {
     const d = D(); const name = studentName(tx('app.student'));
@@ -422,7 +511,9 @@ const VIEWS = {
     const credits = P.rows.reduce((a, r) => a + (r.credits || 0), 0) || P.earned || 0;
     const head = pageHead({ title: tx('grades.title'), sub: term });
     if (S.loading && !S.data) return head + `<div class="stack">${skel(3, 150)}</div>`;
-    if (!P.rows.length) return head + `<div class="stack"><div class="card empty-card"><div class="h3">${esc(tx('grades.noYet'))}</div><p>${esc(tx('grades.noYetHint'))}</p><button class="btn full" data-act="refreshdata">${esc(tx('home.refresh'))}</button></div></div>`;
+    const hasHist = !!(P.earned || (P.transcript && P.transcript.length) || (P.gpaHist && P.gpaHist.length));
+    if (!P.rows.length && !hasHist) return head + `<div class="stack"><div class="card empty-card"><div class="h3">${esc(tx('grades.noYet'))}</div><p>${esc(tx('grades.noYetHint'))}</p><button class="btn full" data-act="refreshdata">${esc(tx('home.refresh'))}</button></div>${gradCard(P)}</div>`;
+    if (!P.rows.length) return head + `<div class="stack">${gradCard(P)}${history(P)}</div>`;
     const termsSeen = [...new Set((P.gpaHist || []).map(x => x.term).filter(Boolean))];
     const prev = P.gpaHist && P.gpaHist.length >= 2 ? P.gpaHist.at(-2) : null;
     const curH = P.gpaHist && P.gpaHist.length ? P.gpaHist.at(-1) : null;
@@ -446,7 +537,7 @@ const VIEWS = {
     if (P.best) flags.push(`<button class="flag g" data-course="${esc(P.best.key)}"><span class="fi">${ico('trend-up', 18)}</span><span class="ft">${esc(tx('grades.bestRow', { name: P.best.name, score: Math.round(P.best.pct) }))}</span></button>`);
     if (P.weakest && P.weakest !== P.best) flags.push(`<button class="flag b" data-course="${esc(P.weakest.key)}"><span class="fi">${ico('trend-down', 18)}</span><span class="ft">${esc(tx('grades.weakestRow', { name: P.weakest.name, score: Math.round(P.weakest.pct) }))}</span></button>`);
     P.atRisk.forEach(r => flags.push(`<button class="flag r" data-course="${esc(r.key)}"><span class="fi">${ico('warning', 18)}</span><span class="ft">${esc(r.name)} · ${esc((r.risk || []).map(riskText).join(', '))}</span></button>`));
-    return head + `<div class="stack">${hero}${flags.length ? `<div class="flags">${flags.join('')}</div>` : ''}${list}${history(P)}</div>`;
+    return head + `<div class="stack">${hero}${gradCard(P)}${flags.length ? `<div class="flags">${flags.join('')}</div>` : ''}${list}${history(P)}</div>`;
   },
 
   updates() {
@@ -1578,6 +1669,20 @@ async function boot() {
 
 // ---------- events ----------
 document.addEventListener('click', async e => {
+  const gradTrack = e.target.closest('[data-gradtrack]');
+  if (gradTrack) {
+    e.preventDefault();
+    const uni = uniId();
+    const rules = L.graduationRules ? L.graduationRules(uni) : { tracks: [] };
+    const track = (rules.tracks || []).find(x => x.id === gradTrack.dataset.gradtrack);
+    const cur = $('#gradRequired') ? currentGradState() : loadGradPrefs(uni, rules, 15);
+    cur.track = track ? track.id : '';
+    if (track) cur.required = track.total;
+    saveGradPrefs(cur);
+    hap('sel');
+    render();
+    return;
+  }
   const langBtn = e.target.closest('[data-langapp]'); if (langBtn) { e.preventDefault(); chooseLang(langBtn.dataset.langapp); return; }
   const themePrefBtn = e.target.closest('[data-themepref]'); if (themePrefBtn) { e.preventDefault(); setThemePref(themePrefBtn.dataset.themepref); hap('sel'); render(); return; }
   const pick = e.target.closest('[data-pickuni]'); if (pick) { e.preventDefault(); chooseUniversity(pick.dataset.pickuni); return; }
@@ -1660,7 +1765,7 @@ document.addEventListener('change', e => { if (e.target.id === 'ckAgree' || e.ta
 document.addEventListener('input', e => { const oi = e.target.dataset && e.target.dataset.otpi;
   if (oi != null) { const v = (e.target.value || '').replace(/\D/g, '').slice(-1); e.target.value = v; if (v && +oi < 5) { const n = document.querySelector(`[data-otpi="${+oi + 1}"]`); if (n) n.focus(); } return; }
   if (e.target.id === 'delWord') { const b = $('#delGo'); if (b) b.disabled = e.target.value !== 'DELETE'; return; }
-  const sm = e.target.dataset && e.target.dataset.sm; if (sm) { S.sm[sm] = e.target.value; const b = document.querySelector('[data-act=subreview]'); if (b) b.disabled = !(S.sm.files.length || S.sm.text.trim()); return; } const m = e.target.dataset && e.target.dataset.mf; if (m) { S.mail[m] = e.target.value; return; } if (e.target.id === 'q') { S.q = e.target.value; clearTimeout(S.qt); S.qt = setTimeout(render, 140); } });
+  const sm = e.target.dataset && e.target.dataset.sm; if (sm) { S.sm[sm] = e.target.value; const b = document.querySelector('[data-act=subreview]'); if (b) b.disabled = !(S.sm.files.length || S.sm.text.trim()); return; } const m = e.target.dataset && e.target.dataset.mf; if (m) { S.mail[m] = e.target.value; return; } if (e.target.dataset && e.target.dataset.grad) { paintGradLive(); return; } if (e.target.id === 'q') { S.q = e.target.value; clearTimeout(S.qt); S.qt = setTimeout(render, 140); } });
 $('#sheetBg').onclick = closeSheet;
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#sheet').classList.contains('open')) { e.preventDefault(); closeSheet(); } });
 addEventListener('resize', moveNavPill);
