@@ -36,6 +36,14 @@ async function staticAsset(req, env) {
   return new Response(body, { status: res.status, statusText: res.statusText, headers: h });
 }
 const enc = new TextEncoder();
+// Every outbound request is bounded. A hung portal, board or Telegram call must never hold a Worker open
+// until the platform kills it (the student sees a frozen screen or a 500).
+const FETCH_TIMEOUT_MS = 15000;
+function fetchT(url, opts = {}, ms = FETCH_TIMEOUT_MS) {
+  const init = { ...opts };
+  if (!init.signal) { try { init.signal = AbortSignal.timeout(ms); } catch { } }
+  return fetch(url, init);
+}
 async function hmac(key, msg) {
   const k = await crypto.subtle.importKey('raw', typeof key === 'string' ? enc.encode(key) : key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return new Uint8Array(await crypto.subtle.sign('HMAC', k, enc.encode(msg)));
@@ -111,7 +119,19 @@ const maskId = id => { id = String(id || ''); return id.length <= 4 ? '•••
 async function getState(us) { const s = await us.get('state', 'json'); return fixStale({ ...DEFAULT_STATE, ...(s || {}), alerts: { ...DEFAULT_STATE.alerts, ...((s || {}).alerts || {}) }, privateSync: { ...DEFAULT_STATE.privateSync, ...((s || {}).privateSync || {}) } }); }
 function fixStale(st) { const ps = st.privateSync; if (ps.status === 'error' && ps.message === 'Portal sync failed' && ps.portal && ps.portal.error) ps.message = portalReason(ps.portal.error); if (['running', 'requested'].includes(ps.status) && Date.now() - Date.parse(ps.lastRunAt || ps.requestedAt || 0) > 3 * 60 * 1000) { ps.status = 'error'; ps.message = 'Last sync was interrupted. Tap sync to retry.'; } if (ps.status === 'eclass_loading' && Date.now() - Date.parse(ps.updatedAt || ps.lastRunAt || 0) > 75 * 60e3) { ps.status = 'error'; ps.message = 'E-class loading was interrupted. Tap sync to retry.'; } if (ps.status === 'otp_needed' && Date.now() > Date.parse(ps.otpExpiresAt || ps.lastRunAt || 0) + (ps.otpExpiresAt ? 0 : 600e3)) { ps.status = 'otp_expired'; ps.message = 'The e-class code request expired. Tap to request a new code.'; } return st; }
 const putState = (us, s) => us.put('state', JSON.stringify(s));
-async function setSync(us, patch) { const st = await getState(us); st.privateSync = { ...st.privateSync, ...patch, updatedAt: new Date().toISOString() }; await putState(us, st); return st; }
+// Serialize read-modify-write state patches per user. Sync, OTP and disconnect can overlap, and a lost
+// update would silently drop the OTP expiry or the last-synced time.
+const stateQueues = new Map();
+async function setSync(us, patch) {
+  const k = String(us.uid || '');
+  const prev = stateQueues.get(k) || Promise.resolve();
+  const run = prev.catch(() => { }).then(async () => {
+    const st = await getState(us); st.privateSync = { ...st.privateSync, ...patch, updatedAt: new Date().toISOString() };
+    await putState(us, st); return st;
+  });
+  stateQueues.set(k, run);
+  try { return await run; } finally { if (stateQueues.get(k) === run) stateQueues.delete(k); }
+}
 // Shared public-board bookkeeping lives under its own key so it can never collide with a user's private `state` row.
 const BOARD_KEY = 'board';
 async function getBoard(env) { return (await env.KV.get(BOARD_KEY, 'json')) || {}; }
@@ -173,15 +193,19 @@ const escH = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace
 async function tg(env, method, body, token) {
   const tok = token || (env && env.BOT_TOKEN);
   if (!tok) return { ok: false, description: 'no BOT_TOKEN' };
-  const r = await fetch(`https://api.telegram.org/bot${tok}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  return r.json().catch(() => ({ ok: false }));
+  try {
+    const r = await fetchT(`https://api.telegram.org/bot${tok}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }, 10000);
+    return await r.json().catch(() => ({ ok: false }));
+  } catch { return { ok: false, description: 'telegram unreachable' }; }
 }
 
 async function tgForm(env, method, form, token) {
   const tok = token || (env && env.BOT_TOKEN);
   if (!tok) return { ok: false, description: 'no BOT_TOKEN' };
-  const r = await fetch(`https://api.telegram.org/bot${tok}/${method}`, { method: 'POST', body: form });
-  return r.json().catch(() => ({ ok: false }));
+  try {
+    const r = await fetchT(`https://api.telegram.org/bot${tok}/${method}`, { method: 'POST', body: form }, 15000);
+    return await r.json().catch(() => ({ ok: false }));
+  } catch { return { ok: false, description: 'telegram unreachable' }; }
 }
 
 // One config value for every invite/share link. Set BOT_USERNAME and redeploy to rename the bot.
@@ -438,7 +462,7 @@ const slim = items => items.slice(0, 10).map(i => ({ tab: i.tab, title: String(i
 async function publicAdded(env, origin, added) { if (!added.length) return 0; const n = await enqueueAll(env, { items: slim(added) }); await drainOutbox(env, origin, 20); return n; }
 async function checkBoards(env, origin) {
   const errors = []; const lists = await Promise.all(BOARDS.map(async ([code, tab, label]) => {
-    try { const r = await fetch('https://kscms.ks.ac.kr/kor/CMS/Board/Board.do?mCode=' + code, { headers: { 'user-agent': 'Mozilla/5.0 (ks-school-app)' }, cf: { cacheTtl: 60 } });
+    try { const r = await fetchT('https://kscms.ks.ac.kr/kor/CMS/Board/Board.do?mCode=' + code, { headers: { 'user-agent': 'Mozilla/5.0 (ks-school-app)' }, cf: { cacheTtl: 60 } }, 12000);
       if (!r.ok) throw new Error('HTTP ' + r.status); return parseBoard(await r.text(), code, tab, label);
     } catch (e) { errors.push(label + ': ' + e.message); return []; } }));
   const b = await getBoard(env); const firstRun = !b.baselined;
@@ -616,6 +640,8 @@ function allowTarget(allow, raw) {
 
 // ---------- private sync (per user) ----------
 const SYNC_EVERY_MS = 30 * 60 * 1000;
+// In-isolate single-flight: two overlapping POST /api/sync calls must not both start a portal login.
+const syncInFlight = new Set();
 const NOTIFY_TYPES = ['grade', 'assignment', 'announcement', 'notice'];
 const FLOW_TTL = 3600, STEP_BUDGET = 40, COURSES_PER_STEP = 4, TR_PER_STEP = 24, JAR_TTL = 12 * 3600;
 async function saveEclassJar(env, us, uid, jar) { await us.put('eclass:jar', JSON.stringify(jar.toJSON ? jar.toJSON() : jar), { expirationTtl: JAR_TTL }); await touchUser(env, uid, { eclass_until: Date.now() + JAR_TTL * 1000, alive_at: Date.now() }); }
@@ -695,6 +721,10 @@ export async function runPrivateSync(env, us, uid, origin, source, { force = fal
   if (!force && ps.userRunAt && now - Date.parse(ps.userRunAt) < SYNC_EVERY_MS) return { ok: true, status: ps.status, throttled: true, nextAllowedAt: ps.nextAllowedAt, eclassConnected: !!(await us.get('eclass:jar')) };
   const pw = password || cred.pw || '';
   if (!pw) { await setSync(us, { status: 'needs_password', message: 'Enter your portal password to sync (it is not saved).' }); return { ok: false, status: 'needs_password' }; }
+  const runKey = String(uid);
+  if (syncInFlight.has(runKey)) return { ok: true, status: 'running', skipped: 'already running' };
+  syncInFlight.add(runKey);
+  try {
   const startedAt = new Date(now).toISOString();
   await setSync(us, { status: 'running', lastRunAt: startedAt, requestedAt: startedAt, message: 'via ' + source, userRunAt: startedAt, nextAllowedAt: new Date(now + SYNC_EVERY_MS).toISOString() });
   const old = await us.get('portal:jar', 'json'); if (old) { await portalLogout(new Jar(old, 3)); await us.delete('portal:jar'); }
@@ -721,6 +751,7 @@ export async function runPrivateSync(env, us, uid, origin, source, { force = fal
   if (status === 'eclass_loading') { await us.put('eclass:flow', JSON.stringify({ stage: 'courses', cursor: 0, tries: 0, at: done }), { expirationTtl: FLOW_TTL }); message = 'Loading e-class…'; }
   await setSync(us, { status, message, lastSynced: done, portal: result.portal, ...(status === 'eclass_loading' ? {} : { eclass: { ...result.eclass, at: done } }) });
   return { ok: true, status, ...result, ...(status === 'eclass_loading' ? { continue: true } : {}) };
+  } finally { syncInFlight.delete(runKey); }
 }
 
 // One-time e-class connection: SSO from the student's portal session to e-class; if e-class asks for Google Authenticator,
@@ -837,8 +868,10 @@ export async function migrateOwner(env) {
 export default {
   async scheduled(ev, env, ctx) {
     const origin = env.APP_ORIGIN || DEFAULT_ORIGIN;
-    if (ev.cron === '*/5 * * * *') { ctx.waitUntil(cronTick(env, origin)); return; }
-    ctx.waitUntil((async () => { await checkBoards(env, origin); await purgeExpired(env); await retireInactive(env); })());
+    // waitUntil rejects are unhandled rejections in the isolate; catch every cron path and log one safe line.
+    const cronFailed = e => console.error('cron failed:', String(e && e.message || e).slice(0, 160));
+    if (ev.cron === '*/5 * * * *') { ctx.waitUntil(cronTick(env, origin).catch(cronFailed)); return; }
+    ctx.waitUntil((async () => { await checkBoards(env, origin); await purgeExpired(env); await retireInactive(env); })().catch(cronFailed));
   },
 
   async fetch(req, env, ctx) {
@@ -848,7 +881,7 @@ export default {
       // ---- machine endpoints (token auth) ----
       if (p === '/push' && req.method === 'POST') { // public campus items from n8n (never private tabs)
         if (!bearer(req, env.PUSH_TOKEN)) return json({ error: 'unauthorized' }, 401);
-        const b = await req.json(); const bd = await getBoard(env);
+        const b = await req.json().catch(() => ({})); const bd = await getBoard(env);
         const added = await ingest(env, null, Array.isArray(b.items) ? b.items : [], false);
         bd.lastCheck = clean(b.lastCheck, 60) || new Date().toISOString(); if (added.length) bd.lastNewAt = bd.lastCheck;
         if (b.error) bd.lastError = clean(b.error, 300); else delete bd.lastError;
@@ -982,7 +1015,7 @@ export default {
           return json({ state: { ...state, lastCheck: board.lastCheck || null, lastNewAt: board.lastNewAt || null, lastError: board.lastError }, items, me, invite: { code: invite.code, link: invite.link, pretty: invite.pretty, startapp: invite.startapp, shareText: invite.shareText, preparedId: invite.preparedId || "", joined: invite.joined, signedIn: invite.signedIn, badge: invite.badge, badgeId: invite.badgeId, next: invite.next, earned: invite.earned }, n8n: !!env.N8N_CHECK_URL, sync: { due: !!due, everyMin: 30, passwordSet: !!c.pw && !us.broken.has('cred'), passwordSaved: !!c.pw && !us.broken.has('cred'), needsPassword: us.broken.has('cred') }, eclass: { connected, expired: !connected && !!((ps.eclass || {}).expired), aiConfigured: !!String(env.ECLASS_AI_PREFIXES || '').trim() } });
         }
         if (p === '/api/state' && req.method === 'POST') {
-          const b = await req.json(); const st = await getState(us);
+          const b = await req.json().catch(() => ({})); const st = await getState(us);
           if (typeof b.paused === 'boolean') st.paused = b.paused;
           if (b.alerts && typeof b.alerts === 'object') for (const t of TABS) if (typeof b.alerts[t] === 'boolean') st.alerts[t] = b.alerts[t];
           await putState(us, st); await touchUser(env, uid, { prefs: { paused: st.paused, alerts: st.alerts } }); return json({ ok: true, state: st });
@@ -992,7 +1025,7 @@ export default {
           if (Date.now() - (bd.lastPublicTrigger || 0) < 120000) return json({ ok: true, throttled: true });
           bd.lastPublicTrigger = Date.now(); await putBoard(env, bd);
           const res = await checkBoards(env, origin);
-          if (env.N8N_CHECK_URL) ctx.waitUntil(fetch(env.N8N_CHECK_URL, { method: 'POST', headers: { 'content-type': 'application/json', 'x-ks-token': env.N8N_WEBHOOK_TOKEN || '' }, body: '{"source":"app"}' }).catch(() => {}));
+          if (env.N8N_CHECK_URL) ctx.waitUntil(fetchT(env.N8N_CHECK_URL, { method: 'POST', headers: { 'content-type': 'application/json', 'x-ks-token': env.N8N_WEBHOOK_TOKEN || '' }, body: '{"source":"app"}' }, 8000).catch(() => {}));
           return json({ ok: true, ...res });
         }
         if (p === '/api/contacts') {
