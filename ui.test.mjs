@@ -38,6 +38,15 @@ if (GL) {
   ]);
   ok(perf.earned === 15, 'term confirmed credits are preferred for the earned total');
   ok(perf.earnedByCat && perf.earnedByCat.major === 3, 'failed courses are excluded from the category tally');
+  // Deterministic timetable/KST date checks (no dependency on the machine clock).
+  const tz = GL.kstNow(Date.UTC(2026, 10, 11, 15, 30)); // 2026-11-12 00:30 KST
+  ok(tz.date === '2026-11-12' && tz.day === 'thu' && tz.mins === 30, 'KST day rolls over at midnight');
+  ok(GL.parseDate('2026-11-12').getTime() === Date.parse('2026-11-12T23:59:00+09:00'), 'a date-only timetable day ends at 23:59 KST');
+  ok(GL.dayKey('화') === 'tue' && GL.dayKey('Wednesday') === 'wed', 'Korean and English weekday labels map');
+  const tt = GL.timetable([{ type: 'timetable', course: 'Linear Algebra', day: '월', start: '09:00', end: '10:30' }]);
+  ok(tt.length === 1 && tt[0].dk === 'mon' && tt[0].s === 540 && tt[0].e === 630, 'timetable keeps weekday and period minutes');
+  const nx = GL.nextClass(tt, Date.UTC(2026, 10, 9, 0, 30)); // Mon 09:30 KST
+  ok(nx && nx.dk === 'mon' && nx.live === true, 'next class is live during its period');
 }
 
 
@@ -48,6 +57,9 @@ const htmlSrc = fs.readFileSync('public/index.html', 'utf8');
 const cssSrc = fs.readFileSync('public/app.css', 'utf8');
 const tokSrc = fs.readFileSync('public/tokens.css', 'utf8');
 const appSrc = fs.readFileSync('public/app.js', 'utf8');
+const enSrc = JSON.parse(fs.readFileSync('locales/en.json', 'utf8'));
+const uzSrc = JSON.parse(fs.readFileSync('locales/uz.json', 'utf8'));
+const ruSrc = JSON.parse(fs.readFileSync('locales/ru.json', 'utf8'));
 ok(!/maximum-scale/.test(htmlSrc), 'viewport allows pinch-zoom (no maximum-scale)');
 ok(/href="\/tokens\.css/.test(htmlSrc), 'the design token theme is loaded before app.css');
 ok(/id="sr"[^>]*aria-live="polite"/.test(htmlSrc), 'a dedicated status region is announced');
@@ -72,6 +84,9 @@ ok(/lang="ko"/.test(appSrc), 'Korean originals are marked lang="ko"');
 ok(/tx\('login\.foot'/.test(appSrc) && /tx\('login\.policy'/.test(appSrc), 'sign-in footer and policy copy come from the shared locale');
 ok(/#i-caret-right|#i-house/.test(htmlSrc), 'Phosphor icon sprite is inlined in the shell');
 ok(/j\.hard/.test(appSrc), 'the sign-in screen handles the hard-stop response');
+ok(uzSrc.home.kickerEvening !== enSrc.home.kickerEvening && ruSrc.home.kickerEvening !== enSrc.home.kickerEvening, 'the evening greeting is translated in uz and ru');
+ok(!/['"`]Good (morning|afternoon|evening)/.test(appSrc), 'greetings are not hard-coded in app.js');
+ok(/const API_TIMEOUTS = \{[^}]*'\/api\/sync': 60000/.test(appSrc), 'portal sync gets a longer client timeout than the old flat 15s');
 
 // ---------- browser ----------
 const findChrome = () => {
@@ -117,7 +132,7 @@ const S = [
   ['connect otp', 'tab=connect&cstep=otp', ['Enter your 6-digit code', 'Request a new code', 'Three wrong codes']],
   ['connect done', 'tab=connect&cstep=done', ['E-class connected', 'Open my timetable']],
   ['account', 'tab=account', ['Account &amp; privacy', 'Saved password', 'Connect e-class', 'Privacy notice', 'Delete my account &amp; data', 'Minjun']],
-  ['privacy sheet', 'tab=account&open=privacy', ['Privacy notice · v2026-11-09', 'What is never stored', 'TOTP seeds']],
+  ['privacy sheet', 'tab=account&open=privacy', ['Privacy notice · v2026-11-09', 'What is never stored', 'TOTP) seeds']],
   ['delete sheet', 'tab=account&open=delete', ['Delete my account &amp; data', 'Type DELETE to confirm', 'one-way hash']],
   ['more', 'tab=more', ['Account &amp; privacy', 'Unofficial · not run or endorsed by any university']],
   ['updates', 'tab=updates', ['Notices from portal &amp; e-class']],
