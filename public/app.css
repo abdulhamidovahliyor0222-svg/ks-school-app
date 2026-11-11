@@ -674,6 +674,9 @@ button:focus-visible,a:focus-visible,[role=button]:focus-visible,[role=switch]:f
 .pn{padding:0 4px 16px}
 .btn,button.btn,.btn.full{white-space:normal;overflow-wrap:anywhere}
 .lrow .t,.lrow .s{min-width:0}
+/* Uzbek/Russian labels are longer than English: shrink long names and wrap labels instead of clipping at 375px. */
+.tchip,.chip{max-width:100%}
+.grad-cat-h span,.kv span{min-width:0;overflow-wrap:anywhere}
 /* list titles may ellipsize; buttons and body copy must not clip mid-word */
 .btn-chip,.ia-row .btn{white-space:nowrap}
 

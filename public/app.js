@@ -168,9 +168,12 @@ const Sess = {
   save(token, exp) { this.t = token; const v = JSON.stringify({ token, exp }); try { localStorage.setItem(TOK, v); } catch {} try { tg && tg.CloudStorage && tg.CloudStorage.setItem(TOK, v); } catch {} },
   clear() { this.t = null; try { localStorage.removeItem(TOK); } catch {} try { tg && tg.CloudStorage && tg.CloudStorage.removeItem(TOK); } catch {} },
 };
+// Per-route wall-clock budgets. A real portal sync takes 10–25 s, so the old flat 15 s aborted
+// successful syncs and then showed a timeout error while the server kept working.
+const API_TIMEOUTS = { '/api/sync': 60000, '/api/sync/continue': 35000, '/api/eclass/connect': 30000, '/api/login': 60000, '/api/feed': 20000 };
 async function api(path, body, opts) {
   if (DEMO) return window.demoApi(path, body);
-  const ms = (opts && opts.timeout) || (String(path).indexOf('/sync/continue') >= 0 ? 18000 : 15000);
+  const ms = (opts && opts.timeout) || API_TIMEOUTS[path] || 15000;
   const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const t = ac ? setTimeout(() => ac.abort(), ms) : 0;
   try {
@@ -674,7 +677,7 @@ const SUBS = {
     const a = S.acct || {}; const ec = a.eclass || {};
     const row = (act, icon, t, s, right = '') => `<button class="row" data-act="${act}"><div class="ic">${icon}</div><div class="bd"><div class="t">${t}</div><div class="s">${s}</div></div>${right}</button>`;
     const until = ec.until ? new Date(ec.until).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }) : '';
-    return subHero(tx('account.title'), tx('account.yourControls'), 'icon_settings_256.svg') + `<div class="wrap acct">
+    return subHero(tx('account.title'), tx('account.yourControls'), 'icon_settings_256.svg') + (S.acctErr ? `<div class="banner danger in"><div class="bt2"><b>${esc(tx('home.refreshFailed'))}</b><span>${esc(S.acctErr)}</span></div><button class="btn btn-primary banner-cta" data-act="retryaccount">${esc(tx('common.retry'))}</button></div>` : '') + `<div class="wrap acct">
       <section class="sec"><div class="glass pad in">
         <div class="kv"><span>${esc(tx('account.name'))}</span><b>${esc(a.name || studentName('—'))}</b></div>
         <div class="kv"><span>${esc(tx('account.studentId'))}</span><b>${esc(a.studentId || tx('account.notSignedIn'))}</b></div>
@@ -855,7 +858,7 @@ async function aiSend() {
   catch (e) { S.ai.push({ t: e.message === 'no_session' || e.message === 'session_expired' ? tx('ai.sessionEnded') : e.message === 'not_configured' ? tx('ai.notLinked') : tx('ai.error', { message: e.message }) }); }
   S.aiBusy = 0; render();
 }
-async function loadContacts() { try { S.contacts = (await api('/api/contacts')).contacts || []; } catch { S.contacts = S.contacts || []; } }
+async function loadContacts() { try { S.contacts = (await api('/api/contacts')).contacts || []; S.contactsErr = null; } catch (e) { S.contacts = S.contacts || []; S.contactsErr = e.message || tx('common.error'); } }
 async function saveContacts(list) { const prev = S.contacts; S.contacts = list; render(); try { S.contacts = (await api('/api/contacts', { contacts: list })).contacts; hap('ok'); toast(tx('contacts.saved')); } catch { S.contacts = prev; hap('error'); toast(tx('contacts.saveFailed')); } render(); }
 const TPL = {
   absence: { label: ['Absence notice', '결석 안내'],
@@ -921,7 +924,7 @@ SUBS_EXTRA = {
       const edit = c.office ? '' : `<button class="mailbtn" data-cedit="${esc(c.id)}" aria-label="${esc(tx('contacts.editAria', { name: c.name }))}">${I.gear}</button>`;
       return `<div class="row in" style="animation-delay:${i * 30}ms">${avatar(c.name, c.office ? '#4C8DFF' : d.C.color(c.course))}<div class="bd"><div class="t">${esc(c.name)}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ''}<div class="s">${esc(mailLbl)}</div></div>${c.manual ? `<button class="mailbtn" data-cdel="${esc(c.id)}" aria-label="${esc(tx('contacts.deleteAria'))}">✕</button>` : ''}${edit}<button class="act" data-cct="${esc(c.id)}">${I.mail}${esc(tx('contacts.email'))}</button></div>`;
     };
-    return subHero(tx('contacts.title'), tx('contacts.sub'), 'icon_portal_256.svg') + `<div class="wrap"><section class="sec"><button class="btn full" data-act="addcontact">+ ${esc(tx('contacts.add'))}</button></section>
+    return subHero(tx('contacts.title'), tx('contacts.sub'), 'icon_portal_256.svg') + (S.contactsErr ? `<div class="banner danger in"><div class="bt2"><b>${esc(tx('home.refreshFailed'))}</b><span>${esc(S.contactsErr)}</span></div><button class="btn btn-primary banner-cta" data-act="retrycontacts">${esc(tx('common.retry'))}</button></div>` : '') + `<div class="wrap"><section class="sec"><button class="btn full" data-act="addcontact">+ ${esc(tx('contacts.add'))}</button></section>
       <section class="sec">${secH(tx('contacts.professors'), profs.length)}${profs.length ? `<div class="glass rows">${profs.map(row).join('')}</div>` : `<div class="glass caught"><span class="em">👩‍🏫</span><div><b>${esc(tx('contacts.noProfessors'))}</b><p>${esc(tx('contacts.noProfessorsHint'))}</p></div></div>`}</section>
       <section class="sec">${secH(tx('contacts.offices'), OFFICES.length)}<div class="glass rows">${OFFICES.map(officeTx).map(row).join('')}</div><p class="muted" style="font-size:12px;margin:8px 4px 0">${esc(tx('contacts.officesHint'))}</p></section>
       <section class="sec"><button class="btn ghost full" data-cct="__blank" onclick="">${esc(tx('contacts.writeNew'))}</button></section></div>`;
@@ -970,7 +973,8 @@ Object.assign(SUBS_EXTRA, {
     const head = pageHead({ title: tx('invite.title'), sub: tx('invite.sub'), back: true, refresh: false });
     const nextTxt = v.next ? tx('invite.moreToBadge', { n: v.next.left, badge: badgeName(v.next.id, v.next.label) }) : tx('invite.allUnlocked');
     const progress = v.next ? Math.round(100 * (n - (v.earned && v.earned.length ? v.earned[v.earned.length - 1].at : 0)) / Math.max(1, v.next.at - (v.earned && v.earned.length ? v.earned[v.earned.length - 1].at : 0))) : 100;
-    return head + `<div class="stack">
+    const inviteErr = S.inviteErr ? `<div class="banner danger in"><div class="bt2"><b>${esc(tx('home.refreshFailed'))}</b><span>${esc(S.inviteErr)}</span></div><button class="btn btn-primary banner-cta" data-act="retryinvite">${esc(tx('common.retry'))}</button></div>` : '';
+    return head + inviteErr + `<div class="stack">
       <section class="invite-hero-card">
         <span class="blob b1"></span><span class="blob b2"></span>
         <div class="ih-kicker">${esc(tx('invite.heroKicker'))}</div>
@@ -1448,7 +1452,7 @@ async function doLogin() {
     $('#lgForm').classList.remove('shake'); void $('#lgForm').offsetWidth; $('#lgForm').classList.add('shake'); pwEl.focus();
   }
 }
-const sessInfo = () => { const m = /^v1\.\d+\.(\d+)\./.exec(Sess.t || ''); return m ? tx('common.sessionEnds', { when: new Date(+m[1]).toLocaleString('en-GB', { timeZone: 'Asia/Seoul', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) }) : tx('common.signedInDevice'); };
+const sessInfo = () => { const m = /^v1\.\d+\.(\d+)\./.exec(Sess.t || ''); return m ? tx('common.sessionEnds', { when: tdate(new Date(+m[1]), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) }) : tx('common.signedInDevice'); };
 async function signOut() { hap('medium'); try { await api('/api/logout', {}); } catch { } Sess.clear(); clearClientCaches(); showLogin('signed out'); }
 
 // ---- e-class one-time connect ----
@@ -1688,7 +1692,7 @@ async function submitPassword() {
 }
 
 // ---- account & privacy ----
-async function loadAccount() { try { S.acct = await api('/api/account'); } catch { S.acct = S.acct || {}; } }
+async function loadAccount() { try { S.acct = await api('/api/account'); S.acctErr = null; } catch (e) { S.acct = S.acct || {}; S.acctErr = e.message || tx('common.error'); } }
 async function forgetPassword() {
   hap('medium');
   try { await api('/api/account/forget-password', {}); if (S.acct) S.acct.savedPassword = false; toast(tx('toast.pwRemoved')); render(); }
@@ -1833,6 +1837,9 @@ document.addEventListener('click', async e => {
   if (a === 'connectotp') { submitConnectOtp(); return; }
   if (a === 'connectskip') { connectSkip(); return; }
   if (a === 'connectdone') { connectDone(); return; }
+  if (a === 'retrycontacts') { if (S.cLoading) return; S.cLoading = 1; loadContacts().then(() => { S.cLoading = 0; render(); }); return; }
+  if (a === 'retryaccount') { if (S.aLoading) return; S.aLoading = 1; loadAccount().then(() => { S.aLoading = 0; render(); }); return; }
+  if (a === 'retryinvite') { S.inviteErr = null; loadInvite(true).then(() => { if (S.sub === 'invite') render(); }); return; }
   if (a === 'ppweye') { const i = $('#ppw'); if (!i) return; const show = i.type === 'password'; i.type = show ? 'text' : 'password'; t.innerHTML = show ? EYE_OFF : EYE; t.setAttribute('aria-label', show ? tx('login.hidePw') : tx('login.showPw')); return; }
   if (a === 'ppwtoggle') { S.ppw.remember = !S.ppw.remember; const sw = $('#ppwSw'); if (sw) sw.classList.toggle('on', S.ppw.remember); hap('sel'); return; }
   if (a === 'ppwgo') { submitPassword(); return; }
@@ -1917,7 +1924,14 @@ if (tg) { tg.ready(); tg.expand(); try { tg.disableVerticalSwipes && tg.disableV
   } catch {} };
   safe(); tg.onEvent && ['safeAreaChanged', 'contentSafeAreaChanged', 'fullscreenChanged', 'viewportChanged'].forEach(ev => tg.onEvent(ev, safe));
   tg.BackButton && tg.BackButton.onClick(() => { if ($('#sheet').classList.contains('open')) closeSheet(); else if (S.sub === 'compose') go('more', 'contacts'); else if (S.sub === 'submit') go('more', 'assignment'); else if (S.sub === 'assignment') go('more', 'assignments'); else if (S.sub === 'assignments' && S.asgFrom === 'home') go('home'); else if (S.sub) go('more'); else go('home'); }); }
-setInterval(() => { if (!$('#sheet').classList.contains('open') && S.data && document.activeElement.id !== 'q' && !document.hidden) render(); }, 60000);
+setInterval(() => {
+  if ($('#sheet').classList.contains('open') || !S.data || document.hidden) return;
+  // Never re-render over a field the student is typing in (compose, submit, search, grad inputs).
+  const ae = document.activeElement;
+  if (ae && ae.closest && ae.closest('input,textarea,select,[contenteditable="true"]')) return;
+  if (S.sub === 'compose' || S.sub === 'submit') return;
+  render();
+}, 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.data && Date.now() - S.data._v > 5 * 6e4) load(true); });
 window.__ks = { S, render, D };
 boot();
