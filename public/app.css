@@ -795,3 +795,26 @@ button:focus-visible,a:focus-visible,[role=button]:focus-visible,[role=switch]:f
   .grad-fields{grid-template-columns:1fr 1fr}
   .grad-fields .fld:first-child{grid-column:1/-1}
 }
+
+/* App lock (Settings PIN / Telegram biometrics). Day & Night via tokens. */
+.applock-gate{position:relative;min-height:100vh;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:calc(28px + var(--tg-safe-top,0px)) 20px calc(32px + env(safe-area-inset-bottom,0px));overflow:hidden}
+.applock-gate>.lg-orb{z-index:0}
+.applock-gate>*:not(.lg-orb){position:relative;z-index:1}
+.applock-top{text-align:center}
+.applock-top h1,.applock-sheet h3{font:800 26px/32px var(--font-sans);letter-spacing:-.02em;margin:12px 0 6px;color:var(--color-text-1)}
+.applock-top p,.applock-sheet p{margin:0 auto;max-width:300px;color:var(--color-text-2);font:500 14px/20px var(--font-sans)}
+.applock-sheet{text-align:center;padding:8px 4px 4px}
+.applock-dots{display:flex;gap:14px;justify-content:center;margin:8px 0 4px}
+.applock-dots i{width:14px;height:14px;border-radius:50%;box-sizing:border-box;border:2px solid var(--color-line);background:transparent;transition:background .15s,border-color .15s,transform .15s}
+.applock-dots i.on{background:var(--color-brand);border-color:var(--color-brand);transform:scale(1.08)}
+.applock-err{min-height:20px;margin:0;color:var(--color-danger, var(--red));font:600 13px/18px var(--font-sans);text-align:center}
+.applock-err:empty{visibility:hidden}
+.applock-pad{display:grid;grid-template-columns:repeat(3,72px);gap:12px;justify-content:center;margin:8px auto 0;user-select:none}
+.applock-pad button{width:72px;height:72px;border-radius:50%;border:0;background:var(--color-surface);color:var(--color-text-1);font:700 22px/1 var(--font-sans);box-shadow:inset 0 0 0 1px var(--color-line);cursor:pointer}
+.applock-pad button:active{transform:scale(.96);background:var(--color-brand-tint);color:var(--color-brand-text)}
+.applock-pad button.applock-bio{font-size:0;color:var(--color-brand-text)}
+.applock-pad button.applock-bio .ico{width:24px;height:24px}
+[data-theme=light] .applock-pad button{background:var(--color-surface);box-shadow:inset 0 0 0 1px var(--color-line),0 1px 2px color-mix(in srgb,var(--color-text-1) 6%,transparent)}
+[data-theme=dark] .applock-pad button{background:var(--glass-1, color-mix(in srgb,var(--color-surface) 80%,transparent))}
+.applock-actions{display:flex;flex-direction:column;gap:8px;margin-top:16px}
+.login::-webkit-scrollbar,.consent::-webkit-scrollbar,.connect::-webkit-scrollbar,.picker::-webkit-scrollbar,.applock-gate::-webkit-scrollbar{display:none;width:0;height:0}
