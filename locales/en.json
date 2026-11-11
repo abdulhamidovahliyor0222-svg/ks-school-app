@@ -660,7 +660,9 @@
     "tplMeeting": "Meeting request",
     "courseFallback": "Course",
     "toLine": "To: {to}",
-    "subjectLine": "Subject: {subject}"
+    "subjectLine": "Subject: {subject}",
+    "toPlaceholder": "Email not found. Paste it from the syllabus or e-class",
+    "toMissingHint": "Email not found. Paste it from the syllabus or e-class."
   },
   "errors": {
     "auth": "Please reopen the app from Telegram.",
@@ -870,7 +872,7 @@
     "noProfessorsHint": "They appear after your portal sync, or add one above.",
     "officesHint": "Office emails aren't listed publicly in your data yet. Tap Email to write a draft and add the address, or save it as a contact.",
     "writeNew": "Write a new email",
-    "noEmailYet": "no email yet",
+    "noEmailYet": "Email not found",
     "email": "Email",
     "saved": "Contacts saved",
     "saveFailed": "Save failed",
@@ -882,7 +884,7 @@
     "fieldCourse": "Course",
     "fieldRole": "Role / note",
     "phName": "Prof. Kim",
-    "phEmail": "name@ks.ac.kr",
+    "phEmail": "Paste the email address",
     "phCourse": "Data Structures",
     "phRole": "Office hours Tue 3pm",
     "save": "Save contact",
@@ -896,7 +898,13 @@
     "officeSupportRole": "Scholarships, student life",
     "officeMain": "Kyungsung University main line",
     "officeMainRole": "051-663-4114 · ks.ac.kr",
-    "deleteAria": "Delete"
+    "deleteAria": "Delete",
+    "emailNotFound": "Email not found. Paste it from the syllabus or e-class",
+    "editEmail": "Edit email",
+    "saveEmail": "Save email",
+    "editTitle": "Edit professor email",
+    "editHint": "Paste the address from the syllabus or e-class. It is saved only on your account.",
+    "editAria": "Edit email for {name}"
   },
   "ai": {
     "title": "E-class AI",

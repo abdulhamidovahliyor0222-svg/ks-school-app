@@ -786,10 +786,52 @@ const OFFICES = [
   { id: 'o4', nameKey: 'contacts.officeMain', roleKey: 'contacts.officeMainRole', email: '', office: 1 },
 ];
 function officeTx(c) { return { ...c, name: c.nameKey ? tx(c.nameKey) : c.name, role: c.roleKey ? tx(c.roleKey) : c.role }; }
+function facultyApi() { return (typeof KSFaculty !== 'undefined' && KSFaculty) ? KSFaculty : { isPlausibleProfessorName: n => !!n, sameProfessorName: (a, b) => L.norm(a) === L.norm(b), matchProfessorEmail: () => null, officialEmail: e => e, tokens: n => String(n || '').trim().split(/\s+/) }; }
+function betterProfName(cur, next, nextType) {
+  const F = facultyApi();
+  const score = (n, typ) => (typ === 'timetable' ? 8 : typ === 'instructor' ? 4 : 0) + F.tokens(n || '').length * 2 + String(n || '').length / 40;
+  return (!cur || score(next, nextType) > score(cur.name, cur.type)) ? { name: next, type: nextType } : cur;
+}
+function savedForProfessor(name, course, saved) {
+  const F = facultyApi(); const d = D();
+  const hits = (saved || []).filter(s => s && s.name && F.sameProfessorName(s.name, name));
+  if (!hits.length) return null;
+  const cc = course && d.C.find(course);
+  return hits.find(s => s.course && cc && d.C.find(s.course) === cc) || hits.find(s => !s.course) || hits[0];
+}
 function contacts() {
-  const d = D(); const seen = new Set(); const out = [];
-  priv().filter(i => i.professor).forEach(i => { const c = L.courseName(i); const k = L.norm(i.professor + c); const cc = d.C.find(c); const key = L.norm(i.professor) + (cc ? cc.k : L.norm(c)); if (seen.has(key)) return; seen.add(key); out.push({ id: 'p' + key.slice(0, 30), name: i.professor, email: i.email || '', role: c, course: c, synced: 1 }); });
-  return out.concat((S.contacts || []).map(c => ({ ...c, manual: 1 })), OFFICES.map(officeTx));
+  const d = D(); const F = facultyApi(); const saved = S.contacts || [];
+  const groups = new Map();
+  priv().filter(i => i.professor && F.isPlausibleProfessorName(i.professor)).forEach(i => {
+    const c = L.courseName(i); const cc = d.C.find(c); const ck = cc ? cc.k : L.norm(c);
+    if (!groups.has(ck)) groups.set(ck, []);
+    groups.get(ck).push(i);
+  });
+  const out = []; const usedSaved = new Set();
+  for (const [, list] of groups) {
+    const clusters = [];
+    for (const i of list) {
+      const hit = clusters.find(cl => F.sameProfessorName(cl.name, i.professor, { sameCourse: true }));
+      if (hit) {
+        const pick = betterProfName({ name: hit.name, type: hit.type }, i.professor, i.type);
+        hit.name = pick.name; hit.type = pick.type;
+        if (i.email && !hit.email) hit.email = i.email;
+        hit.course = hit.course || L.courseName(i);
+      } else clusters.push({ name: i.professor, type: i.type, email: i.email || '', course: L.courseName(i) });
+    }
+    for (const cl of clusters) {
+      const ck = (d.C.find(cl.course) || { k: L.norm(cl.course) }).k;
+      const key = L.norm(cl.name) + ck;
+      if (out.some(p => p._key === key)) continue;
+      const ov = savedForProfessor(cl.name, cl.course, saved);
+      if (ov) usedSaved.add(ov.id);
+      const dir = F.matchProfessorEmail(cl.name);
+      const email = (ov && F.officialEmail(ov.email)) || F.officialEmail(cl.email) || (dir && dir.email) || '';
+      out.push({ id: 'p' + key.slice(0, 30), _key: key, name: cl.name, email, role: cl.course, course: cl.course, synced: 1, savedEmail: !!(ov && ov.email), overrideId: ov && ov.id });
+    }
+  }
+  const manuals = saved.filter(c => c && c.name && !usedSaved.has(c.id) && !out.some(p => F.sameProfessorName(p.name, c.name) && (!c.course || (d.C.find(c.course) && d.C.find(p.course) === d.C.find(c.course))))).map(c => ({ ...c, manual: 1 }));
+  return out.concat(manuals, OFFICES.map(officeTx));
 }
 setInterval(() => { const el = document.getElementById('otpcd'); if (!el || !el.dataset.exp) return; const ms = Date.parse(el.dataset.exp) - Date.now(); if (ms <= 0) { if (!el.dataset.done) { el.dataset.done = 1; render(); } return; } el.textContent = tx('connect.expiresIn', { time: Math.floor(ms / 6e4) + ':' + String(Math.floor(ms % 6e4 / 1e3)).padStart(2, '0') }); }, 1000);
 async function aiSend() {
@@ -838,9 +880,11 @@ function mailAct(a) {
   if (a === 'copy') { (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => { hap('ok'); toast(tx('common.copied')); }, () => { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); toast(tx('common.copied')); }); }
   if (a === 'share') { hap('medium'); const u = `https://t.me/share/url?url=${encodeURIComponent(m.subject || tx('mail.emailDraft'))}&text=${encodeURIComponent((m.to ? tx('mail.toLine', { to: m.to }) + '\n\n' : '') + m.body)}`; tg && tg.openTelegramLink ? tg.openTelegramLink(u) : open(u, '_blank', 'noopener'); }
 }
-function addContactSheet() {
-  const f = (id, l, ph, type = 'text') => `<label class="fld"><span>${l}</span><input id="c_${id}" type="${type}" placeholder="${esc(ph)}" autocomplete="off"></label>`;
-  openSheet(`<div class="sh-hero" style="--c:#FF5FA2"><div class="k">${esc(tx('contacts.sheetKicker'))}</div><h3>${esc(tx('contacts.sheetTitle'))}</h3><p>${esc(tx('contacts.sheetHint'))}</p></div><div class="gap12" style="margin-top:16px">${f('name', tx('contacts.fieldName'), tx('contacts.phName'))}${f('email', tx('contacts.fieldEmail'), tx('contacts.phEmail'), 'email')}${f('course', tx('contacts.fieldCourse'), tx('contacts.phCourse'))}${f('role', tx('contacts.fieldRole'), tx('contacts.phRole'))}</div><button class="btn full" style="margin-top:20px" data-act="savecontact">${esc(tx('contacts.save'))}</button>`);
+function addContactSheet(existing) {
+  const e = existing || {};
+  const f = (id, l, ph, type = 'text', val = '') => `<label class="fld"><span>${l}</span><input id="c_${id}" type="${type}" placeholder="${esc(ph)}" value="${esc(val)}" autocomplete="off" ${id === 'name' && e.synced ? 'readonly' : ''}></label>`;
+  const editing = !!(e.id || e.name);
+  openSheet(`<div class="sh-hero" style="--c:#FF5FA2"><div class="k">${esc(editing ? tx('contacts.editEmail') : tx('contacts.sheetKicker'))}</div><h3>${esc(editing ? tx('contacts.editTitle') : tx('contacts.sheetTitle'))}</h3><p>${esc(editing ? tx('contacts.editHint') : tx('contacts.sheetHint'))}</p></div><div class="gap12" style="margin-top:16px">${f('name', tx('contacts.fieldName'), tx('contacts.phName'), 'text', e.name || '')}${f('email', tx('contacts.fieldEmail'), tx('contacts.phEmail'), 'email', e.email || '')}${f('course', tx('contacts.fieldCourse'), tx('contacts.phCourse'), 'text', e.course || '')}${e.synced ? '' : f('role', tx('contacts.fieldRole'), tx('contacts.phRole'), 'text', e.role || '')}<input type="hidden" id="c_id" value="${esc(e.overrideId || (e.manual ? e.id : '') || '')}"></div><button class="btn full" style="margin-top:20px" data-act="savecontact">${esc(editing ? tx('contacts.saveEmail') : tx('contacts.save'))}</button>`);
 }
 const avatar = (n, col) => `<span class="av" style="--c:${col}">${esc((String(n).replace(/^prof(essor)?\.?\s*/i, '')[0] || '?').toUpperCase())}</span>`;
 SUBS_EXTRA = {
@@ -857,7 +901,12 @@ SUBS_EXTRA = {
   contacts() {
     if (!S.contacts && !S.cLoading) { S.cLoading = 1; loadContacts().then(() => { S.cLoading = 0; render(); }); }
     const cs = contacts(); const d = D(); const profs = cs.filter(c => !c.office);
-    const row = (c, i) => `<div class="row in" style="animation-delay:${i * 30}ms">${avatar(c.name, c.office ? '#4C8DFF' : d.C.color(c.course))}<div class="bd"><div class="t">${esc(c.name)}</div><div class="s">${esc([c.role || c.course, c.email || (c.office ? '' : tx('contacts.noEmailYet'))].filter(Boolean).join(' · '))}</div></div>${c.manual ? `<button class="mailbtn" data-cdel="${esc(c.id)}" aria-label="${esc(tx('contacts.deleteAria'))}">✕</button>` : ''}<button class="act" data-cct="${esc(c.id)}">${I.mail}${esc(tx('contacts.email'))}</button></div>`;
+    const row = (c, i) => {
+      const mailLbl = c.email || (c.office ? '' : tx('contacts.emailNotFound'));
+      const sub = [c.role || c.course].filter(Boolean).join(' · ');
+      const edit = c.office ? '' : `<button class="mailbtn" data-cedit="${esc(c.id)}" aria-label="${esc(tx('contacts.editAria', { name: c.name }))}">${I.gear}</button>`;
+      return `<div class="row in" style="animation-delay:${i * 30}ms">${avatar(c.name, c.office ? '#4C8DFF' : d.C.color(c.course))}<div class="bd"><div class="t">${esc(c.name)}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ''}<div class="s">${esc(mailLbl)}</div></div>${c.manual ? `<button class="mailbtn" data-cdel="${esc(c.id)}" aria-label="${esc(tx('contacts.deleteAria'))}">✕</button>` : ''}${edit}<button class="act" data-cct="${esc(c.id)}">${I.mail}${esc(tx('contacts.email'))}</button></div>`;
+    };
     return subHero(tx('contacts.title'), tx('contacts.sub'), 'icon_portal_256.svg') + `<div class="wrap"><section class="sec"><button class="btn full" data-act="addcontact">+ ${esc(tx('contacts.add'))}</button></section>
       <section class="sec">${secH(tx('contacts.professors'), profs.length)}${profs.length ? `<div class="glass rows">${profs.map(row).join('')}</div>` : `<div class="glass caught"><span class="em">👩‍🏫</span><div><b>${esc(tx('contacts.noProfessors'))}</b><p>${esc(tx('contacts.noProfessorsHint'))}</p></div></div>`}</section>
       <section class="sec">${secH(tx('contacts.offices'), OFFICES.length)}<div class="glass rows">${OFFICES.map(officeTx).map(row).join('')}</div><p class="muted" style="font-size:12px;margin:8px 4px 0">${esc(tx('contacts.officesHint'))}</p></section>
@@ -870,7 +919,7 @@ SUBS_EXTRA = {
     const sub = m.prof ? tx('mail.toNamed', { name: m.prof }) + (m.course ? ' · ' + m.course : '') : tx('mail.writeEmail');
     return subHero(tx('mail.compose'), esc(sub), 'icon_news_256.svg') + `<div class="wrap"><section class="sec"><div class="tchips">${Object.keys(TPL).map(k => chip('data-tpl', k, tplLabel(k), m.tpl === k)).join('')}</div>
       <div class="tchips" style="margin-top:8px">${chip('data-lang', 'en', tx('mail.english'), m.lang === 'en')}${chip('data-lang', 'ko', tx('mail.korean'), m.lang === 'ko')}</div></section>
-      <section class="sec gap12"><label class="fld"><span>${esc(tx('mail.to'))}</span><input data-mf="to" type="email" inputmode="email" placeholder="professor@ks.ac.kr" value="${esc(m.to)}"></label>
+      <section class="sec gap12"><label class="fld"><span>${esc(tx('mail.to'))}</span><input data-mf="to" type="email" inputmode="email" placeholder="${esc(tx('mail.toPlaceholder'))}" value="${esc(m.to)}" autocomplete="off"></label>${m.to ? '' : `<p class="muted" style="font-size:12px;line-height:16px;margin:6px 2px 0">${esc(tx('mail.toMissingHint'))}</p>`}
       <label class="fld"><span>${esc(tx('mail.subject'))}</span><input data-mf="subject" placeholder="${esc(tx('mail.subject'))}" value="${esc(m.subject)}"></label>
       <label class="fld"><span>${esc(tx('mail.body'))}</span><textarea data-mf="body" rows="6" placeholder="${esc(tx('mail.bodyPlaceholder'))}">${esc(m.body)}</textarea></label>
       <button class="btn full" data-mailact="send">${I.mail.replace('<svg', '<svg width="18" height="18" fill="none" stroke="#fff" stroke-width="2"')}${esc(tx('mail.openInApp'))}</button>
@@ -1687,7 +1736,7 @@ document.addEventListener('click', async e => {
   const themePrefBtn = e.target.closest('[data-themepref]'); if (themePrefBtn) { e.preventDefault(); setThemePref(themePrefBtn.dataset.themepref); hap('sel'); render(); return; }
   const pick = e.target.closest('[data-pickuni]'); if (pick) { e.preventDefault(); chooseUniversity(pick.dataset.pickuni); return; }
   const ntf = e.target.closest('[data-notifyuni]'); if (ntf) { e.preventDefault(); notifyUniversity(ntf.dataset.notifyuni); return; }
-  const t = e.target.closest('[data-asg],[data-asgc],[data-back],[data-sfdel],[data-mail],[data-cct],[data-tpl],[data-lang],[data-mailact],[data-cdel],[data-v],[data-go],[data-act],[data-alert],[data-id],[data-open],[data-cls],[data-course],[data-sub],[data-day],[data-cal],[data-calm],[data-sort]'); if (!t) return;
+  const t = e.target.closest('[data-asg],[data-asgc],[data-back],[data-sfdel],[data-mail],[data-cct],[data-tpl],[data-lang],[data-mailact],[data-cdel],[data-cedit],[data-v],[data-go],[data-act],[data-alert],[data-id],[data-open],[data-cls],[data-course],[data-sub],[data-day],[data-cal],[data-calm],[data-sort]'); if (!t) return;
   if (t.closest('#nav')) { go(t.dataset.v); return; }
   if (t.dataset.asg) { S.asgId = t.dataset.asg; S.asgOrig = false; closeSheet(); if (S.sub !== 'assignments') S.asgFrom = S.asgFrom || 'more'; go('more', 'assignment'); return; }
   if (t.dataset.asgc != null) { S.asgCourse = t.dataset.asgc || null; S.seg.asg = S.asgCourse ? 'all' : S.seg.asg; if (!S.sub || S.sub !== 'assignments') S.asgFrom = 'more'; closeSheet(); if (S.sub === 'assignments') { hap('sel'); render(); } else go('more', 'assignments'); return; }
@@ -1723,7 +1772,20 @@ document.addEventListener('click', async e => {
   if (t.dataset.act === 'subgo') { hap('heavy'); subGo(); return; }
   if (t.dataset.act === 'copysubtext') { try { await navigator.clipboard.writeText(S.sm.text); toast(tx('subm.textCopied')); hap('ok'); } catch { toast(tx('subm.copyFailed')); } return; }
   if (t.dataset.act === 'addcontact') { addContactSheet(); return; }
-  if (t.dataset.act === 'savecontact') { const f = n => ($('#c_' + n) || {}).value || ''; const c = { id: Math.random().toString(36).slice(2, 10), name: f('name').trim(), email: f('email').trim(), role: f('role').trim(), course: f('course').trim() }; if (!c.name) { toast(tx('contacts.nameRequired')); hap('error'); return; } if (c.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email)) { toast(tx('contacts.checkEmail')); hap('error'); return; } closeSheet(); saveContacts((S.contacts || []).concat(c)); return; }
+  if (t.dataset.cedit) { const c = contacts().find(x => x.id === t.dataset.cedit); if (c) addContactSheet(c); return; }
+  if (t.dataset.act === 'savecontact') {
+    const f = n => ($('#c_' + n) || {}).value || ''; const F = facultyApi();
+    const name = f('name').trim(); const email = f('email').trim();
+    if (!name) { toast(tx('contacts.nameRequired')); hap('error'); return; }
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast(tx('contacts.checkEmail')); hap('error'); return; }
+    const c = { id: f('id') || Math.random().toString(36).slice(2, 10), name, email, role: f('role').trim(), course: f('course').trim() };
+    closeSheet();
+    const list = (S.contacts || []).slice();
+    const ix = list.findIndex(x => x.id === c.id || (F.sameProfessorName(x.name, c.name) && (!c.course || !x.course || x.course === c.course)));
+    if (ix >= 0) list[ix] = { ...list[ix], ...c, id: list[ix].id };
+    else list.push(c);
+    saveContacts(list); return;
+  }
   if (t.dataset.cls) { classSheet(t.dataset.cls); return; }
   if (t.dataset.course) { courseSheet(t.dataset.course); return; }
   if (t.dataset.id) { const it = findItem(t.dataset.id); if (it) itemSheet(it); return; }

@@ -15,7 +15,7 @@ export const CONSENT_VERSION = '2026-11-09';
 const DEFAULT_STATE = { paused: false, alerts: { news: true, scholar: true, jobs: true, eclass: true, portal: true }, mode: 'on-demand', tz: 'Asia/Seoul', privateSync: { status: 'idle', lastSynced: null, requestedAt: null, message: '', lastRunAt: null, portal: null, eclass: null, nextAllowedAt: null } };
 const CAP = 300;
 const TAB_META = { news: ['📢', 'News'], scholar: ['🎓', 'Scholarships'], jobs: ['💼', 'Jobs'], eclass: ['📚', 'E-class'], portal: ['🏫', 'Portal'] };
-const PRIVATE_TYPES = ['notice', 'assignment', 'grade', 'announcement', 'timetable', 'attendance'];
+const PRIVATE_TYPES = ['notice', 'assignment', 'grade', 'announcement', 'timetable', 'attendance', 'instructor'];
 const DEFAULT_ORIGIN = 'https://ks-school-app.allen-ali.workers.dev';
 
 const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
