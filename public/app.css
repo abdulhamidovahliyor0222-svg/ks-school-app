@@ -674,6 +674,9 @@ button:focus-visible,a:focus-visible,[role=button]:focus-visible,[role=switch]:f
 .pn{padding:0 4px 16px}
 .btn,button.btn,.btn.full{white-space:normal;overflow-wrap:anywhere}
 .lrow .t,.lrow .s{min-width:0}
+/* Uzbek/Russian labels are longer than English: shrink long names and wrap labels instead of clipping at 375px. */
+.tchip,.chip{max-width:100%}
+.grad-cat-h span,.kv span{min-width:0;overflow-wrap:anywhere}
 /* list titles may ellipsize; buttons and body copy must not clip mid-word */
 .btn-chip,.ia-row .btn{white-space:nowrap}
 
@@ -818,3 +821,5 @@ button:focus-visible,a:focus-visible,[role=button]:focus-visible,[role=switch]:f
 [data-theme=dark] .applock-pad button{background:var(--glass-1, color-mix(in srgb,var(--color-surface) 80%,transparent))}
 .applock-actions{display:flex;flex-direction:column;gap:8px;margin-top:16px}
 .login::-webkit-scrollbar,.consent::-webkit-scrollbar,.connect::-webkit-scrollbar,.picker::-webkit-scrollbar,.applock-gate::-webkit-scrollbar{display:none;width:0;height:0}
+/* Long uz/ru labels in side-by-side button rows wrap onto two lines instead of clipping (e.g. the invite sheet at 375px). */
+.btnrow .btn{white-space:normal;height:auto;min-height:48px;padding-top:6px;padding-bottom:6px;line-height:1.2;text-align:center}

@@ -138,7 +138,7 @@ console.log('\n# client contracts (timeout, countdown, session restore)');
   const meAt = boot.indexOf("api('/api/me')");
   ok(loadAt >= 0 && meAt > loadAt, 'boot loads the stored session before calling /api/me');
   ok(!/if\s*\([^)]*Sess\.t[^)]*signedIn === false\)\s*\{\s*if \(Sess\.t\) Sess\.clear\(\)/.test(boot), 'boot no longer clears a loaded token just because /api/me ran without it');
-  ok(/pth === '\/api\/login'[\s\S]{0,80}90000/.test(app) || /90000[\s\S]{0,80}\/api\/login/.test(app), '/api/login uses a 90s fetch timeout, not the 15s/18s cap');
+  ok(/'\/api\/login': 90000/.test(app) || /pth === '\/api\/login'[\s\S]{0,80}90000/.test(app) || /90000[\s\S]{0,80}\/api\/login/.test(app), '/api/login uses a 90s fetch timeout, not the 15s/18s cap');
   ok(app.includes("api('/api/login/status'") && app.includes('waitForLoginBusy'), 'on timeout or 409 the client polls status instead of re-posting login');
   ok(app.includes("tx('login.alreadyRunningWait'") && app.includes("tx('login.trySignInAgain'"), '409 shows a countdown, then lets the student retry');
 }
