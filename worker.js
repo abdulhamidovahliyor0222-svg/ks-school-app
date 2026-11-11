@@ -545,6 +545,17 @@ const isOwner = (env, uid) => !!env.OWNER_UID && String(env.OWNER_UID) === Strin
 const debugPut = (env, us, uid, k, v) => isOwner(env, uid) ? us.put('debug:' + k, JSON.stringify(v), { expirationTtl: 86400 }) : null; // page dumps only for the owner's own account
 
 // POST /api/login: real portal sign-in with the student's own ID + password, then a first sync.
+export const LOGIN_BUSY_TTL_SEC = 90;
+export function loginBusyBody(until, now = Date.now()) {
+  return { ok: false, error: 'busy', message: 'A sign-in is already running.', retryAt: new Date(until).toISOString(), retryAfter: Math.max(1, Math.ceil((until - now) / 1000)) };
+}
+export function readLoginBusyUntil(raw, now = Date.now()) {
+  if (raw == null) return 0;
+  let until = 0;
+  if (typeof raw === 'object') until = +raw.until || 0;
+  else if (typeof raw === 'string') { try { const o = JSON.parse(raw); if (o && typeof o === 'object') until = +o.until || 0; } catch {} }
+  return until > now ? until : 0;
+}
 export async function handleLogin(req, env, uid, origin) {
   const us = new UserStore(env, uid);
   const b = await req.json().catch(() => ({}));
@@ -555,12 +566,17 @@ export async function handleLogin(req, env, uid, origin) {
   if (!secretsReady(env)) return json({ ok: false, error: 'not_configured' }, 503);
   const id = String(b.id || '').trim(), pw = String(b.password || ''), keep = !!b.keep;
   if (!/^[A-Za-z0-9]{4,20}$/.test(id) || !pw || pw.length > 128) return json({ ok: false, error: 'invalid', message: 'Enter your student ID and portal password.' }, 400);
-  if (await us.get('login:busy')) return json({ ok: false, error: 'busy', message: 'A sign-in is already running.' }, 409);
+  const busyRaw = await us.get('login:busy');
+  if (busyRaw) {
+    const until = readLoginBusyUntil(busyRaw) || (Date.now() + LOGIN_BUSY_TTL_SEC * 1000);
+    return json(loginBusyBody(until), 409);
+  }
   // Check the lockout guard BEFORE any portal request: a blocked attempt must never touch the portal at all.
   const sid0 = await sidHash(env, id); const g0 = await guardState(env, us, sid0);
   if (g0.hard || g0.until > Date.now()) return json(blockedResp(g0), 429);
   if ((await sidCap(env, us, sid0)).blocked) return json({ ok: false, error: 'sid_limit', status: 'login_blocked', message: 'For safety, one Telegram account can try two different student IDs per day. Try again tomorrow.' }, 429);
-  await us.put('login:busy', '1', { expirationTtl: 90 });
+  const busyUntil = Date.now() + LOGIN_BUSY_TTL_SEC * 1000;
+  await us.put('login:busy', JSON.stringify({ until: busyUntil }), { expirationTtl: LOGIN_BUSY_TTL_SEC });
   try {
     const old = await us.get('portal:jar', 'json'); if (old) { await portalLogout(new Jar(old, 3)); await us.delete('portal:jar'); }
     let L;
@@ -906,6 +922,12 @@ export default {
         const uid = String(v.user.id); const us = new UserStore(env, uid);
         if (v.bot === 'new') try { await markNewBotStarted(us); } catch {}
         // endpoints that work before sign-in
+        if (p === '/api/login/status' && req.method === 'GET') {
+          const busyRaw = await us.get('login:busy');
+          const until = readLoginBusyUntil(busyRaw);
+          const ss = await checkSession(env, us, req.headers.get('x-session'), uid);
+          return json({ busy: !!busyRaw, retryAt: until ? new Date(until).toISOString() : null, retryAfter: until ? Math.max(1, Math.ceil((until - Date.now()) / 1000)) : 0, signedIn: ss.ok });
+        }
         if (p === '/api/me' && req.method === 'GET') {
           const c = await us.get('consent', 'json'); const ss = await checkSession(env, us, req.headers.get('x-session'), uid);
           const me = await readDisplayProfile(us, v.user.first_name);

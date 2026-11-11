@@ -225,7 +225,10 @@
     "sidLimit": "Xavfsizlik uchun bir Telegram akkauntiga kuniga ikkita turli talaba ID ruxsat etiladi. Ertaga qayta urinib koʻring.",
     "unreachable": "Serverga ulanib boʻlmadi. Aloqani tekshirib, qayta urinib koʻring.",
     "notConfigured": "Serverda kirish hali sozlanmagan.",
-    "alreadyRunning": "Kirish allaqachon davom etmoqda. Biroz kuting."
+    "alreadyRunning": "Kirish allaqachon davom etmoqda. Biroz kuting.",
+    "alreadyRunningWait": "Kirish allaqachon davom etmoqda. {time} dan soʻng qayta urinib koʻring.",
+    "trySignInAgain": "Endi qayta kirishingiz mumkin.",
+    "stillSigningIn": "Kirish hali ham davom etmoqda. Iltimos, kuting…"
   },
   "gate": {
     "needTelegram": "Xavfsiz kirish uchun bu ilovani Telegram orqali oching.",
