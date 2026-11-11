@@ -384,10 +384,32 @@ async function capi(jar, path) {
   if (r.status !== 200) throw new Error('canvas ' + path.split('?')[0] + ' ' + r.status);
   return JSON.parse(r.text.replace(/^while\(1\);/, ''));
 }
+function canvasEmail(u) {
+  for (const e of [u && u.email, u && u.primary_email, u && u.login_id]) {
+    const s = String(e || '').trim();
+    if (/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(s)) return s.toLowerCase();
+  }
+  return '';
+}
+export async function canvasInstructors(jar, c) {
+  const users = await capi(jar, `/api/v1/courses/${c.id}/users?enrollment_type[]=teacher&per_page=50`);
+  const items = [];
+  for (const u of users || []) {
+    const name = String((u && (u.short_name || u.name)) || '').trim();
+    if (!name) continue;
+    const email = canvasEmail(u);
+    items.push({ source: 'eclass', type: 'instructor', title: name, professor: name, course: c.name, email, url: (u && u.html_url) || (CANVAS + '/courses/' + c.id + '/users/' + u.id), id: 'eci|' + c.id + '|' + u.id });
+  }
+  return items;
+}
 export async function canvasCourses(jar) {
   const courses = await capi(jar, '/api/v1/users/self/courses?enrollment_state=active&include[]=total_scores&per_page=50'); const items = [];
   for (const c of courses) { const e = (c.enrollments || [])[0] || {}; const score = [e.computed_current_grade, e.computed_current_score != null ? e.computed_current_score + '%' : ''].filter(Boolean).join(' · ');
     if (score) items.push({ source: 'eclass', type: 'grade', title: c.name, course: c.name, score, url: CANVAS + '/courses/' + c.id + '/grades', id: 'ecg|' + c.id }); }
+  for (const c of courses.slice(0, 12)) {
+    try { items.push(...await canvasInstructors(jar, { id: c.id, name: c.name })); }
+    catch (e) { if (e.expired) throw e; }
+  }
   return { courses: courses.slice(0, 12).map(c => ({ id: c.id, name: c.name })), items };
 }
 export async function canvasAssignments(jar, c) {

@@ -660,7 +660,9 @@
     "tplMeeting": "Suhbat soʻrovi",
     "courseFallback": "Fan",
     "toLine": "Kimga: {to}",
-    "subjectLine": "Mavzu: {subject}"
+    "subjectLine": "Mavzu: {subject}",
+    "toPlaceholder": "Email topilmadi. Uni sillabus yoki e-classdan qoʻying",
+    "toMissingHint": "Email topilmadi. Uni sillabus yoki e-classdan qoʻying."
   },
   "errors": {
     "auth": "Iltimos, ilovani Telegram orqali qayta oching.",
@@ -870,7 +872,7 @@
     "noProfessorsHint": "Ular portal sinxronidan keyin paydo boʻladi yoki yuqorida qoʻshing.",
     "officesHint": "Boʻlim emailari hali maʼlumotlaringizda ochiq koʻrsatilmagan. Qoralama yozish uchun Email ni bosing va manzilni qoʻshing yoki kontakt sifatida saqlang.",
     "writeNew": "Yangi xat yozish",
-    "noEmailYet": "hali email yoʻq",
+    "noEmailYet": "Email topilmadi",
     "email": "Email",
     "saved": "Kontaktlar saqlandi",
     "saveFailed": "Saqlanmadi",
@@ -882,7 +884,7 @@
     "fieldCourse": "Fan",
     "fieldRole": "Lavozim / izoh",
     "phName": "Prof. Kim",
-    "phEmail": "name@ks.ac.kr",
+    "phEmail": "Email manzilini qoʻying",
     "phCourse": "Maʼlumotlar tuzilmasi",
     "phRole": "Qabul soati, Se 15:00",
     "save": "Kontaktni saqlash",
@@ -896,7 +898,13 @@
     "officeSupportRole": "Grantlar, talaba hayoti",
     "officeMain": "Kyungsung universiteti asosiy raqami",
     "officeMainRole": "051-663-4114 · ks.ac.kr",
-    "deleteAria": "Oʻchirish"
+    "deleteAria": "Oʻchirish",
+    "emailNotFound": "Email topilmadi. Uni sillabus yoki e-classdan qoʻying",
+    "editEmail": "Emailni tahrirlash",
+    "saveEmail": "Emailni saqlash",
+    "editTitle": "Professor emailini tahrirlash",
+    "editHint": "Manzilni sillabus yoki e-classdan qoʻying. U faqat hisobingizda saqlanadi.",
+    "editAria": "{name} emailini tahrirlash"
   },
   "ai": {
     "title": "E-class AI",
