@@ -225,7 +225,10 @@
     "sidLimit": "For safety, one Telegram account can try two different student IDs per day. Try again tomorrow.",
     "unreachable": "Couldn’t reach the server. Check your connection and try again.",
     "notConfigured": "Sign-in isn’t set up on the server yet.",
-    "alreadyRunning": "A sign-in is already running. Wait a moment."
+    "alreadyRunning": "A sign-in is already running. Wait a moment.",
+    "alreadyRunningWait": "A sign-in is already running. Try again in {time}.",
+    "trySignInAgain": "You can sign in now.",
+    "stillSigningIn": "Sign-in is still running. Please wait…"
   },
   "gate": {
     "needTelegram": "Open this app from Telegram so we can sign you in securely.",

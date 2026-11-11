@@ -170,7 +170,10 @@ const Sess = {
 };
 async function api(path, body, opts) {
   if (DEMO) return window.demoApi(path, body);
-  const ms = (opts && opts.timeout) || (String(path).indexOf('/sync/continue') >= 0 ? 18000 : 15000);
+  // Portal login often takes longer than a short fetch abort. Never use the 15s/18s cap on /api/login:
+  // aborting leaves the server lock held, and a retry becomes a 409 "already running".
+  const pth = String(path);
+  const ms = (opts && opts.timeout) || (pth === '/api/login' || pth.indexOf('/api/login?') === 0 ? 90000 : (pth.indexOf('/sync/continue') >= 0 ? 18000 : 15000));
   const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const t = ac ? setTimeout(() => ac.abort(), ms) : 0;
   try {
@@ -1388,12 +1391,51 @@ function showLogin(why, msg) {
   if (S.login.lockUntil > Date.now()) lockTick();
   setTimeout(() => { const i = $(S.login.id ? '#lgPw' : '#lgId'); if (i && !Q.has('shot')) i.focus(); }, 350);
 }
+function formatLockClock(ms) { const s = Math.max(0, ms); return `${Math.floor(s / 6e4)}:${String(Math.floor((s % 6e4) / 1e3)).padStart(2, '0')}`; }
+async function waitForLoginBusy(until) {
+  const b = $('#lgGo'), er = $('#lgErr');
+  S.login.lockUntil = until || (Date.now() + 90e3);
+  clearInterval(lockTick.h);
+  let done = false;
+  const tick = () => {
+    if (done || !b) return;
+    const left = (S.login.lockUntil || 0) - Date.now();
+    if (left <= 0) {
+      done = true; clearInterval(lockTick.h);
+      b.disabled = false; b.textContent = tx('login.submit');
+      if (er) er.textContent = tx('login.trySignInAgain');
+      return;
+    }
+    const clock = formatLockClock(left);
+    b.disabled = true; b.textContent = tx('login.tryAgainIn', { time: clock });
+    if (er) er.textContent = tx('login.alreadyRunningWait', { time: clock });
+  };
+  tick(); lockTick.h = setInterval(tick, 1000);
+  while (!done && Date.now() < (S.login.lockUntil || 0)) {
+    await new Promise(r => setTimeout(r, 2000));
+    if (done) return;
+    let st = null;
+    try { st = await api('/api/login/status', undefined, { timeout: 8000 }); } catch { st = null; }
+    if (st && st.busy) {
+      const next = Date.parse(st.retryAt);
+      if (next && next > Date.now()) S.login.lockUntil = next;
+      tick(); continue;
+    }
+    if (st && !st.busy) {
+      done = true; clearInterval(lockTick.h);
+      b.disabled = false; b.textContent = tx('login.submit');
+      if (er) er.textContent = tx('login.trySignInAgain');
+      return;
+    }
+  }
+  if (!done) tick();
+}
 function lockTick() {
   clearInterval(lockTick.h); const b = $('#lgGo'), er = $('#lgErr');
   const t = () => {
     const ms = (S.login.lockUntil || 0) - Date.now(); if (!b) return;
     if (ms <= 0) { clearInterval(lockTick.h); b.disabled = false; b.textContent = tx('login.submit'); if (er) er.textContent = ''; return; }
-    const clock = `${Math.floor(ms / 6e4)}:${String(Math.floor(ms % 6e4 / 1e3)).padStart(2, '0')}`;
+    const clock = formatLockClock(ms);
     b.disabled = true; b.textContent = tx('login.tryAgainIn', { time: clock });
     if (er) er.textContent = tx('login.pausedTitle', { school: schoolName() });
   };
@@ -1421,30 +1463,38 @@ async function doLogin() {
     if (r.eclass && r.eclass.connected === false) showConnect();
   } catch (e) {
     clearTimeout(t1); clearTimeout(t2); setStep(-1); if (stepsEl) stepsEl.style.display = 'none';
-    pwEl.value = ''; hap('error'); b.disabled = false; b.textContent = tx('login.submit');
+    hap('error');
     const j = e.body || {};
-    if (e.status === 428 || j.error === 'consent_required') { showConsent(tx('login.needConsent')); return; }
-    if (j.error === 'university_not_ready') { showPicker(tx('login.notReady')); return; }
+    if (e.status === 428 || j.error === 'consent_required') { pwEl.value = ''; showConsent(tx('login.needConsent')); return; }
+    if (j.error === 'university_not_ready') { pwEl.value = ''; showPicker(tx('login.notReady')); return; }
     if (j.hard) {
+      pwEl.value = ''; b.disabled = false; b.textContent = tx('login.submit');
       er.textContent = tx('login.hardStop');
       $('#lgForm').classList.remove('shake'); void $('#lgForm').offsetWidth; $('#lgForm').classList.add('shake'); return;
     }
-    if (j.error === 'sid_limit') { er.textContent = tx('login.sidLimit'); return; }
-    if (e.status === 429 || j.error === 'locked') { S.login.lockUntil = Date.parse(j.retryAt) || Date.now() + 15 * 6e4; lockTick(); return; }
+    if (j.error === 'sid_limit') { pwEl.value = ''; b.disabled = false; b.textContent = tx('login.submit'); er.textContent = tx('login.sidLimit'); return; }
+    if (e.status === 429 || j.error === 'locked') { pwEl.value = ''; S.login.lockUntil = Date.parse(j.retryAt) || Date.now() + 15 * 6e4; lockTick(); return; }
     if (j.error === 'wrong') {
+      pwEl.value = '';
       S.login.lockUntil = Date.parse(j.retryAt) || 0;
       er.textContent = tx('login.wrong');
       if (S.login.lockUntil > Date.now()) lockTick();
-      else if (j.attemptsLeft != null) er.textContent += ' ' + tx('login.wrongLeft', { n: j.attemptsLeft });
+      else { b.disabled = false; b.textContent = tx('login.submit'); if (j.attemptsLeft != null) er.textContent += ' ' + tx('login.wrongLeft', { n: j.attemptsLeft }); }
     }
-    else if (j.error === 'busy') er.textContent = tx('login.alreadyRunning');
-    else if (j.error === 'not_configured') er.textContent = tx('login.notConfigured');
+    else if (j.error === 'busy' || e.timeout) {
+      // Keep the password so one retry is enough. Never re-POST automatically — poll until the lock lifts.
+      if (e.timeout && er) er.textContent = tx('login.stillSigningIn');
+      await waitForLoginBusy(Date.parse(j.retryAt) || Date.now() + 90e3);
+      return;
+    }
+    else if (j.error === 'not_configured') { pwEl.value = ''; b.disabled = false; b.textContent = tx('login.submit'); er.textContent = tx('login.notConfigured'); }
     else if (j.error === 'portal_unavailable') {
+      pwEl.value = ''; b.disabled = false; b.textContent = tx('login.submit');
       const map = { sso: 'login.portalSso', down: 'login.portalDown', rejected: 'login.wrong', duplicate: 'login.portalDuplicate', menu: 'login.portalMenu' };
       er.textContent = tx(map[j.reason] || 'login.portalFailed');
     }
-    else if (e.status === 403) { gate(e.why); return; }
-    else er.textContent = tx('login.unreachable');
+    else if (e.status === 403) { pwEl.value = ''; gate(e.why); return; }
+    else { pwEl.value = ''; b.disabled = false; b.textContent = tx('login.submit'); er.textContent = tx('login.unreachable'); }
     $('#lgForm').classList.remove('shake'); void $('#lgForm').offsetWidth; $('#lgForm').classList.add('shake'); pwEl.focus();
   }
 }
@@ -1725,18 +1775,21 @@ function gate(why) {
 // ---- boot ----
 async function boot() {
   if (!initData && !DEMO) return gate();
+  // Load the stored token BEFORE /api/me. A cache-busting reload used to call /api/me with an empty
+  // x-session, get signedIn:false, then clear a still-valid Stay-signed-in token.
+  if (!DEMO) { await Sess.load(); }
   let me = null;
   try { me = await api('/api/me'); } catch (e) { if (e.status === 403) return gate(e.why); }
   S.me = me || {};
   applyLangFrom(S.me);
   claimStartRef();
-  if (!DEMO) { await Sess.load(); }
   const forcePicker = Q.has('picker') || Q.get('tab') === 'picker';
   const uniReady = !!(S.me.university && S.me.university.ready);
   if (forcePicker || (!uniReady && Q.get('tab') !== 'consent' && !Q.has('consent') && Q.get('tab') !== 'login')) return showPicker();
   if (S.me.consent === false || Q.get('tab') === 'consent' || Q.has('consent')) return showConsent();
   if (Q.get('tab') === 'login') return showLogin(Q.get('why') || '');
-  if (!DEMO && (!Sess.t || S.me.signedIn === false)) { if (Sess.t) Sess.clear(); return showLogin(Sess.t ? 'session expired' : ''); }
+  if (!DEMO && !Sess.t) return showLogin('');
+  if (!DEMO && S.me.signedIn === false) { Sess.clear(); return showLogin('session expired'); }
   if (Q.get('tab') === 'connect') { await load(true); return showConnect(); }
   await load(true);
   if (Q.get('connect') === 'eclass') showConnect();

@@ -4,6 +4,13 @@ import { seal, openBox } from './vault.js';
 const UID_RE = /^[1-9]\d{0,19}$/;
 // Rows holding credentials, live session cookies or grades are sealed with AES-GCM (vault.js) before they reach storage.
 export const SEALED = new Set(['cred', 'eclass:jar', 'portal:jar', 'eclass:pending', 'eclass:flow', 'items:portal']);
+// In-progress locks must always carry a future exp; a killed isolate used to leave a no-TTL row that never expired.
+export const LOCK_KEYS = new Set(['login:busy', 'eclass:flowlock']);
+function rowIsLive(k, exp, now = Date.now()) {
+  const e = exp != null && exp !== '' ? Number(exp) : 0;
+  if (LOCK_KEYS.has(k)) return e > now;
+  return !e || e > now;
+}
 export const validUid = uid => UID_RE.test(String(uid));
 const maskUid = uid => '…' + String(uid).slice(-3);
 const TOUCH_EVERY_MS = 3600e3; // last_seen_at is refreshed at most once an hour
@@ -19,7 +26,13 @@ export class UserStore {
     let raw;
     if (this.cache.has(k)) raw = this.cache.get(k);
     else {
-      if (this.db) { this.q++; const r = await this.db.prepare('SELECT v, exp FROM user_kv WHERE uid = ?1 AND k = ?2').bind(this.uid, k).first(); raw = r && (!r.exp || r.exp > Date.now()) ? r.v : null; }
+      if (this.db) {
+        this.q++;
+        const r = await this.db.prepare('SELECT v, exp FROM user_kv WHERE uid = ?1 AND k = ?2').bind(this.uid, k).first();
+        const live = r && rowIsLive(k, r.exp);
+        raw = live ? r.v : null;
+        if (r && !live) { try { this.q++; await this.db.prepare('DELETE FROM user_kv WHERE uid = ?1 AND k = ?2').bind(this.uid, k).run(); } catch {} }
+      }
       else raw = await this.kv.get(this.pk(k));
       if (raw != null && SEALED.has(k)) raw = await this.unseal(k, raw);
       this.cache.set(k, raw);
