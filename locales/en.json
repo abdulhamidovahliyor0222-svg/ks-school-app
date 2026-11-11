@@ -331,7 +331,9 @@
     "eclassEnterCode": "Type the 6-digit authenticator code for e-class.",
     "codeExpiredTitle": "Code request expired",
     "codeExpiredHint": "Ask for a new authenticator code request.",
-    "requestNewCode": "Request new code"
+    "requestNewCode": "Request new code",
+    "renderError": "This screen could not be shown",
+    "renderErrorHint": "Try refresh. Your data is still saved."
   },
   "timetable": {
     "title": "Timetable",

@@ -1,7 +1,7 @@
 import { translateItems, trHashes } from './tr.js';
 // ks-school-app (multi-user): Telegram Mini App + API for Kyungsung University students. Unofficial; not affiliated with the university.
 // Every student signs in with their OWN portal account. All private data is keyed by the Telegram user id verified from initData.
-import { portalLogout, portalLogin, scrapePortalJar, eclassStart, eclassSubmitOtp, canvasCourses, canvasAssignments, canvasAnnouncements, lmsHop, canvasAlive, Jar, LoginFailed, req as ksReq, portalReason, portalReasonCode } from './ks.js';
+import { portalLogout, portalLogin, scrapePortalJar, eclassStart, eclassSubmitOtp, canvasCourses, canvasAssignments, canvasInstructors, canvasAnnouncements, lmsHop, canvasAlive, Jar, LoginFailed, req as ksReq, portalReason, portalReasonCode } from './ks.js';
 import { UserStore, validUid, touchUser, getUser, uidForSid, bindSid, unbindSid, listUsers, listFlowUsers, listInactiveUsers, getGuard, setGuard, enqueueAll, takeOutbox, dropOutbox, purgeExpired, purgeTrHashes } from './store.js';
 import { ensureInvite, inviteSummary, claimReferral, markReferredSignedIn, handleBotStart, welcomeHtml, startWelcomeCaption, movedToNewBotHtml, startPayload, savePortalProfile, readDisplayProfile } from './referrals.js';
 import { BOT_USERNAME as FALLBACK_BOT_USERNAME, BOT_USERNAME_OLD, inviteLinks, inviteShareText, parseRefCode, prettyInviteLink } from './names.js';
@@ -657,7 +657,10 @@ export async function continueEclass(env, us, uid, origin) {
       await save({ stage: r.courses.length ? 'assign' : 'ann', courses: r.courses, cursor: 0, tries: 0 }); await setSync(us, { status: 'eclass_loading', message: 'Loading assignments…' }); await saveEclassJar(env, us, uid, jar);
       return { ok: true, continue: true, stage: 'assign' }; }
     if (step === 'assign') { const items = []; const errs = flow.errors || []; const part = flow.courses.slice(flow.cursor, flow.cursor + COURSES_PER_STEP);
-      for (const c of part) { try { items.push(...await canvasAssignments(jar, c)); } catch (e) { if (e.expired || e.budget) throw e; errs.push(c.name + ': ' + e.message); } }
+      for (const c of part) {
+        try { items.push(...await canvasAssignments(jar, c)); } catch (e) { if (e.expired || e.budget) throw e; errs.push(c.name + ': ' + e.message); }
+        try { items.push(...await canvasInstructors(jar, c)); } catch (e) { if (e.expired) throw e; }
+      }
       await storePrivate(env, us, uid, origin, items, TR_PER_STEP); const cursor = flow.cursor + part.length;
       await save({ ...flow, stage: cursor >= flow.courses.length ? 'ann' : 'assign', cursor, errors: errs, n: (flow.n || 0) + items.length, tries: 0 });
       await setSync(us, { status: 'eclass_loading', message: `Loading assignments (${cursor}/${flow.courses.length})…` }); return { ok: true, continue: true, stage: 'assign', cursor }; }

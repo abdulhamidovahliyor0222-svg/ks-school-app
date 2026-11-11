@@ -101,6 +101,17 @@ if (fs.existsSync(dataPath)) {
     if (!p.conflict && p.email && !(p.sources || []).length) { fails++; checks++; console.log('  FAIL email without source', p.names); }
   }
   ok(true, 'directory emails have sources and valid shapes');
+  const names = ['Niall Jude Ruddy', 'Nailjudeureodi', 'Si Thu Phyo', 'Earl Lionel Reid', '얼리드', 'Campbell Richard', 'Alessandro Vesprini', 'Sandy Kyunghwa Nam-Jo', 'Richard', 'Nam Gyeong-hwa', 'Storm Reid', 'Prof. Kim'];
+  const t0 = Date.now();
+  for (let i = 0; i < 5; i++) {
+    for (const n of names) {
+      ctx.KSFaculty.matchProfessorEmail(n);
+      ctx.KSFaculty.sameProfessorName(n, 'Niall Jude Ruddy', { sameCourse: true });
+      ctx.KSFaculty.sameProfessorName(n, 'Richard', { sameCourse: true });
+    }
+  }
+  const ms = Date.now() - t0;
+  ok(ms < 400, 'matching 12 names × 5 against the live directory is fast (' + ms + 'ms)');
 }
 
 console.log('\n' + checks + ' faculty checks, ' + fails + ' failed');
