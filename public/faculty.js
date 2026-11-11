@@ -1,8 +1,10 @@
 // Kyungsung public faculty directory + safe name matching (no guessed emails).
+// Lookups use an index so opening Contacts stays instant (never scan all people per name).
 (function (g) {
 'use strict';
 
 let PEOPLE = [];
+let INDEX = new Map();
 
 const EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 const TITLE_RE = /^(prof(essor)?|dr|phd|ph\.d|mr|ms|mrs|miss|sir|선생님|교수님?|강사|조교수|부교수|겸임교수|초빙교수|외래교수|명예교수|전임|방문교수)\.?\s+/i;
@@ -89,6 +91,50 @@ function tokenSubset(short, long) {
 
 function strongTokens(toks) { return toks.filter(t => t.length >= 2 && !WEAK.has(t)); }
 
+function indexKeys(name) {
+  const c = compactName(name);
+  const keys = [];
+  if (c.all) keys.push('all:' + c.all);
+  if (c.ko) keys.push('ko:' + c.ko);
+  const folded = fold(stripTitle(name));
+  if (folded) keys.push('fold:' + folded);
+  if (c.tokens.length) keys.push('tok:' + [...c.tokens].sort().join('|'));
+  const strong = strongTokens(c.tokens);
+  if (strong.length >= 2) keys.push('strong:' + [...strong].sort().join('|'));
+  return keys;
+}
+
+function addIndex(key, person) {
+  if (!key) return;
+  let arr = INDEX.get(key);
+  if (!arr) INDEX.set(key, arr = []);
+  if (arr.indexOf(person) < 0) arr.push(person);
+}
+
+function buildIndex() {
+  INDEX = new Map();
+  for (const p of PEOPLE) {
+    for (const n of (p.names || (p.name ? [p.name] : []))) {
+      for (const k of indexKeys(n)) addIndex(k, p);
+    }
+  }
+}
+
+function peopleForName(name) {
+  const found = [];
+  const seen = new Set();
+  for (const k of indexKeys(name)) {
+    const arr = INDEX.get(k);
+    if (!arr) continue;
+    for (const p of arr) {
+      if (seen.has(p)) continue;
+      seen.add(p);
+      found.push(p);
+    }
+  }
+  return found;
+}
+
 function directSame(a, b, opts) {
   if (!a || !b) return false;
   const sameCourse = !!(opts && opts.sameCourse);
@@ -112,11 +158,8 @@ function directSame(a, b, opts) {
 
 function aliasNames(name) {
   const out = [name];
-  for (const p of PEOPLE) {
-    const names = p.names || [];
-    if (names.some(n => directSame(name, n))) {
-      for (const n of names) if (!out.includes(n)) out.push(n);
-    }
+  for (const p of peopleForName(name)) {
+    for (const n of (p.names || [])) if (out.indexOf(n) < 0) out.push(n);
   }
   return out;
 }
@@ -132,23 +175,20 @@ function sameProfessorName(a, b, opts) {
   return false;
 }
 
-// PEOPLE is filled by the directory build. Each entry:
-// { names: string[], email: string|null, emails?: string[], conflict?: true, dept?: string, sources: string[] }
-
-function setDirectory(list) { PEOPLE = Array.isArray(list) ? list : []; }
+function setDirectory(list) {
+  PEOPLE = Array.isArray(list) ? list : [];
+  buildIndex();
+}
 
 function lookupPeople(name) {
   if (!isPlausibleProfessorName(name)) return [];
-  const hits = [];
-  for (const p of PEOPLE) {
+  const hits = peopleForName(name).filter(p => {
     const names = p.names || (p.name ? [p.name] : []);
-    if (names.some(n => sameProfessorName(name, n) || fold(stripTitle(n)) === fold(stripTitle(name)))) hits.push(p);
-    else if (names.some(n => {
+    return names.some(n => sameProfessorName(name, n) || fold(stripTitle(n)) === fold(stripTitle(name)) || (() => {
       const a = fold(romanizeKo(stripTitle(n))), b = fold(romanizeKo(stripTitle(name)));
       return a && b && a.length >= 8 && a === b;
-    })) hits.push(p);
-  }
-  // unique people
+    })());
+  });
   const seen = new Set();
   return hits.filter(p => { const k = (p.email || '') + '|' + (p.names || []).join('|'); if (seen.has(k)) return false; seen.add(k); return true; });
 }
@@ -160,7 +200,6 @@ function matchProfessorEmail(name) {
   if (p.conflict || !p.email) return null;
   const email = officialEmail(p.email);
   if (!email) return null;
-  // Require a confident name link: exact/alias, 2+ strong tokens, or unique Korean name.
   const ok = (p.names || []).some(n => {
     if (fold(stripTitle(n)) === fold(stripTitle(name))) return true;
     if (sameProfessorName(name, n)) return true;
@@ -169,9 +208,6 @@ function matchProfessorEmail(name) {
     return false;
   });
   if (!ok) return null;
-  // Single shared weak/short token is not enough when the query is only that token
-  // and the directory name is just a given name in another script — already handled
-  // by sameProfessorName (Campbell Richard !== 리차드).
   return { email, source: (p.sources || [])[0] || '', names: p.names, dept: p.dept || '' };
 }
 

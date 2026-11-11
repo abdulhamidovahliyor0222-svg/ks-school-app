@@ -331,7 +331,9 @@
     "eclassEnterCode": "Введите 6-значный код аутентификатора для e-class.",
     "codeExpiredTitle": "Срок запроса кода истёк",
     "codeExpiredHint": "Запросите новый код аутентификатора.",
-    "requestNewCode": "Запросить новый код"
+    "requestNewCode": "Запросить новый код",
+    "renderError": "Не удалось показать экран",
+    "renderErrorHint": "Нажмите «Обновить». Ваши данные сохранены."
   },
   "timetable": {
     "title": "Расписание",

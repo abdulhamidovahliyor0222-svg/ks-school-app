@@ -331,7 +331,9 @@
     "eclassEnterCode": "E-class uchun 6 xonali autentifikator kodini kiriting.",
     "codeExpiredTitle": "Kod soʻrovi muddati tugadi",
     "codeExpiredHint": "Yangi autentifikator kodi soʻrang.",
-    "requestNewCode": "Yangi kod soʻrash"
+    "requestNewCode": "Yangi kod soʻrash",
+    "renderError": "Bu sahifa ochilmadi",
+    "renderErrorHint": "Yangilab koʻring. Maʼlumotlaringiz saqlanib qoladi."
   },
   "timetable": {
     "title": "Dars jadvali",

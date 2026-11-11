@@ -406,10 +406,6 @@ export async function canvasCourses(jar) {
   const courses = await capi(jar, '/api/v1/users/self/courses?enrollment_state=active&include[]=total_scores&per_page=50'); const items = [];
   for (const c of courses) { const e = (c.enrollments || [])[0] || {}; const score = [e.computed_current_grade, e.computed_current_score != null ? e.computed_current_score + '%' : ''].filter(Boolean).join(' · ');
     if (score) items.push({ source: 'eclass', type: 'grade', title: c.name, course: c.name, score, url: CANVAS + '/courses/' + c.id + '/grades', id: 'ecg|' + c.id }); }
-  for (const c of courses.slice(0, 12)) {
-    try { items.push(...await canvasInstructors(jar, { id: c.id, name: c.name })); }
-    catch (e) { if (e.expired) throw e; }
-  }
   return { courses: courses.slice(0, 12).map(c => ({ id: c.id, name: c.name })), items };
 }
 export async function canvasAssignments(jar, c) {
