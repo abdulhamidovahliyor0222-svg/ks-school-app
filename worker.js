@@ -103,6 +103,68 @@ export async function checkSession(env, us, token, uid, now = Date.now()) {
   if (m[3] !== ((await us.get('auth:epoch')) || '0')) return { ok: false, why: 'signed out' };
   return { ok: true, exp: +m[2] };
 }
+export const APPLOCK_MAX_FAILS = 5;
+export function isValidApplockPin(pin) { return /^\d{4}$/.test(String(pin || '')); }
+export function publicApplock(row) {
+  if (!row || !row.hash) return { enabled: false, bio: false, remaining: APPLOCK_MAX_FAILS };
+  return { enabled: true, bio: !!row.bio, remaining: Math.max(0, APPLOCK_MAX_FAILS - (row.fails || 0)) };
+}
+function randomSaltHex() { const b = new Uint8Array(16); crypto.getRandomValues(b); return hex(b); }
+export async function hashApplockPin(env, uid, salt, pin) {
+  return hex(await hmac(await sessionKey(env), 'applock:v1:' + uid + ':' + salt + ':' + String(pin)));
+}
+export async function handleApplockSet(env, us, uid, body = {}) {
+  const pin = String(body.pin || '');
+  if (!isValidApplockPin(pin)) return { status: 400, body: { ok: false, error: 'invalid' } };
+  const cur = await us.get('applock', 'json');
+  if (cur && cur.hash) {
+    const current = String(body.current || body.old || '');
+    if (!isValidApplockPin(current) || !safeEq(cur.hash, await hashApplockPin(env, uid, cur.salt, current))) {
+      return { status: 401, body: { ok: false, error: 'wrong', remaining: Math.max(0, APPLOCK_MAX_FAILS - (cur.fails || 0)) } };
+    }
+  }
+  const salt = randomSaltHex();
+  const hash = await hashApplockPin(env, uid, salt, pin);
+  const row = { v: 1, salt, hash, bio: !!(body.bio || (cur && cur.bio)), fails: 0, at: new Date().toISOString() };
+  await us.put('applock', JSON.stringify(row));
+  return { status: 200, body: { ok: true, ...publicApplock(row) } };
+}
+export async function handleApplockDisable(env, us, uid, body = {}) {
+  const cur = await us.get('applock', 'json');
+  if (!cur || !cur.hash) return { status: 200, body: { ok: true, enabled: false, bio: false, remaining: APPLOCK_MAX_FAILS } };
+  const pin = String(body.pin || body.current || '');
+  if (!isValidApplockPin(pin) || !safeEq(cur.hash, await hashApplockPin(env, uid, cur.salt, pin))) {
+    return { status: 401, body: { ok: false, error: 'wrong', remaining: Math.max(0, APPLOCK_MAX_FAILS - (cur.fails || 0)) } };
+  }
+  await us.delete('applock');
+  return { status: 200, body: { ok: true, enabled: false, bio: false, remaining: APPLOCK_MAX_FAILS } };
+}
+export async function handleApplockUnlock(env, us, uid, body = {}) {
+  const cur = await us.get('applock', 'json');
+  if (!cur || !cur.hash) return { status: 200, body: { ok: true, enabled: false, bio: false, remaining: APPLOCK_MAX_FAILS } };
+  const pin = String(body.pin || '');
+  if (!isValidApplockPin(pin) || !safeEq(cur.hash, await hashApplockPin(env, uid, cur.salt, pin))) {
+    const fails = (cur.fails || 0) + 1;
+    if (fails >= APPLOCK_MAX_FAILS) {
+      await us.delete('applock');
+      await us.put('auth:epoch', String(Date.now()));
+      return { status: 403, body: { ok: false, error: 'applock_locked', requireLogin: true } };
+    }
+    await us.put('applock', JSON.stringify({ ...cur, fails, lastFailAt: new Date().toISOString() }));
+    return { status: 401, body: { ok: false, error: 'wrong', remaining: APPLOCK_MAX_FAILS - fails } };
+  }
+  const next = { ...cur, fails: 0 };
+  if (typeof body.bio === 'boolean') next.bio = body.bio;
+  await us.put('applock', JSON.stringify(next));
+  return { status: 200, body: { ok: true, ...publicApplock(next) } };
+}
+export async function handleApplockBio(env, us, body = {}) {
+  const cur = await us.get('applock', 'json');
+  if (!cur || !cur.hash) return { status: 400, body: { ok: false, error: 'not_enabled' } };
+  const next = { ...cur, bio: !!body.bio };
+  await us.put('applock', JSON.stringify(next));
+  return { status: 200, body: { ok: true, ...publicApplock(next) } };
+}
 const sidHash = async (env, id) => hex(await hmac(secret(env, 'SID_HASH_KEY'), 'sid:v1:' + String(id).trim().toLowerCase()));
 const pwFingerprint = async (env, uid, pw) => hex(await hmac(secret(env, 'PW_FP_KEY'), 'pw:v1:' + uid + ':' + pw)).slice(0, 32);
 const maskId = id => { id = String(id || ''); return id.length <= 4 ? '••••' : id.slice(0, 2) + '•'.repeat(Math.max(3, id.length - 5)) + id.slice(-3); };
@@ -935,7 +997,8 @@ export default {
           if (!lang) { lang = telegramLang(v.user); try { await setUserLang(env, uid, lang); } catch {} }
           const university = await userUniversity(env, uid);
           const waitlist = await userWaitlist(env, uid);
-          return json({ consent: !!(c && c.v === CONSENT_VERSION), consentVersion: CONSENT_VERSION, signedIn: ss.ok, configured: !!env.CRED_KEY, me, lang, university, waitlist });
+          const applock = ss.ok ? publicApplock(await us.get('applock', 'json')) : { enabled: false, bio: false };
+          return json({ consent: !!(c && c.v === CONSENT_VERSION), consentVersion: CONSENT_VERSION, signedIn: ss.ok, configured: !!env.CRED_KEY, me, lang, university, waitlist, applock });
         }
         if (p === '/api/lang' && req.method === 'POST') {
           const b = await req.json().catch(() => ({}));
@@ -985,6 +1048,23 @@ export default {
           const pj = await us.get('portal:jar', 'json'); if (pj) { await portalLogout(new Jar(pj, 3)); await us.delete('portal:jar'); }
           for (const k of ['eclass:pending', 'eclass:flow']) await us.delete(k); await dropEclassJar(env, us, uid);
           return json({ ok: true });
+        }
+        if (p === '/api/applock' && req.method === 'GET') return json(publicApplock(await us.get('applock', 'json')));
+        if (p === '/api/applock' && req.method === 'POST') {
+          const r = await handleApplockSet(env, us, uid, await req.json().catch(() => ({})));
+          return json(r.body, r.status);
+        }
+        if (p === '/api/applock/disable' && req.method === 'POST') {
+          const r = await handleApplockDisable(env, us, uid, await req.json().catch(() => ({})));
+          return json(r.body, r.status);
+        }
+        if (p === '/api/applock/unlock' && req.method === 'POST') {
+          const r = await handleApplockUnlock(env, us, uid, await req.json().catch(() => ({})));
+          return json(r.body, r.status);
+        }
+        if (p === '/api/applock/bio' && req.method === 'POST') {
+          const r = await handleApplockBio(env, us, await req.json().catch(() => ({})));
+          return json(r.body, r.status);
         }
         if (p === '/api/account' && req.method === 'GET') {
           const c = (await us.get('cred', 'json')) || {}; const con = (await us.get('consent', 'json')) || {}; const st = await getState(us); const u = (await getUser(env, uid)) || {};

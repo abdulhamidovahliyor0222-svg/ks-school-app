@@ -168,6 +168,211 @@ const Sess = {
   save(token, exp) { this.t = token; const v = JSON.stringify({ token, exp }); try { localStorage.setItem(TOK, v); } catch {} try { tg && tg.CloudStorage && tg.CloudStorage.setItem(TOK, v); } catch {} },
   clear() { this.t = null; try { localStorage.removeItem(TOK); } catch {} try { tg && tg.CloudStorage && tg.CloudStorage.removeItem(TOK); } catch {} },
 };
+const APPLOCK_SESS = 'ks_applock_ok';
+const AppLock = {
+  unlocked: false,
+  load() { try { this.unlocked = sessionStorage.getItem(APPLOCK_SESS) === '1'; } catch { this.unlocked = false; } return this.unlocked; },
+  mark() { this.unlocked = true; try { sessionStorage.setItem(APPLOCK_SESS, '1'); } catch {} },
+  clear() { this.unlocked = false; try { sessionStorage.removeItem(APPLOCK_SESS); } catch {} },
+};
+function biometricApi() { try { const tw = window.Telegram && Telegram.WebApp; return (tw && tw.BiometricManager) || null; } catch { return null; } }
+function biometricInit() {
+  return new Promise(res => {
+    const bm = biometricApi();
+    if (!bm) return res(null);
+    try {
+      if (bm.isInited) return res(bm);
+      const t = setTimeout(() => res(bm.isInited ? bm : null), 2000);
+      bm.init(() => { clearTimeout(t); res(bm); });
+    } catch { res(null); }
+  });
+}
+function biometricName(bm) {
+  const typ = (bm && bm.biometricType) || '';
+  if (typ === 'face') return tx('applock.faceId');
+  if (typ === 'finger') return tx('applock.fingerprint');
+  return tx('applock.biometrics');
+}
+async function tryBiometricUnlock(reason) {
+  const bm = await biometricInit();
+  if (!bm || !bm.isBiometricAvailable) return { ok: false, unavailable: true, bm };
+  const access = await new Promise(res => {
+    try {
+      if (bm.isAccessGranted) return res(true);
+      bm.requestAccess({ reason: reason || tx('applock.unlockTitle') }, granted => res(!!granted));
+    } catch { res(false); }
+  });
+  if (!access) return { ok: false, denied: true, bm };
+  return await new Promise(res => {
+    try { bm.authenticate({ reason: reason || tx('applock.unlockTitle') }, success => res({ ok: !!success, bm })); }
+    catch { res({ ok: false, bm }); }
+  });
+}
+function applockSubtitle() {
+  const a = (S.me && S.me.applock) || {};
+  if (!a.enabled) return tx('applock.off');
+  return a.bio ? tx('applock.onBio', { bio: biometricName(biometricApi()) }) : tx('applock.onPin');
+}
+function pinDotsHtml(n) {
+  return `<div class="applock-dots" aria-hidden="true">${[0, 1, 2, 3].map(i => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</div>`;
+}
+function pinPadHtml(opts) {
+  const bio = !!(opts && opts.bio);
+  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', bio ? 'bio' : '', '0', 'del'];
+  return `<div class="applock-pad" role="group" aria-label="${esc(tx('applock.enterPin'))}">${keys.map(k => {
+    if (!k) return '<span></span>';
+    if (k === 'bio') return `<button type="button" class="applock-bio" data-act="applockbio" aria-label="${esc(tx('applock.useBio', { bio: biometricName(biometricApi()) }))}">${ico('shield', 22)}</button>`;
+    if (k === 'del') return `<button type="button" data-act="applockdel" aria-label="${esc(tx('common.back'))}">⌫</button>`;
+    return `<button type="button" data-act="applockdig" data-d="${k}">${k}</button>`;
+  }).join('')}</div>`;
+}
+function applockPaint() {
+  const ui = S.pinUi || {};
+  const dots = document.querySelector('.applock-dots');
+  const err = $('#alErr');
+  if (dots) dots.outerHTML = pinDotsHtml((ui.pin || '').length);
+  if (err) err.textContent = ui.err || '';
+}
+function showAppLock(note) {
+  $('#nav').style.display = 'none'; closeSheet();
+  if (tg && tg.BackButton) tg.BackButton.hide();
+  S.pinUi = (S.pinUi && S.pinUi.mode === 'unlock') ? S.pinUi : { mode: 'unlock', pin: '', err: note || '', busy: false };
+  if (note) S.pinUi.err = note;
+  const ui = S.pinUi;
+  const a = (S.me && S.me.applock) || {};
+  view.innerHTML = `<div class="applock-gate in">
+    <div class="lg-orb a"></div><div class="lg-orb b"></div>
+    <div class="applock-top">${brandMark()}${illo('locked', 72)}
+      <h1>${esc(tx('applock.unlockTitle'))}</h1>
+      <p>${esc(tx('applock.unlockHint'))}</p>
+    </div>
+    ${pinDotsHtml((ui.pin || '').length)}
+    <p class="applock-err" id="alErr">${esc(ui.err || '')}</p>
+    ${pinPadHtml({ bio: !!a.bio })}
+    <p class="lg-foot">${ico('lock-key', 20)}<span>${esc(tx('applock.hint'))}</span></p>
+  </div>`;
+  scrollTo({ top: 0 });
+  if (a.bio && !ui.askedBio) { ui.askedBio = true; setTimeout(() => applockBio(), 350); }
+}
+function openApplockSettings() {
+  const a = (S.me && S.me.applock) || {};
+  S.pinUi = a.enabled ? { mode: 'manage', inSheet: true } : { mode: 'set', pin: '', pending: '', err: '', inSheet: true, offerBio: true };
+  showApplockSheet();
+}
+function showApplockSheet() {
+  const ui = S.pinUi || {};
+  const a = (S.me && S.me.applock) || {};
+  const bioLbl = biometricName(biometricApi());
+  if (ui.mode === 'manage') {
+    openSheet(`<div class="applock-sheet">${illo('locked', 56)}<h3>${esc(tx('applock.title'))}</h3><p>${esc(tx('applock.manageHint'))}</p>
+      <div class="glass rows" style="margin-top:16px;text-align:left">
+        <button class="row" data-act="applocktogglebio"><div class="ic">${ico('shield', 20)}</div><div class="bd"><div class="t">${esc(tx('applock.useBio', { bio: bioLbl }))}</div><div class="s">${esc(a.bio ? tx('applock.bioOn') : tx('applock.bioOff'))}</div></div><span class="sw ${a.bio ? 'on' : ''}" role="switch" aria-checked="${a.bio}"></span></button>
+        <button class="row" data-act="applockchangepin"><div class="ic">${ico('lock-key', 20)}</div><div class="bd"><div class="t">${esc(tx('applock.changePin'))}</div></div><span class="chev">${ICO.chev}</span></button>
+        <button class="row" data-act="applockdisable"><div class="ic so">${ico('lock-key', 20)}</div><div class="bd"><div class="t" style="color:var(--red)">${esc(tx('applock.turnOff'))}</div></div></button>
+      </div></div>`);
+    return;
+  }
+  if (ui.mode === 'offerbio') {
+    openSheet(`<div class="applock-sheet">${illo('locked', 56)}<h3>${esc(tx('applock.offerBio', { bio: bioLbl }))}</h3><p>${esc(tx('applock.offerBioHint'))}</p>
+      <div class="applock-actions"><button class="btn full" data-act="applockenablebio">${esc(tx('applock.enableBio', { bio: bioLbl }))}</button>
+      <button class="btn ghost full" data-act="applockskipbio">${esc(tx('applock.skipBio'))}</button></div></div>`);
+    return;
+  }
+  const title = ui.mode === 'confirm' ? tx('applock.confirmTitle') : ui.mode === 'disable' ? tx('applock.turnOff') : ui.mode === 'current' ? tx('applock.currentPin') : tx('applock.setTitle');
+  const hint = ui.mode === 'disable' ? tx('applock.turnOffHint') : ui.mode === 'current' ? tx('applock.currentPin') : tx('applock.setHint');
+  openSheet(`<div class="applock-sheet">${illo('locked', 56)}<h3>${esc(title)}</h3><p>${esc(hint)}</p>${pinDotsHtml((ui.pin || '').length)}<p class="applock-err" id="alErr">${esc(ui.err || '')}</p>${pinPadHtml({ bio: false })}</div>`);
+}
+function applockDig(d) {
+  const ui = S.pinUi || (S.pinUi = { mode: 'unlock', pin: '' });
+  if (ui.busy || (ui.pin || '').length >= 4) return;
+  ui.pin = (ui.pin || '') + d; ui.err = ''; hap('sel'); applockPaint();
+  if (ui.pin.length === 4) applockSubmit();
+}
+function applockDel() {
+  const ui = S.pinUi; if (!ui || ui.busy) return;
+  ui.pin = (ui.pin || '').slice(0, -1); applockPaint();
+}
+async function applockSubmit() {
+  const ui = S.pinUi; if (!ui || ui.busy) return;
+  const pin = ui.pin || '';
+  if (!/^\d{4}$/.test(pin)) return;
+  if (ui.mode === 'current') {
+    ui.current = pin; ui.pin = ''; ui.mode = 'set'; ui.err = '';
+    return ui.inSheet ? showApplockSheet() : applockPaint();
+  }
+  if (ui.mode === 'set') {
+    ui.pending = pin; ui.pin = ''; ui.mode = 'confirm'; ui.err = '';
+    return ui.inSheet ? showApplockSheet() : applockPaint();
+  }
+  if (ui.mode === 'confirm') {
+    if (pin !== ui.pending) { ui.err = tx('applock.mismatch'); ui.pin = ''; hap('error'); return ui.inSheet ? showApplockSheet() : applockPaint(); }
+    ui.busy = true;
+    try {
+      const body = { pin }; if (ui.current) body.current = ui.current;
+      const r = await api('/api/applock', body);
+      AppLock.mark();
+      S.me = S.me || {}; S.me.applock = { enabled: true, bio: !!r.bio, remaining: r.remaining };
+      hap('ok'); toast(tx('applock.saved'));
+      if (ui.offerBio) { ui.mode = 'offerbio'; ui.busy = false; ui.inSheet = true; return showApplockSheet(); }
+      closeSheet(); if (!S.data) { $('#nav').style.display = ''; await load(true); } else render();
+    } catch (e) {
+      ui.busy = false; ui.pin = '';
+      ui.err = (e.body && e.body.error === 'wrong') ? tx('applock.wrong') : tx('login.unreachable');
+      hap('error'); ui.inSheet ? showApplockSheet() : applockPaint();
+    }
+    return;
+  }
+  if (ui.mode === 'disable') {
+    ui.busy = true;
+    try {
+      await api('/api/applock/disable', { pin });
+      AppLock.clear(); S.me = S.me || {}; S.me.applock = { enabled: false, bio: false };
+      closeSheet(); hap('ok'); toast(tx('applock.offDone')); render();
+    } catch (e) {
+      ui.busy = false; ui.pin = '';
+      ui.err = (e.body && e.body.error === 'wrong') ? tx('applock.wrong') : tx('login.unreachable');
+      hap('error'); showApplockSheet();
+    }
+    return;
+  }
+  ui.busy = true;
+  try {
+    const r = await api('/api/applock/unlock', { pin });
+    AppLock.mark();
+    S.me = S.me || {}; S.me.applock = { enabled: true, bio: !!r.bio, remaining: r.remaining };
+    hap('ok'); $('#nav').style.display = ''; await load(true);
+  } catch (e) {
+    ui.busy = false; ui.pin = '';
+    if (e.status === 403 || (e.body && e.body.requireLogin) || e.status === 401 && e.body && e.body.error === 'auth') {
+      AppLock.clear(); Sess.clear(); hap('error'); return showLogin(tx('applock.lockedOut'));
+    }
+    const left = e.body && e.body.remaining;
+    ui.err = tx('applock.wrong') + (left != null ? ' ' + tx('applock.wrongLeft', { n: left }) : '');
+    hap('error'); applockPaint();
+  }
+}
+async function applockBio() {
+  const r = await tryBiometricUnlock(tx('applock.unlockTitle'));
+  if (r.ok) {
+    AppLock.mark(); hap('ok'); closeSheet(); $('#nav').style.display = '';
+    if (!S.data) await load(true); else render();
+    return;
+  }
+  S.pinUi = S.pinUi || { mode: 'unlock', pin: '' };
+  S.pinUi.err = (r.unavailable || r.denied) ? tx('applock.bioUnavailable') : tx('applock.bioFailed');
+  applockPaint();
+}
+async function applockEnableBio(on) {
+  try {
+    if (on) {
+      const r = await tryBiometricUnlock(tx('applock.unlockTitle'));
+      if (!r.ok) { toast(r.unavailable || r.denied ? tx('applock.bioUnavailable') : tx('applock.bioFailed')); hap('error'); closeSheet(); render(); return; }
+    }
+    const st = await api('/api/applock/bio', { bio: !!on });
+    S.me = S.me || {}; S.me.applock = { enabled: true, bio: !!st.bio, remaining: st.remaining };
+    hap('ok'); closeSheet(); render();
+  } catch { toast(tx('login.unreachable')); hap('error'); closeSheet(); render(); }
+}
 async function api(path, body, opts) {
   if (DEMO) return window.demoApi(path, body);
   // Portal login often takes longer than a short fetch abort. Never use the 15s/18s cap on /api/login:
@@ -667,6 +872,7 @@ const SUBS = {
       ${Object.keys(LABEL).map(k => `<button class="row" data-alert="${k}"><div class="ic"><img src="/img/${ICON[k]}" alt="" decoding="async" ${imgOnErr()}></div><div class="bd"><div class="t">${esc(tabLabel(k))}</div><div class="s">${st.alerts[k] !== false ? esc(tx('more.alertsOn')) : esc(tx('settings.muted'))}</div></div>${sw(st.alerts[k] !== false, '')}</button>`).join('')}
       </div></section>
       <section class="sec"><div class="glass lang-card"><div class="t" style="font:700 15px/20px var(--font-sans)">${esc(tx('settings.theme'))}</div><p class="s" style="margin:0 0 8px;color:var(--color-text-2);font:500 13px/18px var(--font-sans)">${esc(tx('settings.themeHint'))}</p>${themeSwitchHtml()}${themePref() === 'auto' ? `<p class="s" style="margin:8px 0 0;color:var(--color-text-3);font:500 12px/16px var(--font-sans)">${esc(tx('settings.themeFollows', { theme: resolvedTheme() === 'light' ? tx('settings.themeDay') : tx('settings.themeNight') }))}</p>` : ''}</div></section>
+      <section class="sec">${secH(tx('applock.title'), null)}<div class="glass rows"><button class="row" data-act="applock"><div class="ic">${ico('lock-key', 20)}</div><div class="bd"><div class="t">${esc(tx('applock.title'))}</div><div class="s">${esc(applockSubtitle())}</div></div>${sw(!!((S.me && S.me.applock && S.me.applock.enabled)), '')}</button></div><p class="note" style="margin:8px 4px 0">${esc(tx('applock.hint'))}</p></section>
       <section class="sec">${secH(tx('settings.accountSection'), null)}<div class="glass rows"><button class="row" data-act="signout"><div class="ic so">${I.user}</div><div class="bd"><div class="t" style="color:var(--red)">${esc(tx('account.signOut'))}</div><div class="s">${esc(sessInfo())}</div></div></button></div></section></div>`;
   },
   about() {
@@ -1456,7 +1662,7 @@ async function doLogin() {
     clearTimeout(t1); clearTimeout(t2); setStep(3);
     pwEl.value = '';
     S.data = null; S.acct = null; S.contacts = null;
-    Sess.save(r.token, r.exp); hap('ok'); S.login.lockUntil = 0; $('#nav').style.display = '';
+    Sess.save(r.token, r.exp); AppLock.mark(); hap('ok'); S.login.lockUntil = 0; $('#nav').style.display = '';
     if (r.me && r.me.studentId) rememberSid(r.me.studentId);
     await load(true);
     if (r.invitePrompt) maybeInvitePrompt(true);
@@ -1499,7 +1705,7 @@ async function doLogin() {
   }
 }
 const sessInfo = () => { const m = /^v1\.\d+\.(\d+)\./.exec(Sess.t || ''); return m ? tx('common.sessionEnds', { when: new Date(+m[1]).toLocaleString('en-GB', { timeZone: 'Asia/Seoul', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) }) : tx('common.signedInDevice'); };
-async function signOut() { hap('medium'); try { await api('/api/logout', {}); } catch { } Sess.clear(); clearClientCaches(); showLogin('signed out'); }
+async function signOut() { hap('medium'); try { await api('/api/logout', {}); } catch { } Sess.clear(); AppLock.clear(); clearClientCaches(); showLogin('signed out'); }
 
 // ---- e-class one-time connect ----
 const shiftTxt = (iso) => { const ms = Date.parse(iso || '') - Date.now(); if (isNaN(ms) || ms <= 0) return tx('connect.expired'); return `${Math.floor(ms / 6e4)}:${String(Math.floor(ms % 6e4 / 1e3)).padStart(2, '0')}`; };
@@ -1790,6 +1996,8 @@ async function boot() {
   if (Q.get('tab') === 'login') return showLogin(Q.get('why') || '');
   if (!DEMO && !Sess.t) return showLogin('');
   if (!DEMO && S.me.signedIn === false) { Sess.clear(); return showLogin('session expired'); }
+  AppLock.load();
+  if (S.me.applock && S.me.applock.enabled && !AppLock.unlocked) return showAppLock();
   if (Q.get('tab') === 'connect') { await load(true); return showConnect(); }
   await load(true);
   if (Q.get('connect') === 'eclass') showConnect();
@@ -1846,6 +2054,15 @@ document.addEventListener('click', async e => {
   if (t.dataset.act === 'pweye') { const i = $('#lgPw'); const show = i.type === 'password'; i.type = show ? 'text' : 'password'; t.innerHTML = show ? EYE_OFF : EYE; t.setAttribute('aria-pressed', show); t.setAttribute('aria-label', show ? tx('login.hidePw') : tx('login.showPw')); hap('sel'); return; }
   if (t.dataset.act === 'themetoggle') { toggleTheme(); return; }
   if (t.dataset.act === 'signout') { signOut(); return; }
+  if (t.dataset.act === 'applock') { hap('sel'); openApplockSettings(); return; }
+  if (t.dataset.act === 'applockdig' && t.dataset.d) { applockDig(t.dataset.d); return; }
+  if (t.dataset.act === 'applockdel') { applockDel(); return; }
+  if (t.dataset.act === 'applockbio') { applockBio(); return; }
+  if (t.dataset.act === 'applockchangepin') { S.pinUi = { mode: 'current', pin: '', pending: '', err: '', inSheet: true }; showApplockSheet(); return; }
+  if (t.dataset.act === 'applockdisable') { S.pinUi = { mode: 'disable', pin: '', err: '', inSheet: true }; showApplockSheet(); return; }
+  if (t.dataset.act === 'applocktogglebio') { applockEnableBio(!((S.me && S.me.applock && S.me.applock.bio))); return; }
+  if (t.dataset.act === 'applockenablebio') { applockEnableBio(true); return; }
+  if (t.dataset.act === 'applockskipbio') { closeSheet(); hap('ok'); render(); return; }
   if (t.dataset.act === 'asgorig') { hap('sel'); S.asgOrig = !S.asgOrig; render(); return; }
   if (t.dataset.act === 'asgsort') { hap('sel'); S.asgDesc = !S.asgDesc; render(); return; }
   if (t.dataset.act === 'subreview') { hap('medium'); S.sm.step = 'confirm'; render(); scrollTo({ top: 0 }); return; }
