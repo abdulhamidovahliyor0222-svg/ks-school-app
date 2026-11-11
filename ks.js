@@ -103,7 +103,7 @@ export function parseGrades(html) {
   const out = [];
   for (const rows of tables(html)) {
     const hi = headerIdx(rows); if (hi < 0) continue; const head = rows[hi].map(c => c.t);
-    const m = colMap(head, { title: ['교과목명', '과목명', '강좌명', 'CourseName'], grade: ['등급', '성적', '평가', 'Grade'], point: ['평점'], credits: ['학점', 'Credit'], year: ['Year', '년도', '학년도'], smt: ['Semester', '학기'], code: ['과목코드', '학수번호', 'CourseCode'] });
+    const m = colMap(head, { title: ['교과목명', '과목명', '강좌명', 'CourseName'], grade: ['등급', '성적', '평가', 'Grade'], point: ['평점'], credits: ['학점', 'Credit'], year: ['Year', '년도', '학년도'], smt: ['Semester', '학기'], code: ['과목코드', '학수번호', 'CourseCode'], category: ['이수구분', '과목구분', 'Classification', 'CourseType'] });
     if (m.year != null && m.title == null && head.some(h => /GPA|평점평균/.test(h))) { const gi = head.findIndex(h => /GPA|평점평균/.test(h)); const ci = head.findIndex(h => /Confirmed|취득/.test(h));
       for (const r of rows.slice(hi + 1)) if (r[m.year] && /^\d{4}$/.test(r[m.year].t)) out.push({ source: 'portal', type: 'grade', title: `GPA ${r[m.year].t}-${r[m.smt] ? r[m.smt].t : ''}`, label: 'term', score: r[gi] ? r[gi].t : '', credits: ci >= 0 && r[ci] ? r[ci].t : '', date: r[m.year].t + '-' + (r[m.smt] ? r[m.smt].t : ''), id: `gpa|${r[m.year].t}|${r[m.smt] ? r[m.smt].t : ''}` });
       continue; }
@@ -111,7 +111,7 @@ export function parseGrades(html) {
     for (const r of rows.slice(hi + 1)) { const g = k => (m[k] != null && r[m[k]] ? r[m[k]].t : ''); const title = g('title'); if (!title) continue;
       const score = [g('grade'), g('point')].filter(Boolean).join(' · ');
       const term = [g('year'), g('smt')].filter(Boolean).join('-'); if (!score) continue;
-      out.push({ source: 'portal', type: 'grade', title, course: title, score, credits: g('credits'), date: term, label: g('code'), id: 'gr|' + term + '|' + (g('code') || title) }); }
+      out.push({ source: 'portal', type: 'grade', title, course: title, score, credits: g('credits'), date: term, label: g('code'), category: g('category'), id: 'gr|' + term + '|' + (g('code') || title) }); }
   }
   return out;
 }

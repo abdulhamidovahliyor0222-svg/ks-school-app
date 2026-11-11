@@ -766,3 +766,32 @@ button:focus-visible,a:focus-visible,[role=button]:focus-visible,[role=switch]:f
 
 .login,.consent,.connect,.picker{scrollbar-width:none;-ms-overflow-style:none}
 .login::-webkit-scrollbar,.consent::-webkit-scrollbar,.connect::-webkit-scrollbar,.picker::-webkit-scrollbar{display:none;width:0;height:0}
+
+/* Graduation credits card on Grades */
+.grad-card{padding:16px;display:flex;flex-direction:column;gap:14px;min-width:0}
+.grad-card .card-h{margin:0;align-items:center;padding:0}
+.grad-card .card-h .title{display:inline-flex;align-items:center;gap:8px;min-width:0;overflow:hidden;font:700 15px/20px var(--font-sans)}
+.grad-card .card-h .title .ico{flex:none}
+.grad-top{display:flex;align-items:center;gap:16px;min-width:0}
+.grad-stats{flex:1;min-width:0}
+.grad-earned{font:800 22px/28px var(--font-sans);letter-spacing:-.02em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.grad-remain{margin-top:2px;font:700 13px/18px var(--font-sans);color:var(--color-brand-text);overflow-wrap:anywhere}
+.grad-hint{margin:6px 0 0;font:500 12px/16px var(--font-sans);color:var(--color-text-3);overflow-wrap:anywhere}
+.grad-cats{display:flex;flex-direction:column;gap:10px}
+.grad-cat-h{display:flex;justify-content:space-between;gap:8px;font:600 12px/16px var(--font-sans);color:var(--color-text-2)}
+.grad-cat-h span{min-width:0;overflow-wrap:anywhere}
+.grad-cat-h b{flex:none;font-variant-numeric:tabular-nums;color:var(--color-text-1);font-weight:700}
+.grad-bar{height:8px;border-radius:var(--radius-pill);background:var(--color-surface-2);overflow:hidden;border:1px solid var(--color-line)}
+.grad-bar i{display:block;height:100%;border-radius:var(--radius-pill);background:var(--gradient-action);max-width:100%}
+.grad-tracks{display:flex;flex-wrap:wrap;gap:8px}
+.grad-track{min-height:44px;padding:8px 12px;border-radius:var(--radius-sm);font:600 12px/16px var(--font-sans);background:var(--color-surface);border:1.5px solid var(--color-line);color:var(--color-text-2);text-align:left;white-space:normal;overflow-wrap:anywhere;max-width:100%}
+.grad-track.on{background:var(--color-brand-tint);color:var(--color-brand-text);border-color:transparent}
+.grad-fields{display:grid;grid-template-columns:1fr;gap:10px}
+.grad-fields .fld input{width:100%;box-sizing:border-box;min-width:0;height:48px;padding:0 14px}
+.grad-out{margin:0;font:600 14px/20px var(--font-sans);color:var(--color-text-1);overflow-wrap:anywhere}
+.grad-note{margin:0;font:500 12px/16px var(--font-sans);color:var(--color-text-3);overflow-wrap:anywhere}
+.grad-card .ring .c{font-size:18px}
+@media (min-width:400px){
+  .grad-fields{grid-template-columns:1fr 1fr}
+  .grad-fields .fld:first-child{grid-column:1/-1}
+}

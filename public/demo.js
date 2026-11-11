@@ -19,8 +19,62 @@ const portal = [
   { type: 'timetable', title: 'Career Exploration', day: 'Wed', start: '10:00', end: '11:50', room: 'Bldg.12 #305', professor: 'Prof. Han', credits: '1' },
   { type: 'timetable', title: 'Independent Study', day: 'Fri', start: '16:00', end: '16:50', room: '12-110', professor: 'Prof. Oh', credits: '1' },
   { type: 'attendance', title: 'Career Exploration', course: 'Career Exploration', score: '6/6', status: 'present 6' },
-  { type: 'grade', title: 'Korean Language I', course: 'Korean Language I', score: 'A+', credits: '3' },
 ].map(P);
+const TERM = '2026-2';
+portal.forEach(it => { if (['timetable', 'attendance'].includes(it.type) && !it.date) it.date = TERM; });
+const past = [
+  ['2023-1', 'College Life Design', 1, 'P', '기초교양'],
+  ['2023-1', 'Korean Writing (1)', 2, 'A+', '기초교양'],
+  ['2023-1', 'Korean Speaking (1)', 2, 'A0', '기초교양'],
+  ['2023-1', 'Korean Reading (1)', 2, 'A+', '기초교양'],
+  ['2023-1', 'Principles of Management', 3, 'A0', '학부기초'],
+  ['2023-1', 'Principles of Accounting', 3, 'B+', '학부기초'],
+  ['2023-1', 'Self Management', 3, 'A+', '선택교양'],
+  ['2023-1', 'Digital Skills', 2, 'A0', '선택교양'],
+  ['2023-2', 'Korean Writing (2)', 2, 'A0', '기초교양'],
+  ['2023-2', 'Korean Speaking (2)', 2, 'A+', '기초교양'],
+  ['2023-2', 'Korean Reading (2)', 2, 'B+', '기초교양'],
+  ['2023-2', 'Korean Manners & Customs', 2, 'A0', '기초교양'],
+  ['2023-2', 'Principles of Economics', 3, 'B+', '학부기초'],
+  ['2023-2', 'Business Statistics', 3, 'A0', '학부기초'],
+  ['2023-2', 'Empathy & Communication', 2, 'A+', '선택교양'],
+  ['2023-2', 'Creative Convergence', 2, 'A0', '선택교양'],
+  ['2024-1', 'Career Design', 1, 'P', '기초교양'],
+  ['2024-1', 'Character Reflection', 2, 'A0', '기초교양'],
+  ['2024-1', 'Business Communication I', 3, 'A+', '학부기초'],
+  ['2024-1', 'Introduction to Global Business', 3, 'A0', '학부기초'],
+  ['2024-1', 'Principles of Marketing', 3, 'B+', '전공'],
+  ['2024-1', 'Organizational Behavior', 3, 'A0', '전공'],
+  ['2024-1', 'Management Science', 3, 'A+', '전공'],
+  ['2024-2', 'Financial Management', 3, 'A0', '전공'],
+  ['2024-2', 'Management Information Systems', 3, 'B+', '전공'],
+  ['2024-2', 'Business Data Analysis', 3, 'A+', '전공'],
+  ['2024-2', 'Consumer Behavior', 3, 'A0', '전공'],
+  ['2024-2', 'Sports and Health', 3, 'B+', '자유선택'],
+  ['2025-1', 'Strategic Management', 3, 'A0', '전공'],
+  ['2025-1', 'Human Resource Management', 3, 'B+', '전공'],
+  ['2025-1', 'International Business', 3, 'A+', '전공'],
+  ['2025-1', 'Market Research', 3, 'A0', '전공'],
+  ['2025-1', 'Campus Elective I', 3, 'A0', '자유선택'],
+  ['2025-2', 'Brand Management', 3, 'A+', '전공'],
+  ['2025-2', 'Service Operations', 3, 'A0', '전공'],
+  ['2025-2', 'Distribution Systems', 3, 'B+', '전공'],
+  ['2025-2', 'Campus Elective II', 3, 'A0', '자유선택'],
+  ['2025-2', 'Campus Elective III', 3, 'A+', '자유선택'],
+  ['2026-1', 'Korean Language I', 3, 'A+', '기초교양'],
+  ['2026-1', 'Business Communication II', 3, 'A0', '전공'],
+  ['2026-1', 'Enterprise Resource Planning', 3, 'B+', '전공'],
+  ['2026-1', 'Global Seminar', 3, 'A+', '전공'],
+  ['2026-1', 'Campus Elective IV', 3, 'A0', '자유선택']
+];
+const termGpa = { '2023-1': ['3.90', 18], '2023-2': ['3.78', 18], '2024-1': ['3.82', 18], '2024-2': ['3.85', 15], '2025-1': ['3.76', 15], '2025-2': ['3.92', 15], '2026-1': ['3.88', 15] };
+past.forEach((row, i) => {
+  const [date, title, credits, score, category] = row;
+  portal.push(P({ type: 'grade', title, course: title, score, credits: String(credits), date, category }, 200 + i));
+});
+Object.entries(termGpa).forEach(([date, [score, credits]], i) => {
+  portal.push(P({ type: 'grade', title: 'GPA ' + date, label: 'term', score, credits: String(credits), date }, 400 + i));
+});
 const eclass = [
   { type: 'assignment', title: 'Report #3: Hash tables', course: 'Data Structures', due: d(0.35), status: 'not submitted', desc: 'Submit a PDF on e-class.' },
   { type: 'assignment', title: 'Quiz 5', course: 'Linear Algebra', due: d(2.4), status: 'not submitted' },

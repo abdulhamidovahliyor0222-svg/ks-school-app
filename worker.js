@@ -129,7 +129,7 @@ export function normalize(raw, privateSrc) {
   const type = privateSrc ? (PRIVATE_TYPES.includes(raw.type) ? raw.type : 'notice') : 'notice';
   const title = clean(raw.title); if (!title) return null;
   const it = { tab, type, title, label: clean(raw.label, 60), course: clean(raw.course, 120), date: clean(raw.date, 40), due: clean(raw.due, 40), url: cleanUrl(raw.url), ts: Date.now() };
-  if (privateSrc) for (const k of ['score', 'status', 'day', 'start', 'end', 'room', 'desc', 'professor', 'credits', 'email']) if (raw[k] != null && raw[k] !== '') it[k] = clean(raw[k], k === 'desc' ? 1000 : 80);
+  if (privateSrc) for (const k of ['score', 'status', 'day', 'start', 'end', 'room', 'desc', 'professor', 'credits', 'email', 'category']) if (raw[k] != null && raw[k] !== '') it[k] = clean(raw[k], k === 'desc' ? 1000 : 80);
   it.id = clean(raw.id, 120) || [tab, type, it.course, it.title, it.date, it.due].join('|').slice(0, 300);
   return it;
 }
