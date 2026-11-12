@@ -47,6 +47,8 @@ if (GL) {
   ok(tt.length === 1 && tt[0].dk === 'mon' && tt[0].s === 540 && tt[0].e === 630, 'timetable keeps weekday and period minutes');
   const nx = GL.nextClass(tt, Date.UTC(2026, 10, 9, 0, 30)); // Mon 09:30 KST
   ok(nx && nx.dk === 'mon' && nx.live === true, 'next class is live during its period');
+  const soon = GL.nextClass(tt, Date.UTC(2026, 10, 8, 23, 35)); // Mon 08:35 KST
+  ok(soon && soon.live === false && soon.inMin === 25, 'next class reports 25 minutes until start');
 }
 
 
@@ -88,6 +90,14 @@ ok(uzSrc.home.kickerEvening !== enSrc.home.kickerEvening && ruSrc.home.kickerEve
 ok(!/['"`]Good (morning|afternoon|evening)/.test(appSrc), 'greetings are not hard-coded in app.js');
 ok(/const API_TIMEOUTS = \{[^}]*'\/api\/sync': 60000/.test(appSrc), 'portal sync gets a longer client timeout than the old flat 15s');
 ok(/id="gradPlan"/.test(appSrc) && /grades\.gradPlanTitle/.test(appSrc), 'the credit calculator lives in a contained planner');
+ok(/illo\('school', 96\)/.test(appSrc) && !/HOME_ILLO = `<div class="illo">\$\{illo\('waving_hand'/.test(appSrc), 'home hero uses the campus illustration');
+ok(/const soon = !nx\.live && cd < 120/.test(appSrc) && /next-when/.test(appSrc), 'the next-class chip includes an in-min countdown');
+ok(/\.btnrow\.sheet-actions \.btn\{[^}]*white-space:nowrap/.test(cssSrc) && /overflow-wrap:normal/.test(cssSrc), 'class sheet action labels stay on one line');
+ok(/connect\.requestExpires/.test(appSrc) && /connect\.afterExpiry/.test(appSrc), 'the code ring is labeled as the request expiry');
+ok(/S\.view !== 'more' && S\.data && ec\.connected === false/.test(appSrc), 'More keeps a single Connect e-class entry');
+ok(/class="stack tab-clear"/.test(appSrc) && /class="wrap tab-clear"/.test(appSrc), 'home and attendance clear the tab bar');
+ok(/#confetti\{[^}]*z-index:30/.test(cssSrc) && /\.connect \.cx-top,\.connect \.btn[\s\S]{0,240}z-index:40/.test(cssSrc), 'the e-class success button paints above confetti');
+ok(/\.login,\.consent\{[^}]*max-height:100dvh/.test(cssSrc) && /\.consent \.c-agree\{[^}]*flex:none/.test(cssSrc), 'sign-in and consent controls stay inside the viewport');
 ok(/gradCatNoSplit/.test(appSrc) && /showReqsOnly/.test(appSrc), 'a missing category split is labeled instead of drawn as zero progress');
 ok(/stack-grades/.test(cssSrc) && /padding-bottom:48px/.test(cssSrc), 'the grades page keeps extra room under the tab bar');
 
@@ -138,14 +148,17 @@ const S = [
   ['privacy sheet', 'tab=account&open=privacy', ['Privacy notice · v2026-11-09', 'What is never stored', 'TOTP) seeds']],
   ['delete sheet', 'tab=account&open=delete', ['Delete my account &amp; data', 'Type DELETE to confirm', 'one-way hash']],
   ['more', 'tab=more', ['Account &amp; privacy', 'Unofficial · not run or endorsed by any university']],
-  ['updates', 'tab=updates', ['Notices from portal &amp; e-class']],
+  ['updates', 'tab=updates', ['Notices from portal &amp; e-class', 'Campus IT services will pause', '2026-2학기 기말고사', 'Translated']],
+  ['notice translated', 'tab=updates&open=item:tr', ['Campus IT services will pause', 'exact window is in the original post', '>Translated<', '네트워크 장비', 'Hide original', 'Original', 'Open original']],
+  ['notice raw', 'tab=home&open=item:raw', ['2026-2학기 기말고사 일정 안내', 'full text', 'Open original']],
+  ['attendance', 'tab=attendance', ['Korean Language II', 'tab-clear']],
   ['home', 'tab=home', ['Due soon', 'New for you', 'Refresh my data', 'Connect e-class', 'Minjun', 'Invite classmates']],
   ['more', 'tab=more', ['Account &amp; privacy', 'Connect e-class', 'Refresh my data', 'Unofficial · not run or endorsed by any university', 'Invite friends', '2 joined', 'Campus starter']],
   ['invite', 'tab=invite', ['Invite friends', 'Share on Telegram', 'Copy link', 'QR code', 'Milestones', 'Campus starter', 'friends joined', 'What friends see']],
   ['invite qr', 'tab=invite&open=invite-qr', ['Scan to join Korean Universities', 'Copy link']],
   ['grades', 'tab=grades', ['Career Exploration', 'Att 100%', 'Independent Study', 'Not graded yet']],
   ['class sheet', 'tab=home&open=cls:p2', ['Linear Algebra', 'Bldg 30 · Room 702']],
-  ['timetable', 'tab=timetable', ['Bldg 30 · Room 702', 'Bldg 9 · Room 301']],
+  ['timetable', 'tab=timetable&seg=week', ['Bldg 30 · Room 702', 'Bldg 9 · Room 301']],
   ['refresh busy', 'tab=refresh&rs=busy&open=refresh:busy', ['Refresh my data', 'Refreshing your data', 'Loading e-class']],
 ];
 for (const [name, q, xs] of S) {
@@ -153,7 +166,20 @@ for (const [name, q, xs] of S) {
   const t = dom(q, 'dark', name !== 'gate');
   has(t, name, ...xs.filter(Boolean));
   clean(t, name);
-  if (name === 'connect otp') ok((t.match(/class="otpbox"/g) || []).length === 6, 'connect otp: six digit boxes');
+  if (name === 'connect otp') {
+    ok((t.match(/class="otpbox"/g) || []).length === 6, 'connect otp: six digit boxes');
+    ok(/Request expires in \d+:\d+/.test(t), 'connect otp: ring reads request expires');
+    ok(!/data-ctext[^>]*>\d+:\d+</.test(t), 'connect otp: ring is not a bare clock');
+    has(t, name, 'Codes change every 30 seconds', 'After that, ask for a new code');
+  }
+  if (name === 'home') {
+    ok(/\/img\/fluent\/school\.png/.test(t), 'home: campus illustration');
+    ok(!/waving_hand/.test(t), 'home: waving hand is not the hero');
+    ok(/class="stack tab-clear"/.test(t), 'home: content clears the tab bar');
+  }
+  if (name === 'more') ok((t.match(/Connect e-class/g) || []).length === 1, 'more: a single Connect e-class entry');
+  if (name === 'class sheet') ok(/sheet-actions/.test(t) && />Assignments</.test(t), 'class sheet: Assignments label is one string');
+  if (name === 'notice raw') ok(!/>Translated</.test(t), 'untranslated notice has no Translated badge');
   if (name === 'gate') hasNot(t, name, 'Account &amp; privacy');
   if (name === 'home' || name === 'more') hasNot(t, name, 'E-class AI');
   if (name in {home:1, more:1, account:1, invite:1, 'invite qr':1, grades:1, 'class sheet':1}) hasNot(t, name, 'Akhliyor');
