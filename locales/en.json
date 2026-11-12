@@ -271,6 +271,8 @@
     "loadingCourses": "Courses, assignments and announcements…",
     "digit": "Digit {n}",
     "expiresIn": "Expires in {time}",
+    "requestExpires": "Request expires in {time}",
+    "afterExpiry": "After that, ask for a new code request.",
     "codeConnecting": "Code accepted. Connecting e-class…",
     "codeOneMore": "Code accepted. E-class asks for one more code.",
     "codeRejectedLeft": "{error} {n, plural, one {# attempt left.} other {# attempts left.}}",
@@ -443,6 +445,10 @@
     "nothingYet": "Nothing here yet",
     "appearAuto": "New posts appear here automatically.",
     "translated": "Translated",
+    "noBody": "This post’s full text isn’t in the app yet. Open the original to read it.",
+    "originalKo": "Original · Korean",
+    "hideOriginal": "Hide original",
+    "showOriginal": "Show original",
     "new": "New"
   },
   "more": {
