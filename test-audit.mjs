@@ -70,6 +70,8 @@ console.log('\n# worker normalization + initData');
   ok(n && n.url === '', 'javascript: URLs are dropped');
   ok(n && n.desc.length === 1000, 'long portal text is capped');
   ok(normalize({ tab: 'portal', title: 'public cannot write private' }, false) === null, 'public pushes cannot write a private tab');
+  const pub = normalize({ tab: 'news', title: 'Hello', desc: 'Body text', url: 'https://example.com/n' }, false);
+  ok(pub && pub.desc === 'Body text' && pub.url.includes('example.com'), 'a public notice keeps a body when the source sends one');
 
   const BOT = '123:AUDIT';
   const p = new URLSearchParams({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id: 555, first_name: 'A' }) });

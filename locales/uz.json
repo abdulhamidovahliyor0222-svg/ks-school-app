@@ -271,6 +271,8 @@
     "loadingCourses": "Kurslar, topshiriqlar va eʼlonlar…",
     "digit": "{n}-raqam",
     "expiresIn": "{time} dan soʻng tugaydi",
+    "requestExpires": "Soʻrov {time} dan soʻng tugaydi",
+    "afterExpiry": "Shundan keyin yangi kod soʻrang.",
     "codeConnecting": "Kod qabul qilindi. E-class ulanmoqda…",
     "codeOneMore": "Kod qabul qilindi. E-class yana bitta kod soʻrayapti.",
     "codeRejectedLeft": "{error} {n, plural, one {# ta urinish qoldi.} other {# ta urinish qoldi.}}",
@@ -443,6 +445,10 @@
     "nothingYet": "Hozircha boʻsh",
     "appearAuto": "Yangi eʼlonlar shu yerda avtomatik chiqadi.",
     "translated": "Tarjima",
+    "noBody": "Bu yozuvning toʻliq matni ilovada hali yoʻq. Aslini ochib oʻqing.",
+    "originalKo": "Asl matn · koreyscha",
+    "hideOriginal": "Aslini yashirish",
+    "showOriginal": "Aslini koʻrsatish",
     "new": "Yangi"
   },
   "more": {

@@ -95,6 +95,8 @@ const data = { me: { first_name: 'Sardor', telegram_first_name: 'Sardor', name: 
     news: N('news', 'Campus notices', [['네트워크 장비 업데이트에 따른 교내 IT 웹 서비스 일시 중단 안내', 1], ['2026-2학기 기말고사 일정 안내', 0], ['Global Week festival 2026', 3]]),
     scholar: N('scholar', 'Scholarships', [['2027-1학기 국가장학금 1차 신청 안내', 0], ['International student merit scholarship', 6]]),
     jobs: N('jobs', 'Jobs', [['부산 청년 일자리 박람회 참가자 모집', 4]]) } };
+// Demo-only pair so the Translated sheet can be exercised. The other campus rows stay in Korean with no invented English. Live board rows still have no article body.
+{ const n0 = data.items.news[0]; if (n0) { const koTitle = n0.title; n0.title = 'Campus IT services will pause for a network update'; n0.desc = 'Campus IT web services will stop briefly while network equipment is updated. The exact window is in the original post.'; n0.ko = { title: koTitle, desc: '네트워크 장비 업데이트로 교내 IT 웹 서비스가 잠시 중단됩니다.' }; n0.tr = true; n0.date = d(0).slice(0, 10); n0.ts = now + 1000; } }
 const PS = new URLSearchParams(location.search);
 if (PS.get('name')) { data.me.name = PS.get('name'); data.me.name_ko = PS.get('name'); data.me.name_en = PS.get('name'); }
 if (PS.has('nodue')) { data.items.eclass = (data.items.eclass || []).filter(x => x.type !== 'assignment'); data.items.portal = (data.items.portal || []).filter(x => x.type !== 'assignment'); }
