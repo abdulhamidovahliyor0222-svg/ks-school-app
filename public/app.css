@@ -773,7 +773,7 @@ button:focus-visible,a:focus-visible,[role=button]:focus-visible,[role=switch]:f
 /* Graduation credits card on Grades */
 .grad-card{padding:16px;display:flex;flex-direction:column;gap:14px;min-width:0}
 .grad-card .card-h{margin:0;align-items:center;padding:0}
-.grad-card .card-h .title{display:inline-flex;align-items:center;gap:8px;min-width:0;overflow:hidden;font:700 15px/20px var(--font-sans)}
+.grad-card .card-h .title{display:flex;align-items:center;gap:8px;min-width:0;white-space:normal;overflow-wrap:anywhere;font:700 15px/20px var(--font-sans)}
 .grad-card .card-h .title .ico{flex:none}
 .grad-top{display:flex;align-items:center;gap:16px;min-width:0}
 .grad-stats{flex:1;min-width:0}
@@ -790,10 +790,22 @@ button:focus-visible,a:focus-visible,[role=button]:focus-visible,[role=switch]:f
 .grad-track{min-height:44px;padding:8px 12px;border-radius:var(--radius-sm);font:600 12px/16px var(--font-sans);background:var(--color-surface);border:1.5px solid var(--color-line);color:var(--color-text-2);text-align:left;white-space:normal;overflow-wrap:anywhere;max-width:100%}
 .grad-track.on{background:var(--color-brand-tint);color:var(--color-brand-text);border-color:transparent}
 .grad-fields{display:grid;grid-template-columns:1fr;gap:10px}
+.grad-fields .fld span{white-space:normal;overflow-wrap:anywhere}
 .grad-fields .fld input{width:100%;box-sizing:border-box;min-width:0;height:48px;padding:0 14px}
 .grad-out{margin:0;font:600 14px/20px var(--font-sans);color:var(--color-text-1);overflow-wrap:anywhere}
 .grad-note{margin:0;font:500 12px/16px var(--font-sans);color:var(--color-text-3);overflow-wrap:anywhere}
 .grad-card .ring .c{font-size:18px}
+.grad-plan{border-radius:var(--radius-md);background:var(--color-surface-2);border:1px solid var(--color-line);min-width:0}
+.grad-plan summary{list-style:none;display:flex;align-items:center;gap:8px;min-height:44px;padding:12px 14px;cursor:pointer}
+.grad-plan summary::-webkit-details-marker{display:none}
+.grad-plan summary::marker{content:""}
+.grad-plan-tx{flex:1;min-width:0}
+.grad-plan-tx b{display:block;font:700 13px/18px var(--font-sans);color:var(--color-text-1);overflow-wrap:anywhere}
+.grad-plan-tx small{display:block;margin-top:2px;font:500 12px/16px var(--font-sans);color:var(--color-text-3);overflow-wrap:anywhere}
+.grad-caret{flex:none;display:grid;place-items:center;color:var(--color-text-3);transition:transform var(--dur-base) var(--ease-out)}
+.grad-plan[open] .grad-caret{transform:rotate(180deg)}
+.grad-plan-body{display:flex;flex-direction:column;gap:12px;padding:0 14px 14px;min-width:0}
+.stack-grades{padding-bottom:48px}
 @media (min-width:400px){
   .grad-fields{grid-template-columns:1fr 1fr}
   .grad-fields .fld:first-child{grid-column:1/-1}
