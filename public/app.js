@@ -13,7 +13,7 @@ const DNAME = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat:
 const VIEWS_OK = ['home', 'timetable', 'perf', 'updates', 'more', 'account'];
 const tabAlias = Q.get('tab') === 'grades' ? 'perf' : Q.get('tab');
 const S = { data: null, me: null, acct: null, consent: null, connect: null, ppw: null, aLoading: 0, view: VIEWS_OK.includes(tabAlias) ? tabAlias : 'home', sub: Q.get('sub') || null, seg: {}, q: '', loading: true, err: null, sort: 'score', calSel: null, calMonth: null, celebrated: false, refresh: null, gradPlanOpen: false };
-if (Q.get('seg') === 'day') S.seg.tt = 'day';
+if (Q.get('seg') === 'day' || Q.get('seg') === 'week') S.seg.tt = Q.get('seg');
 if (Q.get('seg')) S.seg.asg = Q.get('seg') === 'day' ? undefined : Q.get('seg');
 if (['deadlines', 'calendar', 'attendance', 'settings', 'sync', 'contacts', 'compose', 'assignments', 'assignment', 'submit', 'account', 'invite'].includes(Q.get('tab'))) { S.view = 'more'; S.sub = Q.get('tab'); }
 if (Q.get('tab') === 'ai') { S.view = 'more'; S.sub = null; }
@@ -444,6 +444,14 @@ function notices() {
   const a = all(); const p = priv().filter(i => ['notice', 'announcement'].includes(i.type));
   return p.concat(a.news, a.scholar, a.jobs).sort((x, y) => (L.parseDate(y.date) || new Date(y.ts || 0)) - (L.parseDate(x.date) || new Date(x.ts || 0)) || (y.ts || 0) - (x.ts || 0));
 }
+function isTranslated(it) {
+  if (!it) return false;
+  const ko = it.ko;
+  if (ko && typeof ko === 'object') {
+    for (const k of Object.keys(ko)) if (ko[k] && ko[k] !== it[k]) return true;
+  }
+  return !!it.tr;
+}
 
 // ---------- components ----------
 function ring(v, size = 44, stroke = 5, color = 'var(--mint)', label) {
@@ -476,7 +484,7 @@ function banners() {
   const s = syncState(); let h = '';
   const otpLeft = s.ps.otpExpiresAt ? Date.parse(s.ps.otpExpiresAt) - Date.now() : 1;
   const ec = (S.data && S.data.eclass) || {};
-  if (S.data && ec.connected === false && !['otp_needed', 'otp_expired', 'running', 'requested'].includes(s.ps.status)) {
+  if (S.view !== 'more' && S.data && ec.connected === false && !['otp_needed', 'otp_expired', 'running', 'requested'].includes(s.ps.status)) {
     const expired = !!ec.expired;
     h += `<div class="banner warning in"><span class="ic">${ICO.warn}</span><div class="bt2"><b>${esc(expired ? tx('home.reconnectEclass') : tx('home.connectEclass'))}</b><span>${esc(expired ? tx('home.reconnectHint') : tx('home.connectHint'))}</span></div><button class="btn btn-primary banner-cta" data-act="eclassconnect">${esc(tx('home.connectBtn'))}</button></div>`;
   }
@@ -521,7 +529,7 @@ function dayNum(dk) {
   cur.setUTCDate(cur.getUTCDate() + ((map[dk] ?? 0) - wd));
   return cur.getUTCDate();
 }
-const HOME_ILLO = `<div class="illo">${illo('waving_hand', 80)}</div>`;
+const HOME_ILLO = `<div class="illo">${illo('school', 96)}</div>`;
 const ICO = {
   doc: ico('file', 20),
   book: ico('book-open', 20),
@@ -689,9 +697,11 @@ const VIEWS = {
     if (S.loading && !S.data && !S.err) nextCard = `<div class="next"><div class="sk" style="height:56px;flex:1;background-color:color-mix(in srgb,var(--color-on-brand) 14%,transparent)"></div></div>`;
     else if (nx) {
       const cd = nx.live ? Math.max(0, nx.e - d.now.mins) : nx.inMin;
+      const soon = !nx.live && cd < 120;
       const label = nx.live ? tx('home.inClassNow') : tx('home.nextClassLabel');
-      const whenMeta = nx.live ? '' : (cd < 120 ? tx('home.inMin', { n: Math.max(1, Math.round(cd)) }) : (nx.off === 0 ? tx('common.today') : (tx('dow.' + nx.dk) || dowShort(nx.dk))));
-      nextCard = `<button class="next" data-cls="${esc(nx.id)}" style="width:calc(100% - 40px);text-align:left;color:var(--color-on-brand)"><div class="l"><div class="k"><span class="next-label">${esc(label)}</span>${nx.room ? `<span class="room">${esc(roomText(nx.room))}</span>` : ''}</div><div class="n">${esc(nx.name)}</div><div class="m">${fmtMin(nx.s)} – ${fmtMin(nx.e)}${whenMeta ? ' · ' + esc(whenMeta) : ''}${nx.professor ? ' · ' + esc(nx.professor) : ''}</div></div></button>`;
+      const when = soon ? tx('home.inMin', { n: Math.max(1, Math.round(cd)) }) : '';
+      const whenMeta = nx.live || soon ? '' : (nx.off === 0 ? tx('common.today') : (tx('dow.' + nx.dk) || dowShort(nx.dk)));
+      nextCard = `<button class="next" data-cls="${esc(nx.id)}" style="width:calc(100% - 40px);text-align:left;color:var(--color-on-brand)"><div class="l"><div class="k"><span class="next-label">${esc(label)}${when ? `<span class="next-when"> · ${esc(when)}</span>` : ''}</span>${nx.room ? `<span class="room">${esc(roomText(nx.room))}</span>` : ''}</div><div class="n">${esc(nx.name)}</div><div class="m">${fmtMin(nx.s)} – ${fmtMin(nx.e)}${whenMeta ? ' · ' + esc(whenMeta) : ''}${nx.professor ? ' · ' + esc(nx.professor) : ''}</div></div></button>`;
     }
     const night = resolvedTheme() === 'dark';
     const themeBtn = `<button class="iconbtn" data-act="themetoggle" aria-label="${esc(night ? tx('home.themeToDay') : tx('home.themeToNight'))}" aria-pressed="${night ? 'true' : 'false'}">${night ? ico('moon', 20) : ico('sun', 20)}</button>`;
@@ -713,8 +723,8 @@ const VIEWS = {
     const nn = notices().filter(isNew).slice(0, 3);
     const allN = nn.length ? nn : notices().slice(0, 3);
     const newCard = `<div class="card tight"><div class="card-h"><span class="title">${esc(tx('home.newForYou'))}</span>${nn.length ? `<span class="badge tint-brand">${esc(tx('home.nNew', { n: nn.length }))}</span>` : `<button class="link" data-go="updates">${esc(tx('home.seeAll'))}</button>`}</div>
-      ${S.loading && !S.data && !S.err ? `<div class="wrap" style="padding:8px 16px 16px">${skel(2, 56)}</div>` : allN.length ? allN.map(it => `<button class="lrow" data-id="${esc(it.tab)}::${esc(it.id)}">${tileIcon('bell', 'tint-info')}<div class="main"><div class="t">${esc(it.title)}</div><div class="s">${esc([it.course || it.label || tabLabel(it.tab), it.tr ? tx('home.translated') : '', shortDate(it.date)].filter(Boolean).join(' · '))}</div></div><span class="chev">${ICO.chev}</span></button>`).join('') : `<div class="empty-card"><p>${esc(tx('home.noticesLand'))}</p></div>`}</div>`;
-    return hero + stats + banners() + `<div class="stack">${dueCard}${inviteHomeCard()}${newCard}<button class="btn ghost full" data-act="refreshdata" style="color:var(--color-brand-text)">${esc(tx('home.refresh'))}</button></div>`;
+      ${S.loading && !S.data && !S.err ? `<div class="wrap" style="padding:8px 16px 16px">${skel(2, 56)}</div>` : allN.length ? allN.map(it => `<button class="lrow" data-id="${esc(it.tab)}::${esc(it.id)}">${tileIcon('bell', 'tint-info')}<div class="main"><div class="t">${esc(it.title)}</div><div class="s">${esc([it.course || it.label || tabLabel(it.tab), isTranslated(it) ? tx('home.translated') : '', shortDate(it.date)].filter(Boolean).join(' · '))}</div></div><span class="chev">${ICO.chev}</span></button>`).join('') : `<div class="empty-card"><p>${esc(tx('home.noticesLand'))}</p></div>`}</div>`;
+    return hero + stats + banners() + `<div class="stack tab-clear">${dueCard}${inviteHomeCard()}${newCard}<button class="btn ghost full" data-act="refreshdata" style="color:var(--color-brand-text)">${esc(tx('home.refresh'))}</button></div>`;
   },
 
   timetable() {
@@ -803,7 +813,7 @@ const VIEWS = {
       body = `<div class="card empty-card"><div class="h3">${esc(tx('updates.eclassOff'))}</div><p>${esc(tx('updates.eclassOffHint'))}</p><button class="btn full" data-act="eclassconnect">${esc(tx('home.connectEclass'))}</button></div>`;
     } else if (S.loading && !S.data && !S.err) body = skel(6);
     else if (!items.length) body = `<div class="card empty-card"><div class="h3">${q ? esc(tx('updates.noMatches')) : esc(tx('updates.nothingYet'))}</div><p>${q ? esc(tx('updates.tryWord')) : esc(tx('updates.appearAuto'))}</p></div>`;
-    else body = `<div class="card tight">${items.slice(0, 80).map(it => `<button class="lrow" data-id="${esc(it.tab)}::${esc(it.id)}">${tileIcon('bell', isNew(it) ? 'tint-brand' : 'tint-info')}<div class="main"><div class="t">${esc(it.title)}</div><div class="s">${esc([it.course || it.label || tabLabel(it.tab), it.tr ? tx('updates.translated') : '', shortDate(it.date)].filter(Boolean).join(' · '))}</div></div>${isNew(it) ? '<span class="badge tint-brand">' + esc(tx('updates.new')) + '</span>' : `<span class="chev">${ICO.chev}</span>`}</button>`).join('')}</div>`;
+    else body = `<div class="card tight">${items.slice(0, 80).map(it => `<button class="lrow" data-id="${esc(it.tab)}::${esc(it.id)}">${tileIcon('bell', isNew(it) ? 'tint-brand' : 'tint-info')}<div class="main"><div class="t">${esc(it.title)}</div><div class="s">${esc([it.course || it.label || tabLabel(it.tab), isTranslated(it) ? tx('updates.translated') : '', shortDate(it.date)].filter(Boolean).join(' · '))}</div></div>${isNew(it) ? '<span class="badge tint-brand">' + esc(tx('updates.new')) + '</span>' : `<span class="chev">${ICO.chev}</span>`}</button>`).join('')}</div>`;
     return head + `<div class="stack">${newN && t === 'all' && !q ? `<div class="sm" style="padding:0 4px">${esc(tx('updates.newIn48', { n: newN }))}</div>` : ''}${body}</div>`;
   },
 
@@ -882,7 +892,7 @@ const SUBS = {
   },
   attendance() {
     const P = D().perf; const rows = P.rows.filter(r => r.attPct != null || r.att.length);
-    return subHero(tx('more.attendance'), tx('att.avgAcross', { pct: pct(P.attAvg), n: rows.length }), 'icon_portal_256.svg') + `<div class="wrap"><section class="sec gap12">${rows.length ? rows.map((r, i) => `<button class="glass pc in" style="--c:${r.color};animation-delay:${i * 50}ms" data-course="${esc(r.key)}"><div class="h" style="align-items:center">${ring(r.attPct, 56, 6, r.color, pct(r.attPct))}<div class="nm">${esc(r.name)}<small>${esc(tx('att.records', { n: r.att.length }))}${r.attPct != null && r.attPct < 80 ? ' · ' + esc(tx('att.below80')) : ''}</small></div></div>${r.att.length ? `<div class="chips">${r.att.slice(-8).map(a => `<span class="mini ${a.v === 0 ? 'r' : ''}">${esc(a.title)} · ${esc(fmtAttStatus(a.status))}</span>`).join('')}</div>` : ''}</button>`).join('') : emptyBox(tx('att.noYet'), tx('att.noYetHint'))}</section></div>`;
+    return subHero(tx('more.attendance'), tx('att.avgAcross', { pct: pct(P.attAvg), n: rows.length }), 'icon_portal_256.svg') + `<div class="wrap tab-clear"><section class="sec gap12">${rows.length ? rows.map((r, i) => `<button class="glass pc in" style="--c:${r.color};animation-delay:${i * 50}ms" data-course="${esc(r.key)}"><div class="h" style="align-items:center">${ring(r.attPct, 56, 6, r.color, pct(r.attPct))}<div class="nm">${esc(r.name)}<small>${esc(tx('att.records', { n: r.att.length }))}${r.attPct != null && r.attPct < 80 ? ' · ' + esc(tx('att.below80')) : ''}</small></div></div>${r.att.length ? `<div class="chips">${r.att.slice(-8).map(a => `<span class="mini ${a.v === 0 ? 'r' : ''}">${esc(a.title)} · ${esc(fmtAttStatus(a.status))}</span>`).join('')}</div>` : ''}</button>`).join('') : emptyBox(tx('att.noYet'), tx('att.noYetHint'))}</section></div>`;
   },
   sync() {
     const s = syncState(); const st = S.data ? S.data.state : {};
@@ -1333,9 +1343,26 @@ function itemSheet(it) {
   const l = it.due ? L.left(it.due) : null; const col = it.course ? D().C.color(it.course) : '#7B3FE4';
   const kv = (k, v) => v ? `<div class="kv"><span>${k}</span><b>${esc(v)}</b></div>` : '';
   const cd = l => l.ms < 0 ? `<div style="grid-column:span 3"><b style="color:var(--red)">${esc(tx('common.overdue'))}</b><small>${esc(fmtLeft(l))}</small></div>` : (() => { const a = l.ms; return `<div><b>${Math.floor(a / 864e5)}</b><small>${esc(tx('common.day'))}</small></div><div><b>${Math.floor(a % 864e5 / 36e5)}</b><small>${esc(tx('common.hours'))}</small></div><div><b>${Math.floor(a % 36e5 / 6e4)}</b><small>${esc(tx('common.min'))}</small></div>`; })();
-  openSheet(`<div class="sh-hero" style="--c:${col}"><div class="k">${esc(tabLabel(it.tab))}${it.type && it.type !== 'notice' ? ' · ' + esc(fmtItemType(it.type)) : ''}</div><h3>${esc(it.title)}</h3>${it.course || it.label ? `<p>${esc(it.course || it.label)}</p>` : ''}</div>
-    ${l ? `<div class="cdown" id="cd">${cd(l)}</div>` : ''}<div class="kvs">${kv(tx('sheet.due'), l ? fmtDue(l.d) : '')}${kv(tx('sheet.score'), it.score)}${kv(tx('sheet.status'), fmtItemStatus(it.status))}${kv(tx('sheet.date'), it.date)}${kv(tx('sheet.professor'), it.professor)}${kv(tx('sheet.credits'), it.credits)}</div>
-    ${it.desc ? `<div class="desc">${esc(it.desc)}</div>` : ''}${it.ko ? `<details class="desc" style="margin-top:12px"><summary>${esc(tx('sheet.showOriginalKo'))}</summary>${Object.values(it.ko).map(v => `<div lang="ko" class="ko">${esc(v)}</div>`).join('')}</details>` : ''}${it.url ? `<button class="btn full" style="margin-top:20px" data-open="${esc(it.url)}">${esc(tx('sheet.openOriginal'))} ↗</button>` : ''}`);
+  const translated = isTranslated(it);
+  const titleKo = it.ko && it.ko.title && it.ko.title !== it.title ? String(it.ko.title) : '';
+  const descKo = it.ko && it.ko.desc && it.ko.desc !== it.desc ? String(it.ko.desc) : '';
+  const noticeLike = !l && (it.type === 'notice' || it.type === 'announcement');
+  const badge = translated ? `<span class="badge tint-brand">${esc(tx('updates.translated'))}</span>` : '';
+  const when = it.date ? `<span class="notice-when">${esc(shortDate(it.date))}</span>` : '';
+  const hero = noticeLike
+    ? `<div class="sh-hero notice-hero" style="--c:${col}"><div class="k notice-k"><span class="notice-src">${esc(it.course || it.label || tabLabel(it.tab))}</span>${badge}${when}</div><h3${titleKo ? ' lang="en"' : ''}>${esc(it.title)}</h3></div>`
+    : `<div class="sh-hero" style="--c:${col}"><div class="k">${esc(tabLabel(it.tab))}${it.type && it.type !== 'notice' ? ' · ' + esc(fmtItemType(it.type)) : ''}</div><h3>${esc(it.title)}</h3>${it.course || it.label ? `<p>${esc(it.course || it.label)}</p>` : ''}</div>`;
+  const body = it.desc ? `<div class="desc notice-body">${esc(it.desc)}</div>` : (noticeLike ? `<p class="note">${esc(tx('updates.noBody'))}</p>` : '');
+  const origBits = [];
+  if (titleKo) origBits.push(`<p lang="ko" class="ko">${esc(titleKo)}</p>`);
+  if (descKo) origBits.push(`<p lang="ko" class="ko">${esc(descKo)}</p>`);
+  const otherKo = it.ko ? Object.entries(it.ko).filter(([k, v]) => v && k !== 'title' && k !== 'desc' && v !== it[k]).map(([, v]) => `<p lang="ko" class="ko">${esc(v)}</p>`).join('') : '';
+  const orig = (origBits.length || otherKo)
+    ? `<details class="orig-ko" open><summary><span class="when-open">${esc(tx('updates.hideOriginal'))}</span><span class="when-closed">${esc(tx('updates.showOriginal'))}</span></summary><div class="orig-k">${esc(tx('updates.originalKo'))}</div>${origBits.join('')}${otherKo}</details>`
+    : '';
+  const kvs = noticeLike ? '' : `<div class="kvs">${kv(tx('sheet.due'), l ? fmtDue(l.d) : '')}${kv(tx('sheet.score'), it.score)}${kv(tx('sheet.status'), fmtItemStatus(it.status))}${kv(tx('sheet.date'), it.date)}${kv(tx('sheet.professor'), it.professor)}${kv(tx('sheet.credits'), it.credits)}</div>`;
+  const openBtn = it.url ? `<button class="btn full" style="margin-top:20px" data-open="${esc(it.url)}">${esc(tx('sheet.openOriginal'))} ↗</button>` : '';
+  openSheet(`${hero}${l ? `<div class="cdown" id="cd">${cd(l)}</div>` : ''}${kvs}${body}${orig}${openBtn}`);
   if (l && l.ms > 0) openSheet.t = setInterval(() => { const n = L.left(it.due), e = $('#cd'); if (e && n) e.innerHTML = cd(n); }, 30000);
 }
 function statTiles(r, col) {
@@ -1356,7 +1383,7 @@ function classSheet(id) {
   openSheet(`<div class="sh-hero" style="--c:${col}"><div class="k">${dowShort(c.dk)} · ${fmtMin(c.s)}–${fmtMin(c.e)}</div><h3>${esc(c.name)}</h3><p>${esc(roomText(c.room))}</p></div>
   ${r ? statTiles(r, col) : ''}
   <div class="kvs">${kv(tx('sheet.professor'), c.professor)}${kv(tx('sheet.credits'), c.credits)}${kv(tx('sheet.sessions'), sessions)}${kv(tx('sheet.nextDeadline'), nextDl ? nextDl.title + ' · ' + fmtLeft(nextDl.l) : '')}</div>
-  <div class="btnrow"><button class="btn" data-mail="${esc(c.name)}">${I.mail}${esc(tx('sheet.email'))}</button><button class="btn ghost" data-asgc="${esc(r ? r.key : L.norm(c.name))}">${I.doc}${esc(tx('sheet.assignments'))}</button>${r ? `<button class="btn ghost" data-course="${esc(r.key)}">${esc(tx('sheet.performance'))}</button>` : ''}</div>`);
+  <div class="btnrow sheet-actions"><button class="btn" data-mail="${esc(c.name)}">${I.mail}${esc(tx('sheet.email'))}</button><button class="btn ghost" data-asgc="${esc(r ? r.key : L.norm(c.name))}">${I.doc}${esc(tx('sheet.assignments'))}</button>${r ? `<button class="btn ghost" data-course="${esc(r.key)}">${esc(tx('sheet.performance'))}</button>` : ''}</div>`);
 }
 function courseSheet(key) {
   const r = D().perf.rows.find(x => x.key === key); if (!r) return;
@@ -1377,7 +1404,7 @@ function confetti() {
   if (S.celebrated || matchMedia('(prefers-reduced-motion: reduce)').matches) return; S.celebrated = true; hap('ok');
   const cv = $('#confetti'), x = cv.getContext('2d'); const W = cv.width = innerWidth * devicePixelRatio, H = cv.height = innerHeight * devicePixelRatio;
   const cols = ['#3DF5C4', '#4C8DFF', '#FF5FA2', '#7B3FE4', '#FFB547'];
-  const ps = Array.from({ length: 120 }, () => ({ x: W / 2, y: H * .35, vx: (Math.random() - .5) * 26, vy: -Math.random() * 26 - 6, s: (Math.random() * 6 + 4) * devicePixelRatio, c: cols[Math.random() * 5 | 0], r: Math.random() * 6, vr: (Math.random() - .5) * .4 }));
+  const ps = Array.from({ length: 90 }, () => ({ x: W * (.2 + Math.random() * .6), y: H * .12, vx: (Math.random() - .5) * 18, vy: -Math.random() * 14 - 2, s: (Math.random() * 6 + 4) * devicePixelRatio, c: cols[Math.random() * 5 | 0], r: Math.random() * 6, vr: (Math.random() - .5) * .4 }));
   let f = 0; (function tick() { x.clearRect(0, 0, W, H); ps.forEach(p => { p.vy += .7; p.vx *= .99; p.x += p.vx; p.y += p.vy; p.r += p.vr; x.save(); x.translate(p.x, p.y); x.rotate(p.r); x.fillStyle = p.c; x.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2); x.restore(); }); if (++f < 140) requestAnimationFrame(tick); else x.clearRect(0, 0, W, H); })();
 }
 
@@ -1441,7 +1468,7 @@ async function load(trigger) {
   } finally { S.loading = false; }
   if ($('#nav').style.display !== 'none') render();
   const op = Q.get('open'); if (op && S.data && !S.opened) { S.opened = 1; const [k, v] = op.split(':'); if (k === 'cls') classSheet(v === 'next' && D().next ? D().next.id : (v || (D().tt[0] || {}).id)); if (k === 'invite-qr') qrSheet(); if (k === 'course') courseSheet(v || (D().perf.rows.find(r => r.asg.length) || {}).key);    if (k === 'mail') compose({ course: (D().tt[0] || {}).name }); if (k === 'privacy') openSheet(privacyHtml()); if (k === 'delete') deleteSheet();
-    if (k === 'item') { const it = notices()[0]; if (it) itemSheet(it); } if (k === 'refresh') showRefreshPreset(v || Q.get('rs') || 'busy'); }
+    if (k === 'item') { const list = notices(); const it = v === 'tr' ? (list.find(isTranslated) || list[0]) : v === 'raw' ? (list.find(x => x && x.type === 'notice' && !isTranslated(x)) || list[0]) : list[0]; if (it) itemSheet(it); } if (k === 'refresh') showRefreshPreset(v || Q.get('rs') || 'busy'); }
   if (Q.get('asg') && S.data && !S.asgId) { const A = asgs(); const a = A.find(x => x.todo && x.it.desc) || A.find(x => x.todo) || A[0]; if (a) { S.asgId = a.key; if (Q.get('orig')) S.asgOrig = true; if (['assignment', 'submit'].includes(Q.get('tab'))) S.sub = Q.get('tab');
     if (S.sub === 'submit') { S.sm = { for: a.key, step: Q.get('step') || 'form', files: Q.get('files') ? [{ name: 'Midterm_report_final_v3_AliMuhammad.pdf', size: 2411724, type: 'application/pdf' }, { name: 'IMG_20261103_scan.jpg', size: 846233, type: 'image/jpeg' }] : [], text: Q.get('files') ? 'Answers for questions 1-4 are in the PDF. Question 5 is below.' : '', comment: '' }; } render(); } }
 }
@@ -1620,8 +1647,8 @@ function showLogin(why, msg) {
       <div class="lg-steps" id="lgSteps" aria-live="polite">${[tx('login.stepConnecting'), tx('login.stepSigning'), tx('login.stepLoading'), tx('login.stepDone')].map((s, i) => `<div class="lgs" data-step="${i}"><i></i><span>${s}</span></div>`).join('')}</div>
       <div class="lg-err" id="lgErr" role="alert" aria-live="assertive"></div>
       <button class="btn full lg-go" id="lgGo" type="submit">${esc(tx('login.submit'))}</button>
-      <p class="lg-policy">${esc(tx('login.policy', { school: schoolName() }))} <button type="button" class="link" data-open="https://portal.ks.ac.kr/user/login.do">${esc(tx('login.resetLink', { host: 'portal.ks.ac.kr' }))} ↗</button></p>
     </form>
+    <p class="lg-policy">${esc(tx('login.policy', { school: schoolName() }))} <button type="button" class="link" data-open="https://portal.ks.ac.kr/user/login.do">${esc(tx('login.resetLink', { host: 'portal.ks.ac.kr' }))} ↗</button></p>
     <p class="lg-foot">${ico('lock-key', 20)}<span>${esc(tx('login.foot', { school: schoolName() }))}</span></p></div>`;
   const f = $('#lgForm'); f.addEventListener('submit', e => { e.preventDefault(); doLogin(); });
   if (S.login.lockUntil > Date.now()) lockTick();
@@ -1738,7 +1765,8 @@ const sessInfo = () => { const m = /^v1\.\d+\.(\d+)\./.exec(Sess.t || ''); retur
 async function signOut() { hap('medium'); try { await api('/api/logout', {}); } catch { } Sess.clear(); AppLock.clear(); clearClientCaches(); showLogin('signed out'); }
 
 // ---- e-class one-time connect ----
-const shiftTxt = (iso) => { const ms = Date.parse(iso || '') - Date.now(); if (isNaN(ms) || ms <= 0) return tx('connect.expired'); return `${Math.floor(ms / 6e4)}:${String(Math.floor(ms % 6e4 / 1e3)).padStart(2, '0')}`; };
+const expiryClock = ms => `${Math.floor(ms / 6e4)}:${String(Math.floor(ms % 6e4 / 1e3)).padStart(2, '0')}`;
+const expiryLabel = iso => { const ms = Date.parse(iso || '') - Date.now(); if (isNaN(ms) || ms <= 0) return tx('connect.expired'); return tx('connect.requestExpires', { time: expiryClock(ms) }); };
 function showConnect() {
   const st = Q.get('cstep') || 'start';
   S.connect = { step: st, busy: false, msg: '', error: '', otpExpiresAt: st === 'otp' ? new Date(Date.now() + 590e3).toISOString() : null, left: null };
@@ -1759,7 +1787,7 @@ function connectRender() {
     <p class="note" style="text-align:center;margin-top:12px">${esc(tx('connect.skipLater'))}</p>`;
   else if (C.step === 'otp') body = `<div class="cx-top"><div class="lg-mark"><span>🔐</span></div><h1>${esc(tx('connect.enterCode'))}</h1><p>${esc(tx('connect.otpHint'))}</p></div>
     ${dots}
-    <div class="cx-otp"><div class="cring"><svg viewBox="0 0 64 64"><circle class="tr" cx="32" cy="32" r="28"/><circle class="pr" data-cring cx="32" cy="32" r="28"/></svg><b data-cexp="${esc(C.otpExpiresAt || '')}" data-ctext>${esc(shiftTxt(C.otpExpiresAt))}</b></div>
+    <div class="cx-otp"><div class="cx-expire"><div class="cring" aria-hidden="true"><svg viewBox="0 0 64 64"><circle class="tr" cx="32" cy="32" r="28"/><circle class="pr" data-cring cx="32" cy="32" r="28"/></svg></div><div class="cx-expire-tx"><b data-cexp="${esc(C.otpExpiresAt || '')}" data-ctext>${esc(expiryLabel(C.otpExpiresAt))}</b><span>${esc(tx('connect.afterExpiry'))}</span></div></div>
       <div class="otpwrap">${[0, 1, 2, 3, 4, 5].map(i => `<input class="otpbox" data-otpi="${i}" inputmode="numeric" autocomplete="${i === 0 ? 'one-time-code' : 'off'}" maxlength="1" aria-label="${esc(tx('connect.digit', { n: i + 1 }))}">`).join('')}</div></div>
     ${C.msg ? `<div class="cx-msg ok">${esc(C.msg)}</div>` : ''}${C.error ? `<div class="cx-msg bad">${esc(C.error)}</div>` : ''}
     <button class="btn full" data-act="connectotp" ${C.busy ? 'disabled' : ''}>${C.busy ? '<span class="spin2"></span>' + esc(tx('connect.checking')) : esc(tx('connect.verify'))}</button>
@@ -1782,7 +1810,7 @@ function startConnectTimer() {
     const ms = Date.parse(el.dataset.cexp || '') - Date.now(), total = 590e3;
     const c = document.querySelector('[data-cring]');
     if (c) { const circ = 2 * Math.PI * 28; c.style.strokeDasharray = circ; c.style.strokeDashoffset = circ * (1 - Math.max(0, Math.min(1, ms / total))); }
-    const t = document.querySelector('[data-ctext]'); if (t) t.textContent = ms <= 0 ? tx('connect.expired') : `${Math.floor(ms / 6e4)}:${String(Math.floor(ms % 6e4 / 1e3)).padStart(2, '0')}`;
+    const t = document.querySelector('[data-ctext]'); if (t) t.textContent = ms <= 0 ? tx('connect.expired') : tx('connect.requestExpires', { time: expiryClock(ms) });
     if (ms <= 0) clearInterval(startConnectTimer.h);
   };
   tick(); startConnectTimer.h = setInterval(tick, 1000);

@@ -43,8 +43,9 @@ const FIELDS = ['title', 'course', 'professor', 'room', 'desc', 'status', 'label
 // Uncached strings are translated in batches by LG K-EXAONE (best Korean understanding), then Workers AI as fallback.
 export async function translateItems(env, list, budget = { n: 80 }) {
   const jobs = []; let n = 0;
+  const mark = () => { for (const it of list) if (it && it.ko && Object.keys(it.ko).some(k => it.ko[k] && it.ko[k] !== it[k])) it.tr = true; };
   for (const it of list) { if (!it) continue; if (it.ko && it.trv !== 2) { Object.assign(it, it.ko); delete it.ko; n++; } it.trv = 2; for (const f of FIELDS) if (hasKo(it[f])) jobs.push([it, f]); }
-  if (!jobs.length) return n;
+  if (!jobs.length) { mark(); return n; }
   const uniq = [...new Set(jobs.map(([it, f]) => String(it[f]).trim()))].filter(s => !DICT[s]);
   const keyOf = new Map(); const done = new Map();
   for (const s of uniq) { const k = await h(s); keyOf.set(s, k); const c = await cacheGet(env, k); if (c != null) done.set(s, c); }
@@ -55,7 +56,8 @@ export async function translateItems(env, list, budget = { n: 80 }) {
   }
   const rest = todo.filter(s => !done.has(s));
   for (let i = 0; i < rest.length; i += 8) await Promise.all(rest.slice(i, i + 8).map(async s => { const out = await llm(env, s); if (out) { done.set(s, out); await cachePut(env, keyOf.get(s), out, 'workers-ai'); } }));
-  for (const [it, f] of jobs) { const src = String(it[f]).trim(); const en = DICT[src] || done.get(src); if (en && en !== it[f]) { it.ko = { ...(it.ko || {}), [f]: it[f] }; it[f] = en; n++; } }
+  for (const [it, f] of jobs) { const src = String(it[f]).trim(); const en = DICT[src] || done.get(src); if (en && en !== it[f]) { it.ko = { ...(it.ko || {}), [f]: it[f] }; it[f] = en; it.tr = true; n++; } }
+  mark();
   return n;
 }
 
