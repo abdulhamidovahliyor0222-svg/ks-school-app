@@ -240,7 +240,32 @@ function formatRoom(raw) {
 }
 function roomLine(raw) { return formatRoom(raw) || 'Room TBA'; }
 
-const api = { PALETTE, DAYS, parseDate, dayKey, kstNow, toMin, norm, courses, timetable, nextClass, score, attVal, attCounts, submitted, performance, left, deadlines, courseName, friendlyPersonName, displayName, formatRoom, roomLine, creditCategory, catBucket, countsAsEarned, graduationRules, graduationPlan };
+// Shown length of the code-request ring, 0–96. A full turn paints as an empty
+// ring, so a fresh request keeps a visible gap of track.
+function requestRingShown(ms, total) {
+  const t = Number(total) > 0 ? Number(total) : 1;
+  const left = Number(ms);
+  if (!Number.isFinite(left) || left <= 0) return 0;
+  const frac = Math.min(1, left / t);
+  const shown = Math.min(96, Math.max(4, frac * 100));
+  return Math.round(shown * 10) / 10;
+}
+
+// What's New auto-advance. Reduced motion and an active touch never move the card.
+function whatsNewStep(state, action) {
+  const count = Math.max(1, state.count | 0);
+  let index = Number.isFinite(+state.index) ? ((+state.index % count) + count) % count : 0;
+  let interacting = !!state.interacting;
+  const reduce = !!state.reduce;
+  const kind = action && typeof action === 'object' ? action.type : action;
+  if (kind === 'down') interacting = true;
+  else if (kind === 'up' || kind === 'cancel') interacting = false;
+  else if (kind === 'tick') { if (!reduce && !interacting) index = (index + 1) % count; }
+  else if (kind === 'go' && action) { const i = action.index | 0; if (i >= 0 && i < count) index = i; }
+  return { index, interacting, count, auto: !reduce && !interacting };
+}
+
+const api = { PALETTE, DAYS, parseDate, dayKey, kstNow, toMin, norm, courses, timetable, nextClass, score, attVal, attCounts, submitted, performance, left, deadlines, courseName, friendlyPersonName, displayName, formatRoom, roomLine, creditCategory, catBucket, countsAsEarned, graduationRules, graduationPlan, requestRingShown, whatsNewStep };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 g.KSL = api;
