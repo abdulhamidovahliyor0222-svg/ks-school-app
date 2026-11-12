@@ -153,7 +153,7 @@ const S = [
   ['notice raw', 'tab=home&open=item:raw', ['2026-2학기 기말고사 일정 안내', 'full text', 'Open original']],
   ['attendance', 'tab=attendance', ['Korean Language II', 'tab-clear']],
   ['home', 'tab=home', ['Due soon', 'New for you', 'Refresh my data', 'Connect e-class', 'Minjun', 'Invite classmates']],
-  ['more', 'tab=more', ['Account &amp; privacy', 'Connect e-class', 'Refresh my data', 'Unofficial · not run or endorsed by any university', 'Invite friends', '2 joined', 'Campus starter']],
+  ['more', 'tab=more', ['Account &amp; privacy', 'Connect e-class', 'Refresh my data', 'Unofficial · not run or endorsed by any university']],
   ['invite', 'tab=invite', ['Invite friends', 'Share on Telegram', 'Copy link', 'QR code', 'Milestones', 'Campus starter', 'friends joined', 'What friends see']],
   ['invite qr', 'tab=invite&open=invite-qr', ['Scan to join Korean Universities', 'Copy link']],
   ['grades', 'tab=grades', ['Career Exploration', 'Att 100%', 'Independent Study', 'Not graded yet']],

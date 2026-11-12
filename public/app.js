@@ -718,13 +718,13 @@ const VIEWS = {
       <button class="statc" data-go="more:assignments"><span class="sm">${esc(tx('home.dueThisWeek'))}</span><span class="h3 due">${due7.length}</span></button>
     </div>`;
     const upcoming = d.dl.filter(x => x.l.ms > -864e5).slice(0, 3);
-    const dueCard = `<div class="card tight"><div class="card-h"><span class="title">${esc(tx('home.dueSoon'))}</span><button class="link" data-go="more:assignments">${esc(tx('home.seeAll'))}</button></div>
-      ${S.loading && !S.data && !S.err ? `<div class="wrap" style="padding:8px 16px 16px">${skel(2, 56)}</div>` : upcoming.length ? upcoming.map(it => { const [tint, tx] = dueBadge(it); return `<button class="lrow" ${it.type === 'assignment' ? 'data-asg' : 'data-id'}="${esc(it.tab)}::${esc(it.id)}">${tileIcon('doc', tint)}<div class="main"><div class="t">${esc(it.title)}</div><div class="s">${esc(it.course || tabLabel(it.tab) || '')} · ${esc(fmtDue(it.l.d))}</div></div><span class="badge ${tint}">${esc(tx)}</span></button>`; }).join('') : `<div class="empty-card"><div class="h3">${esc(tx('home.nothingDue'))}</div><p>${esc(tx('home.nothingDueHint'))}</p></div>`}</div>`;
+    const dueCard = `<div class="card tight home-due"><div class="card-h"><span class="title">${esc(tx('home.dueSoon'))}</span><button class="link" data-go="more:assignments">${esc(tx('home.seeAll'))}</button></div>
+      ${S.loading && !S.data && !S.err ? `<div class="wrap" style="padding:8px 16px 16px">${skel(2, 56)}</div>` : upcoming.length ? upcoming.map(it => { const [tint, badge] = dueBadge(it); const course = it.course || tabLabel(it.tab) || ''; return `<button class="lrow" ${it.type === 'assignment' ? 'data-asg' : 'data-id'}="${esc(it.tab)}::${esc(it.id)}">${tileIcon('doc', tint)}<div class="main"><div class="t">${esc(it.title)}</div><div class="s due-line">${course ? `<span class="due-course">${esc(course)}</span>` : ''}<span class="due-when">${course ? '· ' : ''}${esc(fmtDue(it.l.d))}</span></div></div><span class="badge ${tint}">${esc(badge)}</span></button>`; }).join('') : `<div class="empty-card"><div class="h3">${esc(tx('home.nothingDue'))}</div><p>${esc(tx('home.nothingDueHint'))}</p></div>`}</div>`;
     const nn = notices().filter(isNew).slice(0, 3);
     const allN = nn.length ? nn : notices().slice(0, 3);
     const newCard = `<div class="card tight"><div class="card-h"><span class="title">${esc(tx('home.newForYou'))}</span>${nn.length ? `<span class="badge tint-brand">${esc(tx('home.nNew', { n: nn.length }))}</span>` : `<button class="link" data-go="updates">${esc(tx('home.seeAll'))}</button>`}</div>
       ${S.loading && !S.data && !S.err ? `<div class="wrap" style="padding:8px 16px 16px">${skel(2, 56)}</div>` : allN.length ? allN.map(it => `<button class="lrow" data-id="${esc(it.tab)}::${esc(it.id)}">${tileIcon('bell', 'tint-info')}<div class="main"><div class="t">${esc(it.title)}</div><div class="s">${esc([it.course || it.label || tabLabel(it.tab), isTranslated(it) ? tx('home.translated') : '', shortDate(it.date)].filter(Boolean).join(' · '))}</div></div><span class="chev">${ICO.chev}</span></button>`).join('') : `<div class="empty-card"><p>${esc(tx('home.noticesLand'))}</p></div>`}</div>`;
-    return hero + stats + banners() + `<div class="stack tab-clear">${dueCard}${whatsNewStrip()}${inviteHomeCard()}${newCard}<button class="btn ghost full" data-act="refreshdata" style="color:var(--color-brand-text)">${esc(tx('home.refresh'))}</button></div>`;
+    return hero + stats + `<div class="stack tab-clear home-stack">${dueCard}${banners()}${whatsNewStrip()}${newCard}<button class="btn ghost full" data-act="refreshdata" style="color:var(--color-brand-text)">${esc(tx('home.refresh'))}</button></div>`;
   },
 
   timetable() {
@@ -828,7 +828,6 @@ const VIEWS = {
     const row = (go, icon, tint, title, sub, right = '') => `<button class="lrow" ${go.startsWith('act:') ? `data-act="${go.slice(4)}"` : go.includes(':') ? `data-go="${go}"` : `data-sub="${go}"`}>${tileIcon(icon, tint)}<div class="main"><div class="t">${title}</div><div class="s">${sub}</div></div>${right || `<span class="chev">${ICO.chev}</span>`}</button>`;
     const head = pageHead({ title: tx('more.title'), sub: tx('more.sub') });
     return head + banners() + `<div class="stack tab-clear">
-      ${inviteMoreCard()}
       <div class="card tight more-list">
         ${row('act:eclassconnect', 'link', connected ? 'tint-success' : 'tint-warning', connected ? tx('more.reconnect') : tx('home.connectEclass'), connected ? tx('more.reconnectHint') : tx('more.connectOnceHint'), connected ? '<span class="badge tint-success">' + esc(tx('common.on')) + '</span>' : '<span class="badge tint-warning">' + esc(tx('common.off')) + '</span>')}
         ${row('act:refreshdata', 'refresh', 'tint-brand', tx('more.refresh'), s.txt || tx('more.refresh'))}
@@ -948,24 +947,23 @@ const SUBS = {
 
 // ---------- invite friends ----------
 function invData() { return S.invite || (S.data && S.data.invite) || null; }
-function inviteHomeCard() {
-  const v = invData(); if (!S.data || !v || !v.link) return '';
-  const n = v.joined || 0;
-  const badge = badgeName(v.badgeId, v.badge);
-  const line = n ? (tx('home.inviteLineN', { n }) + (badge ? ' · ' + badge : '')) : tx('home.inviteLineZero');
-  return `<div class="card invite-mini">
-    <div class="im-ic">${illo('sparkles', 40)}</div>
-    <div class="im-tx"><b>${esc(tx('home.inviteTitle'))}</b><span>${esc(line)}</span></div>
-    <button class="btn-chip" data-act="inviteshare" aria-label="${esc(tx('invite.shareTelegram'))}">${esc(tx('home.inviteShare'))}</button>
-    <button class="im-more" data-sub="invite" aria-label="${esc(tx('invite.title'))}">${ICO.chev}</button>
-  </div>`;
+function whatsNewArt(kind) {
+  const rings = '<circle cx="80" cy="50" r="42" fill="rgba(255,255,255,.18)"/><circle cx="80" cy="50" r="31" fill="none" stroke="rgba(255,255,255,.62)" stroke-width="2"/>';
+  if (kind === 'lock') return `<svg viewBox="0 0 160 100" aria-hidden="true">${rings}<rect x="67" y="22" width="26" height="50" rx="6" fill="#fff"/><rect x="70" y="27" width="20" height="36" rx="2.5" fill="#0F766E"/><rect x="75" y="38" width="10" height="8" rx="1.5" fill="#fff"/><path d="M77 38v-2.2a3 3 0 0 1 6 0V38" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/><circle cx="80" cy="66" r="1.4" fill="#0F766E"/></svg>`;
+  if (kind === 'read') return `<svg viewBox="0 0 160 100" aria-hidden="true">${rings}<rect x="62" y="22" width="32" height="46" rx="4" fill="#fff"/><rect x="67" y="32" width="18" height="2.5" rx="1.2" fill="#5B21B6"/><rect x="67" y="38" width="15" height="2.5" rx="1.2" fill="#C4B5FD"/><rect x="67" y="44" width="16" height="2.5" rx="1.2" fill="#C4B5FD"/><rect x="67" y="50" width="12" height="2.5" rx="1.2" fill="#DDD6FE"/><circle cx="96" cy="30" r="11" fill="#F5F3FF" stroke="#5B21B6" stroke-width="1.5"/><text x="96" y="34.5" text-anchor="middle" font-size="12" font-weight="700" fill="#5B21B6" font-family="var(--font-ko),sans-serif">한</text></svg>`;
+  return `<svg viewBox="0 0 160 100" aria-hidden="true">${rings}<circle cx="62" cy="46" r="8" fill="#fff"/><path d="M46 76c1.4-12 7-16 16-16s14.6 4 16 16" fill="#fff"/><circle cx="98" cy="46" r="8" fill="#fff"/><path d="M82 76c1.4-12 7-16 16-16s14.6 4 16 16" fill="#fff"/><circle cx="80" cy="26" r="9" fill="#fff"/><path d="M80 21.5v9M75.5 26h9" stroke="#BE185D" stroke-width="2.2" stroke-linecap="round"/></svg>`;
 }
 function whatsNewStrip() {
   const cards = [
     ['lock', tx('home.whatsLockTitle'), tx('home.whatsLockBody')],
     ['read', tx('home.whatsReadTitle'), tx('home.whatsReadBody')],
+    ['invite', tx('home.whatsInviteTitle'), tx('home.whatsInviteBody')],
   ];
-  const slide = (k, title, body, clone) => `<article class="wn-card ${k}"${clone ? ' aria-hidden="true"' : ''}><h3>${esc(title)}</h3><p>${esc(body)}</p></article>`;
+  const slide = (k, title, body, clone) => {
+    const art = `<span class="wn-art" aria-hidden="true">${whatsNewArt(k)}</span><span class="wn-copy"><h3>${esc(title)}</h3><p>${esc(body)}</p></span>`;
+    if (!clone && k === 'invite') return `<button type="button" class="wn-card invite" data-act="inviteshare">${art}</button>`;
+    return `<article class="wn-card ${k}"${clone ? ' aria-hidden="true"' : ''}>${art}</article>`;
+  };
   const dots = cards.map((_, i) => `<button type="button" data-wn-i="${i}" aria-label="${esc(tx('home.whatsDot', { n: i + 1 }))}"><i></i></button>`).join('');
   return `<section class="wn" data-wn aria-roledescription="carousel" aria-label="${esc(tx('home.whatsLabel'))}"><div class="wn-track">${cards.map(([k, t, b]) => slide(k, t, b, false)).join('')}${slide(cards[0][0], cards[0][1], cards[0][2], true)}</div><div class="wn-dots">${dots}</div></section>`;
 }
@@ -978,10 +976,11 @@ function bindWhatsNew() {
   const track = root.querySelector('.wn-track');
   const count = Math.max(1, track.children.length - 1);
   const reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const WN_MS = 5000;
   let index = Math.max(0, Math.min(count - 1, S.wnIndex || 0));
-  let interacting = false, x0 = null;
+  let interacting = false, x0 = null, swiped = false;
   const cur = () => ((index % count) + count) % count;
-  const step = () => Math.max(1, root.clientWidth - 12);
+  const step = () => Math.max(1, root.clientWidth);
   const paint = (animate) => {
     const pos = index >= count ? count : cur();
     S.wnIndex = pos % count;
@@ -1018,7 +1017,7 @@ function bindWhatsNew() {
   };
   root.addEventListener('pointerdown', e => {
     const frame = L.whatsNewStep({ index, count, reduce, interacting }, 'down');
-    interacting = frame.interacting; x0 = e.clientX;
+    interacting = frame.interacting; x0 = e.clientX; swiped = false;
     if (root.setPointerCapture) { try { root.setPointerCapture(e.pointerId); } catch { } }
   });
   const release = e => {
@@ -1027,10 +1026,15 @@ function bindWhatsNew() {
     interacting = frame.interacting;
     const dx = x0 == null || !e || e.clientX == null ? 0 : e.clientX - x0;
     x0 = null;
+    swiped = Math.abs(dx) >= 36;
     if (dx <= -36) advance(1); else if (dx >= 36) advance(-1);
   };
   root.addEventListener('pointerup', release);
   root.addEventListener('pointercancel', release);
+  root.addEventListener('click', e => {
+    if (!swiped) return;
+    swiped = false; e.preventDefault(); e.stopPropagation();
+  }, true);
   root.querySelectorAll('[data-wn-i]').forEach(b => b.addEventListener('click', () => goIndex(+b.dataset.wnI)));
   paint(false);
   bindWhatsNew.rz = () => { if (document.querySelector('[data-wn]') === root) paint(false); };
@@ -1041,18 +1045,8 @@ function bindWhatsNew() {
       const frame = L.whatsNewStep({ index: cur(), count, reduce, interacting }, 'tick');
       if (!frame.auto || frame.index === cur()) return;
       advance(1);
-    }, 8000);
+    }, WN_MS);
   }
-}
-function inviteMoreCard() {
-  const v = invData(); const n = (v && v.joined) || 0;
-  const badge = badgeName(v && v.badgeId, v && v.badge);
-  const line = n ? (tx('more.joinedShort', { n }) + (badge ? ' · ' + badge : '')) : tx('home.inviteBody');
-  return `<button class="card invite-cta" data-sub="invite">
-    <span class="ic-tile">${illo('party_popper', 40)}</span>
-    <span class="cta-tx"><b>${esc(tx('more.invite'))}</b><span>${esc(line)}</span></span>
-    <span class="cta-go">${esc(tx('home.inviteShare'))}</span>
-  </button>`;
 }
 function ladderHtml(v) {
   const MS = [[1, 'starter'], [3, 'connector'], [5, 'ambassador'], [10, 'captain'], [20, 'legend']];
