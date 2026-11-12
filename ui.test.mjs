@@ -87,6 +87,9 @@ ok(/j\.hard/.test(appSrc), 'the sign-in screen handles the hard-stop response');
 ok(uzSrc.home.kickerEvening !== enSrc.home.kickerEvening && ruSrc.home.kickerEvening !== enSrc.home.kickerEvening, 'the evening greeting is translated in uz and ru');
 ok(!/['"`]Good (morning|afternoon|evening)/.test(appSrc), 'greetings are not hard-coded in app.js');
 ok(/const API_TIMEOUTS = \{[^}]*'\/api\/sync': 60000/.test(appSrc), 'portal sync gets a longer client timeout than the old flat 15s');
+ok(/id="gradPlan"/.test(appSrc) && /grades\.gradPlanTitle/.test(appSrc), 'the credit calculator lives in a contained planner');
+ok(/gradCatNoSplit/.test(appSrc) && /showReqsOnly/.test(appSrc), 'a missing category split is labeled instead of drawn as zero progress');
+ok(/stack-grades/.test(cssSrc) && /padding-bottom:48px/.test(cssSrc), 'the grades page keeps extra room under the tab bar');
 
 // ---------- browser ----------
 const findChrome = () => {
