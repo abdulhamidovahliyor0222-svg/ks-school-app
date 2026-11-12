@@ -99,7 +99,7 @@ ok(/class="stack tab-clear"/.test(appSrc) && /class="wrap tab-clear"/.test(appSr
 ok(/#confetti\{[^}]*z-index:30/.test(cssSrc) && /\.connect \.cx-top,\.connect \.btn[\s\S]{0,240}z-index:40/.test(cssSrc), 'the e-class success button paints above confetti');
 ok(/\.login,\.consent\{[^}]*max-height:100dvh/.test(cssSrc) && /\.consent \.c-agree\{[^}]*flex:none/.test(cssSrc), 'sign-in and consent controls stay inside the viewport');
 ok(/gradCatNoSplit/.test(appSrc) && /showReqsOnly/.test(appSrc), 'a missing category split is labeled instead of drawn as zero progress');
-ok(/stack-grades/.test(cssSrc) && /padding-bottom:48px/.test(cssSrc), 'the grades page keeps extra room under the tab bar');
+ok(/--tab-clearance:calc\(var\(--nav-bar\) \+ var\(--nav-float\) \+ var\(--safe\)/.test(cssSrc) && /100dvh - var\(--nav-bar\) - var\(--nav-float\) - var\(--safe\)/.test(cssSrc), 'tab stacks clear the measured tab bar and safe area');
 
 // ---------- browser ----------
 const findChrome = () => {
