@@ -724,7 +724,7 @@ const VIEWS = {
     const allN = nn.length ? nn : notices().slice(0, 3);
     const newCard = `<div class="card tight"><div class="card-h"><span class="title">${esc(tx('home.newForYou'))}</span>${nn.length ? `<span class="badge tint-brand">${esc(tx('home.nNew', { n: nn.length }))}</span>` : `<button class="link" data-go="updates">${esc(tx('home.seeAll'))}</button>`}</div>
       ${S.loading && !S.data && !S.err ? `<div class="wrap" style="padding:8px 16px 16px">${skel(2, 56)}</div>` : allN.length ? allN.map(it => `<button class="lrow" data-id="${esc(it.tab)}::${esc(it.id)}">${tileIcon('bell', 'tint-info')}<div class="main"><div class="t">${esc(it.title)}</div><div class="s">${esc([it.course || it.label || tabLabel(it.tab), isTranslated(it) ? tx('home.translated') : '', shortDate(it.date)].filter(Boolean).join(' · '))}</div></div><span class="chev">${ICO.chev}</span></button>`).join('') : `<div class="empty-card"><p>${esc(tx('home.noticesLand'))}</p></div>`}</div>`;
-    return hero + stats + banners() + `<div class="stack tab-clear">${dueCard}${inviteHomeCard()}${newCard}<button class="btn ghost full" data-act="refreshdata" style="color:var(--color-brand-text)">${esc(tx('home.refresh'))}</button></div>`;
+    return hero + stats + banners() + `<div class="stack tab-clear">${dueCard}${whatsNewStrip()}${inviteHomeCard()}${newCard}<button class="btn ghost full" data-act="refreshdata" style="color:var(--color-brand-text)">${esc(tx('home.refresh'))}</button></div>`;
   },
 
   timetable() {
@@ -733,8 +733,8 @@ const VIEWS = {
     if (!S.ttDay) S.ttDay = days.includes(d.now.day) ? d.now.day : days[0];
     const credits = d.perf.rows.reduce((a, r) => a + (r.credits || 0), 0);
     const h = pageHead({ title: tx('timetable.title'), sub: tx('timetable.coursesWeek', { courses: d.C.list.length ? new Set(d.tt.map(c => L.norm(c.name))).size : 0, sessions: d.tt.length }) + (credits ? tx('timetable.creditsSuffix', { n: credits }) : ''), extra: `<div style="margin-top:12px">${seg('tt', [['day', tx('timetable.day')], ['week', tx('timetable.week')]])}</div>` });
-    if (S.loading && !S.data && !S.err) return h + `<div class="stack">${skel(1, 420)}</div>`;
-    if (!d.tt.length) return h + `<div class="stack"><div class="card empty-card"><div class="h3">${esc(tx('timetable.noYet'))}</div><p>${esc(tx('timetable.noYetHint'))}</p><button class="btn btn-primary" data-act="refreshdata">${esc(tx('home.refresh'))}</button></div></div>`;
+    if (S.loading && !S.data && !S.err) return h + `<div class="stack tab-clear">${skel(1, 420)}</div>`;
+    if (!d.tt.length) return h + `<div class="stack tab-clear"><div class="card empty-card"><div class="h3">${esc(tx('timetable.noYet'))}</div><p>${esc(tx('timetable.noYetHint'))}</p><button class="btn btn-primary" data-act="refreshdata">${esc(tx('home.refresh'))}</button></div></div>`;
     if (mode === 'day') {
       const list = d.tt.filter(c => c.dk === S.ttDay).slice().sort((a, b) => (a.s ?? 0) - (b.s ?? 0)); const nx = d.next;
       const nowK = monthLong(kstParts(new Date()).m);
@@ -750,7 +750,7 @@ const VIEWS = {
         }
       }
       const empty = `<div class="card empty-card"><div class="h3">${esc(tx('timetable.freeDay'))}</div><p>${esc(tx('timetable.noClassesOn', { day: dowShort(S.ttDay) }))}</p></div>`;
-      return head + `<div class="stack">${S.loading && !S.data && !S.err ? skel(4, 80) : (list.length ? rows : empty)}</div>`;
+      return head + `<div class="stack tab-clear">${S.loading && !S.data && !S.err ? skel(4, 80) : (list.length ? rows : empty)}</div>`;
     }
     const st = Math.floor(Math.min(...d.tt.map(c => c.s ?? 540)) / 60), en = Math.ceil(Math.max(...d.tt.map(c => c.e ?? (c.s ?? 540) + 75)) / 60);
     const PX = 52, H = (en - st) * PX + 8, y = m => (m / 60 - st) * PX + 8;
@@ -762,7 +762,7 @@ const VIEWS = {
     if (ti >= 0 && nm >= st * 60 && nm <= en * 60) html += `<div class="nowline" style="top:${38 + y(nm)}px"></div>`;
     html += '</div>';
     const legend = `<div class="chips" style="margin-top:12px">${d.C.list.filter(c => d.tt.some(t => L.norm(t.name) === c.k || d.C.find(t.name) === c)).map(c => `<span class="mini" style="display:inline-flex;align-items:center;gap:6px"><i style="width:8px;height:8px;border-radius:50%;background:${c.color}"></i>${esc(c.name)}</span>`).join('')}</div>`;
-    return h + `<div class="wrap"><section class="sec">${html}${legend}</section></div>`;
+    return h + `<div class="wrap tab-clear"><section class="sec">${html}${legend}</section></div>`;
   },
 
   perf() {
@@ -771,10 +771,10 @@ const VIEWS = {
     const gpa = P.gpa != null ? P.gpa.toFixed(2) : '—';
     const credits = P.rows.reduce((a, r) => a + (r.credits || 0), 0) || P.earned || 0;
     const head = pageHead({ title: tx('grades.title'), sub: term });
-    if (S.loading && !S.data && !S.err) return head + `<div class="stack">${skel(3, 150)}</div>`;
+    if (S.loading && !S.data && !S.err) return head + `<div class="stack tab-clear">${skel(3, 150)}</div>`;
     const hasHist = !!(P.earned || (P.transcript && P.transcript.length) || (P.gpaHist && P.gpaHist.length));
-    if (!P.rows.length && !hasHist) return head + `<div class="stack stack-grades"><div class="card empty-card"><div class="h3">${esc(tx('grades.noYet'))}</div><p>${esc(tx('grades.noYetHint'))}</p><button class="btn full" data-act="refreshdata">${esc(tx('home.refresh'))}</button></div>${gradCard(P)}</div>`;
-    if (!P.rows.length) return head + `<div class="stack stack-grades">${gradCard(P)}${history(P)}</div>`;
+    if (!P.rows.length && !hasHist) return head + `<div class="stack stack-grades tab-clear"><div class="card empty-card"><div class="h3">${esc(tx('grades.noYet'))}</div><p>${esc(tx('grades.noYetHint'))}</p><button class="btn full" data-act="refreshdata">${esc(tx('home.refresh'))}</button></div>${gradCard(P)}</div>`;
+    if (!P.rows.length) return head + `<div class="stack stack-grades tab-clear">${gradCard(P)}${history(P)}</div>`;
     const termsSeen = [...new Set((P.gpaHist || []).map(x => x.term).filter(Boolean))];
     const prev = P.gpaHist && P.gpaHist.length >= 2 ? P.gpaHist.at(-2) : null;
     const curH = P.gpaHist && P.gpaHist.length ? P.gpaHist.at(-1) : null;
@@ -798,7 +798,7 @@ const VIEWS = {
     if (P.best) flags.push(`<button class="flag g" data-course="${esc(P.best.key)}"><span class="fi">${ico('trend-up', 18)}</span><span class="ft">${esc(tx('grades.bestRow', { name: P.best.name, score: Math.round(P.best.pct) }))}</span></button>`);
     if (P.weakest && P.weakest !== P.best) flags.push(`<button class="flag b" data-course="${esc(P.weakest.key)}"><span class="fi">${ico('trend-down', 18)}</span><span class="ft">${esc(tx('grades.weakestRow', { name: P.weakest.name, score: Math.round(P.weakest.pct) }))}</span></button>`);
     P.atRisk.forEach(r => flags.push(`<button class="flag r" data-course="${esc(r.key)}"><span class="fi">${ico('warning', 18)}</span><span class="ft">${esc(r.name)} · ${esc((r.risk || []).map(riskText).join(', '))}</span></button>`));
-    return head + `<div class="stack stack-grades">${hero}${gradCard(P)}${flags.length ? `<div class="flags">${flags.join('')}</div>` : ''}${list}${history(P)}</div>`;
+    return head + `<div class="stack stack-grades tab-clear">${hero}${gradCard(P)}${flags.length ? `<div class="flags">${flags.join('')}</div>` : ''}${list}${history(P)}</div>`;
   },
 
   updates() {
@@ -813,8 +813,8 @@ const VIEWS = {
       body = `<div class="card empty-card"><div class="h3">${esc(tx('updates.eclassOff'))}</div><p>${esc(tx('updates.eclassOffHint'))}</p><button class="btn full" data-act="eclassconnect">${esc(tx('home.connectEclass'))}</button></div>`;
     } else if (S.loading && !S.data && !S.err) body = skel(6);
     else if (!items.length) body = `<div class="card empty-card"><div class="h3">${q ? esc(tx('updates.noMatches')) : esc(tx('updates.nothingYet'))}</div><p>${q ? esc(tx('updates.tryWord')) : esc(tx('updates.appearAuto'))}</p></div>`;
-    else body = `<div class="card tight">${items.slice(0, 80).map(it => `<button class="lrow" data-id="${esc(it.tab)}::${esc(it.id)}">${tileIcon('bell', isNew(it) ? 'tint-brand' : 'tint-info')}<div class="main"><div class="t">${esc(it.title)}</div><div class="s">${esc([it.course || it.label || tabLabel(it.tab), isTranslated(it) ? tx('updates.translated') : '', shortDate(it.date)].filter(Boolean).join(' · '))}</div></div>${isNew(it) ? '<span class="badge tint-brand">' + esc(tx('updates.new')) + '</span>' : `<span class="chev">${ICO.chev}</span>`}</button>`).join('')}</div>`;
-    return head + `<div class="stack">${newN && t === 'all' && !q ? `<div class="sm" style="padding:0 4px">${esc(tx('updates.newIn48', { n: newN }))}</div>` : ''}${body}</div>`;
+    else body = `<div class="card tight upd-list">${items.slice(0, 80).map(it => `<button class="lrow" data-id="${esc(it.tab)}::${esc(it.id)}">${tileIcon('bell', isNew(it) ? 'tint-brand' : 'tint-info')}<div class="main"><div class="t">${esc(it.title)}</div><div class="s">${esc([it.course || it.label || tabLabel(it.tab), isTranslated(it) ? tx('updates.translated') : '', shortDate(it.date)].filter(Boolean).join(' · '))}</div></div>${isNew(it) ? '<span class="badge tint-brand">' + esc(tx('updates.new')) + '</span>' : `<span class="chev">${ICO.chev}</span>`}</button>`).join('')}</div>`;
+    return head + `<div class="stack tab-clear">${newN && t === 'all' && !q ? `<div class="sm" style="padding:0 4px">${esc(tx('updates.newIn48', { n: newN }))}</div>` : ''}${body}</div>`;
   },
 
   more() {
@@ -827,7 +827,7 @@ const VIEWS = {
     const connected = !!ec.connected;
     const row = (go, icon, tint, title, sub, right = '') => `<button class="lrow" ${go.startsWith('act:') ? `data-act="${go.slice(4)}"` : go.includes(':') ? `data-go="${go}"` : `data-sub="${go}"`}>${tileIcon(icon, tint)}<div class="main"><div class="t">${title}</div><div class="s">${sub}</div></div>${right || `<span class="chev">${ICO.chev}</span>`}</button>`;
     const head = pageHead({ title: tx('more.title'), sub: tx('more.sub') });
-    return head + banners() + `<div class="stack">
+    return head + banners() + `<div class="stack tab-clear">
       ${inviteMoreCard()}
       <div class="card tight more-list">
         ${row('act:eclassconnect', 'link', connected ? 'tint-success' : 'tint-warning', connected ? tx('more.reconnect') : tx('home.connectEclass'), connected ? tx('more.reconnectHint') : tx('more.connectOnceHint'), connected ? '<span class="badge tint-success">' + esc(tx('common.on')) + '</span>' : '<span class="badge tint-warning">' + esc(tx('common.off')) + '</span>')}
@@ -879,7 +879,7 @@ const SUBS = {
     const d = D(); const ev = d.dl.map(x => ({ date: kdate(x.l.d), color: d.C.color(x.course), it: x }));
     const c = calendar(ev); const open = d.dl.filter(x => x.l.ms > 0);
     const dayList = c.list.map(e => e.it);
-    return subHero(tx('more.deadlines'), tx('cal.openOverdue', { open: open.length, over: d.dl.filter(x => x.l.ms < 0).length }), 'icon_eclass_256.svg') + `<div class="wrap"><section class="sec">${c.html}</section>
+    return subHero(tx('more.deadlines'), tx('cal.openOverdue', { open: open.length, over: d.dl.filter(x => x.l.ms < 0).length }), 'icon_eclass_256.svg') + `<div class="wrap tab-clear"><section class="sec">${c.html}</section>
       <section class="sec">${secH(c.sel === kdate(new Date()) ? tx('cal.dueToday') : tx('cal.dueOn', { date: shortDate(c.sel) }), dayList.length)}${dayList.length ? `<div class="glass rows">${dayList.map(dlRow).join('')}</div>` : `<div class="glass caught"><span class="em">☕</span><div><b>${esc(tx('cal.nothingDueDay'))}</b><p>${esc(tx('cal.nothingDueDayHint'))}</p></div></div>`}</section>
       <section class="sec">${secH(tx('cal.allUpcoming'), open.length)}${open.length ? `<div class="glass rows">${open.map(dlRow).join('')}</div>` : `<div class="glass caught" data-confetti="1"><span class="em">🎉</span><div><b>${esc(tx('cal.caughtUp'))}</b><p>${esc(tx('cal.caughtUpHint'))}</p></div></div>`}</section></div>`;
   },
@@ -888,7 +888,7 @@ const SUBS = {
     d.dl.forEach(x => ev.push({ date: kdate(x.l.d), color: d.C.color(x.course), it: x, kind: 'due' }));
     notices().filter(n => /학사|academic|calendar|수강|시험|exam|등록|휴강|holiday/i.test(n.title + ' ' + (n.label || ''))).forEach(n => { const dt = L.parseDate(n.date); if (dt) ev.push({ date: kdate(dt), color: '#4C8DFF', it: n }); });
     const c = calendar(ev);
-    return subHero(tx('more.calendar'), tx('cal.sub'), 'icon_news_256.svg') + `<div class="wrap"><section class="sec">${c.html}</section><section class="sec">${secH(c.sel === kdate(new Date()) ? tx('common.today') : shortDate(c.sel), c.list.length)}${c.list.length ? `<div class="glass rows">${c.list.map((e, i) => e.kind === 'due' ? dlRow(e.it, i) : noteRow(e.it, i)).join('')}</div>` : `<div class="glass caught"><span class="em">📅</span><div><b>${esc(tx('cal.noEvents'))}</b><p>${esc(tx('cal.noEventsHint'))}</p></div></div>`}</section></div>`;
+    return subHero(tx('more.calendar'), tx('cal.sub'), 'icon_news_256.svg') + `<div class="wrap tab-clear"><section class="sec">${c.html}</section><section class="sec">${secH(c.sel === kdate(new Date()) ? tx('common.today') : shortDate(c.sel), c.list.length)}${c.list.length ? `<div class="glass rows">${c.list.map((e, i) => e.kind === 'due' ? dlRow(e.it, i) : noteRow(e.it, i)).join('')}</div>` : `<div class="glass caught"><span class="em">📅</span><div><b>${esc(tx('cal.noEvents'))}</b><p>${esc(tx('cal.noEventsHint'))}</p></div></div>`}</section></div>`;
   },
   attendance() {
     const P = D().perf; const rows = P.rows.filter(r => r.attPct != null || r.att.length);
@@ -903,7 +903,7 @@ const SUBS = {
     const st = (S.data && S.data.state) || { alerts: {} };
     const sw = (on, attr) => `<span class="sw ${on ? 'on' : ''}" ${attr} role="switch" aria-checked="${on}"></span>`;
     const uni = (S.me && S.me.university) || {};
-    return subHero(tx('settings.title'), tx('settings.notifications'), 'icon_settings_256.svg') + `<div class="wrap">
+    return subHero(tx('settings.title'), tx('settings.notifications'), 'icon_settings_256.svg') + `<div class="wrap tab-clear">
       <section class="sec"><div class="glass lang-card"><div class="t" style="font:700 15px/20px var(--font-sans)">${esc(tx('settings.language'))}</div><p class="s" style="margin:0 0 8px;color:var(--color-text-2);font:500 13px/18px var(--font-sans)">${esc(tx('settings.languageHint'))}</p>${langSwitchHtml()}</div></section>
       <section class="sec"><div class="glass rows"><button class="row" data-act="changeuni"><div class="ic">${ico('cap', 20)}</div><div class="bd"><div class="t">${esc(tx('settings.university'))}</div><div class="s">${esc(uni.nameEn || tx('picker.change'))}${uni.nameKo ? ' · ' + esc(uni.nameKo) : ''}</div></div><span class="chev">${ICO.chev}</span></button></div></section>
       <section class="sec"><div class="glass rows">
@@ -915,14 +915,14 @@ const SUBS = {
       <section class="sec">${secH(tx('settings.accountSection'), null)}<div class="glass rows"><button class="row" data-act="signout"><div class="ic so">${I.user}</div><div class="bd"><div class="t" style="color:var(--red)">${esc(tx('account.signOut'))}</div><div class="s">${esc(sessInfo())}</div></div></button></div></section></div>`;
   },
   about() {
-    return subHero(tx('more.about'), tx('app.name'), '/promo/avatar_640.png') + `<div class="wrap"><section class="sec" style="display:flex;justify-content:center;padding-top:8px">${brandMark()}${illo('graduation_cap', 96)}</section><section class="sec"><div class="glass pad" style="color:var(--tx2)">${esc(tx('about.body'))}</div></section><section class="sec"><div class="glass pad" style="color:var(--tx3);font-size:12px;line-height:18px">${esc(unofficial())}<br>${esc(tx('about.builtBy', { handle: botHandle() }))}</div></section></div>`;
+    return subHero(tx('more.about'), tx('app.name'), '/promo/avatar_640.png') + `<div class="wrap tab-clear"><section class="sec" style="display:flex;justify-content:center;padding-top:8px">${brandMark()}${illo('graduation_cap', 96)}</section><section class="sec"><div class="glass pad" style="color:var(--tx2)">${esc(tx('about.body'))}</div></section><section class="sec"><div class="glass pad" style="color:var(--tx3);font-size:12px;line-height:18px">${esc(unofficial())}<br>${esc(tx('about.builtBy', { handle: botHandle() }))}</div></section></div>`;
   },
   account() {
     if (!S.acct && !S.aLoading) { S.aLoading = 1; loadAccount().then(() => { S.aLoading = 0; render(); }); }
     const a = S.acct || {}; const ec = a.eclass || {};
     const row = (act, icon, t, s, right = '') => `<button class="row" data-act="${act}"><div class="ic">${icon}</div><div class="bd"><div class="t">${t}</div><div class="s">${s}</div></div>${right}</button>`;
     const until = ec.until ? new Date(ec.until).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }) : '';
-    return subHero(tx('account.title'), tx('account.yourControls'), 'icon_settings_256.svg') + (S.acctErr ? `<div class="banner danger in"><div class="bt2"><b>${esc(tx('home.refreshFailed'))}</b><span>${esc(S.acctErr)}</span></div><button class="btn btn-primary banner-cta" data-act="retryaccount">${esc(tx('common.retry'))}</button></div>` : '') + `<div class="wrap acct">
+    return subHero(tx('account.title'), tx('account.yourControls'), 'icon_settings_256.svg') + (S.acctErr ? `<div class="banner danger in"><div class="bt2"><b>${esc(tx('home.refreshFailed'))}</b><span>${esc(S.acctErr)}</span></div><button class="btn btn-primary banner-cta" data-act="retryaccount">${esc(tx('common.retry'))}</button></div>` : '') + `<div class="wrap acct tab-clear">
       <section class="sec"><div class="glass pad in">
         <div class="kv"><span>${esc(tx('account.name'))}</span><b>${esc(a.name || studentName('—'))}</b></div>
         <div class="kv"><span>${esc(tx('account.studentId'))}</span><b>${esc(a.studentId || tx('account.notSignedIn'))}</b></div>
@@ -959,6 +959,90 @@ function inviteHomeCard() {
     <button class="btn-chip" data-act="inviteshare" aria-label="${esc(tx('invite.shareTelegram'))}">${esc(tx('home.inviteShare'))}</button>
     <button class="im-more" data-sub="invite" aria-label="${esc(tx('invite.title'))}">${ICO.chev}</button>
   </div>`;
+}
+function whatsNewStrip() {
+  const cards = [
+    ['lock', tx('home.whatsLockTitle'), tx('home.whatsLockBody')],
+    ['read', tx('home.whatsReadTitle'), tx('home.whatsReadBody')],
+  ];
+  const slide = (k, title, body, clone) => `<article class="wn-card ${k}"${clone ? ' aria-hidden="true"' : ''}><h3>${esc(title)}</h3><p>${esc(body)}</p></article>`;
+  const dots = cards.map((_, i) => `<button type="button" data-wn-i="${i}" aria-label="${esc(tx('home.whatsDot', { n: i + 1 }))}"><i></i></button>`).join('');
+  return `<section class="wn" data-wn aria-roledescription="carousel" aria-label="${esc(tx('home.whatsLabel'))}"><div class="wn-track">${cards.map(([k, t, b]) => slide(k, t, b, false)).join('')}${slide(cards[0][0], cards[0][1], cards[0][2], true)}</div><div class="wn-dots">${dots}</div></section>`;
+}
+function bindWhatsNew() {
+  clearInterval(bindWhatsNew.t); clearTimeout(bindWhatsNew.snap);
+  if (bindWhatsNew.rz) removeEventListener('resize', bindWhatsNew.rz);
+  bindWhatsNew.t = 0; bindWhatsNew.snap = 0; bindWhatsNew.rz = null;
+  const root = document.querySelector('[data-wn]');
+  if (!root || !L.whatsNewStep) return;
+  const track = root.querySelector('.wn-track');
+  const count = Math.max(1, track.children.length - 1);
+  const reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  let index = Math.max(0, Math.min(count - 1, S.wnIndex || 0));
+  let interacting = false, x0 = null;
+  const cur = () => ((index % count) + count) % count;
+  const step = () => Math.max(1, root.clientWidth - 12);
+  const paint = (animate) => {
+    const pos = index >= count ? count : cur();
+    S.wnIndex = pos % count;
+    track.style.transition = animate && !reduce ? 'transform 280ms var(--ease-out)' : 'none';
+    track.style.transform = 'translate3d(' + (-pos * step()) + 'px,0,0)';
+    const shown = pos % count;
+    track.querySelectorAll('.wn-card').forEach((el, i) => { if (i < count && i === shown) el.removeAttribute('aria-hidden'); else el.setAttribute('aria-hidden', 'true'); });
+    root.querySelectorAll('[data-wn-i]').forEach(b => {
+      const on = +b.dataset.wnI === shown;
+      b.classList.toggle('on', on);
+      if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
+    });
+  };
+  const goIndex = (i) => {
+    clearTimeout(bindWhatsNew.snap);
+    const frame = L.whatsNewStep({ index: cur(), count, reduce, interacting }, { type: 'go', index: i });
+    index = frame.index; interacting = frame.interacting; paint(true);
+  };
+  const advance = (dir) => {
+    clearTimeout(bindWhatsNew.snap);
+    const at = cur();
+    if (reduce) { index = (at + dir + count) % count; paint(false); return; }
+    if (dir > 0 && at === count - 1) {
+      index = count; paint(true);
+      bindWhatsNew.snap = setTimeout(() => { index = 0; paint(false); }, 280);
+      return;
+    }
+    if (dir < 0 && at === 0) {
+      index = count; paint(false);
+      requestAnimationFrame(() => requestAnimationFrame(() => { index = count - 1; paint(true); }));
+      return;
+    }
+    index = at + dir; paint(true);
+  };
+  root.addEventListener('pointerdown', e => {
+    const frame = L.whatsNewStep({ index, count, reduce, interacting }, 'down');
+    interacting = frame.interacting; x0 = e.clientX;
+    if (root.setPointerCapture) { try { root.setPointerCapture(e.pointerId); } catch { } }
+  });
+  const release = e => {
+    if (!interacting && x0 == null) return;
+    const frame = L.whatsNewStep({ index, count, reduce, interacting }, 'up');
+    interacting = frame.interacting;
+    const dx = x0 == null || !e || e.clientX == null ? 0 : e.clientX - x0;
+    x0 = null;
+    if (dx <= -36) advance(1); else if (dx >= 36) advance(-1);
+  };
+  root.addEventListener('pointerup', release);
+  root.addEventListener('pointercancel', release);
+  root.querySelectorAll('[data-wn-i]').forEach(b => b.addEventListener('click', () => goIndex(+b.dataset.wnI)));
+  paint(false);
+  bindWhatsNew.rz = () => { if (document.querySelector('[data-wn]') === root) paint(false); };
+  addEventListener('resize', bindWhatsNew.rz);
+  if (L.whatsNewStep({ index, count, reduce, interacting: false }, 'tick').auto) {
+    bindWhatsNew.t = setInterval(() => {
+      if (index >= count) return;
+      const frame = L.whatsNewStep({ index: cur(), count, reduce, interacting }, 'tick');
+      if (!frame.auto || frame.index === cur()) return;
+      advance(1);
+    }, 8000);
+  }
 }
 function inviteMoreCard() {
   const v = invData(); const n = (v && v.joined) || 0;
@@ -1167,9 +1251,12 @@ SUBS_EXTRA = {
       const mailLbl = c.email || (c.office ? '' : tx('contacts.emailNotFound'));
       const sub = [c.role || c.course].filter(Boolean).join(' · ');
       const edit = c.office ? '' : `<button class="mailbtn" data-cedit="${esc(c.id)}" aria-label="${esc(tx('contacts.editAria', { name: c.name }))}">${I.gear}</button>`;
-      return `<div class="row in" style="animation-delay:${i * 30}ms">${avatar(c.name, c.office ? '#4C8DFF' : d.C.color(c.course))}<div class="bd"><div class="t">${esc(c.name)}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ''}<div class="s">${esc(mailLbl)}</div></div>${c.manual ? `<button class="mailbtn" data-cdel="${esc(c.id)}" aria-label="${esc(tx('contacts.deleteAria'))}">✕</button>` : ''}${edit}<button class="act" data-cct="${esc(c.id)}">${I.mail}${esc(tx('contacts.email'))}</button></div>`;
+      const missing = !c.email && !c.office;
+      const mailLine = c.email ? `<div class="s">${esc(c.email)}</div>` : (missing ? `<div class="s mail-missing">${esc(mailLbl)}</div>` : '');
+      const del = c.manual ? `<button class="mailbtn" data-cdel="${esc(c.id)}" aria-label="${esc(tx('contacts.deleteAria'))}">✕</button>` : '';
+      return `<div class="row crow in" style="animation-delay:${i * 30}ms">${avatar(c.name, c.office ? '#4C8DFF' : d.C.color(c.course))}<div class="bd"><div class="crow-h"><div class="crow-id"><div class="t">${esc(c.name)}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ''}</div><div class="crow-acts">${del}${edit}<button class="act" data-cct="${esc(c.id)}">${I.mail}<span>${esc(tx('contacts.email'))}</span></button></div></div>${mailLine}</div></div>`;
     };
-    return subHero(tx('contacts.title'), tx('contacts.sub'), 'icon_portal_256.svg') + (S.contactsErr ? `<div class="banner danger in"><div class="bt2"><b>${esc(tx('home.refreshFailed'))}</b><span>${esc(S.contactsErr)}</span></div><button class="btn btn-primary banner-cta" data-act="retrycontacts">${esc(tx('common.retry'))}</button></div>` : '') + `<div class="wrap"><section class="sec"><button class="btn full" data-act="addcontact">+ ${esc(tx('contacts.add'))}</button></section>
+    return subHero(tx('contacts.title'), tx('contacts.sub'), 'icon_portal_256.svg') + (S.contactsErr ? `<div class="banner danger in"><div class="bt2"><b>${esc(tx('home.refreshFailed'))}</b><span>${esc(S.contactsErr)}</span></div><button class="btn btn-primary banner-cta" data-act="retrycontacts">${esc(tx('common.retry'))}</button></div>` : '') + `<div class="wrap tab-clear"><section class="sec"><button class="btn full" data-act="addcontact">+ ${esc(tx('contacts.add'))}</button></section>
       <section class="sec">${secH(tx('contacts.professors'), profs.length)}${profs.length ? `<div class="glass rows">${profs.map(row).join('')}</div>` : `<div class="glass caught"><span class="em">👩‍🏫</span><div><b>${esc(tx('contacts.noProfessors'))}</b><p>${esc(tx('contacts.noProfessorsHint'))}</p></div></div>`}</section>
       <section class="sec">${secH(tx('contacts.offices'), OFFICES.length)}<div class="glass rows">${OFFICES.map(officeTx).map(row).join('')}</div><p class="muted" style="font-size:12px;margin:8px 4px 0">${esc(tx('contacts.officesHint'))}</p></section>
       <section class="sec"><button class="btn ghost full" data-cct="__blank" onclick="">${esc(tx('contacts.writeNew'))}</button></section></div>`;
@@ -1219,7 +1306,7 @@ Object.assign(SUBS_EXTRA, {
     const nextTxt = v.next ? tx('invite.moreToBadge', { n: v.next.left, badge: badgeName(v.next.id, v.next.label) }) : tx('invite.allUnlocked');
     const progress = v.next ? Math.round(100 * (n - (v.earned && v.earned.length ? v.earned[v.earned.length - 1].at : 0)) / Math.max(1, v.next.at - (v.earned && v.earned.length ? v.earned[v.earned.length - 1].at : 0))) : 100;
     const inviteErr = S.inviteErr ? `<div class="banner danger in"><div class="bt2"><b>${esc(tx('home.refreshFailed'))}</b><span>${esc(S.inviteErr)}</span></div><button class="btn btn-primary banner-cta" data-act="retryinvite">${esc(tx('common.retry'))}</button></div>` : '';
-    return head + inviteErr + `<div class="stack">
+    return head + inviteErr + `<div class="stack tab-clear">
       <section class="invite-hero-card">
         <span class="blob b1"></span><span class="blob b2"></span>
         <div class="ih-kicker">${esc(tx('invite.heroKicker'))}</div>
@@ -1267,7 +1354,7 @@ Object.assign(SUBS_EXTRA, {
     const filt = seg('asg', [['todo', `${esc(tx('asg.toDo'))} <em>${n.todo}</em>`], ['sub', `${esc(tx('asg.submitted'))} <em>${n.sub}</em>`], ['over', `${esc(tx('common.overdue'))} <em>${n.over}</em>`], ['all', `${esc(tx('common.all'))} <em>${n.all}</em>`]], 'g4');
     const tools = `<div class="toolbar2">${cName ? `<button class="mini on" data-asgc="">${esc(shortCourse(cName))} ✕</button>` : `<span class="muted sm">${esc(tx('asg.allCourses'))}</span>`}<button class="act ghosty" data-act="asgsort" aria-label="${esc(tx('asg.sortAria'))}">${I.clock}${esc(S.asgDesc ? tx('asg.dueLatest') : tx('asg.dueSoonest'))}</button></div>`;
     const empty = { todo: ['🎉', tx('asg.emptyTodoTitle'), tx('asg.emptyTodoHint')], sub: ['📭', tx('asg.emptySubTitle'), tx('asg.emptySubHint')], over: ['✨', tx('asg.emptyOverTitle'), tx('asg.emptyOverHint')], all: ['📚', tx('asg.emptyAllTitle'), tx('asg.emptyAllHint')] }[f];
-    return h + `<div class="wrap"><section class="sec">${A0.length ? summary : ''}</section><section class="sec">${filt}${tools}</section><section class="sec" style="margin-top:12px">${list.length ? `<div class="glass rows">${list.map(asgRow).join('')}</div>` : `<div class="glass caught" ${f === 'todo' && n.all ? 'data-confetti="1"' : ''}><span class="em">${empty[0]}</span><div><b>${esc(empty[1])}</b><p>${esc(empty[2])}</p></div></div>`}</section></div>`;
+    return h + `<div class="wrap tab-clear"><section class="sec">${A0.length ? summary : ''}</section><section class="sec">${filt}${tools}</section><section class="sec" style="margin-top:12px">${list.length ? `<div class="glass rows">${list.map(asgRow).join('')}</div>` : `<div class="glass caught" ${f === 'todo' && n.all ? 'data-confetti="1"' : ''}><span class="em">${empty[0]}</span><div><b>${esc(empty[1])}</b><p>${esc(empty[2])}</p></div></div>`}</section></div>`;
   },
   assignment() {
     const a = findAsg(S.asgId); if (!a) return backHero(tx('asg.oneTitle'), tx('asg.notFound'), 'icon_eclass_256.svg', 'assignments', tx('asg.title')) + `<div class="wrap sec">${emptyBox(tx('asg.notFoundTitle'), tx('asg.notFoundHint'))}</div>`;
@@ -1433,9 +1520,21 @@ function render() {
     if (focus != null) { const q = $('#q'); if (q) { q.focus(); q.setSelectionRange(focus, focus); } }
     if (S.data && view.querySelector('[data-confetti]')) setTimeout(confetti, 350);
     updateBack();
+    bindWhatsNew();
   } catch (e) { try { console.error(e); } catch {} }
 }
-function go(v, sub = null) { if (S.view === v && S.sub === sub) return; hap('sel'); S.view = v; S.sub = sub; S.q = ''; render(); scrollTo({ top: 0, behavior: 'smooth' }); }
+function pageScroller() {
+  const app = $('#app'), nav = $('#nav');
+  if (!app || !nav || nav.style.display === 'none') return null;
+  const oy = getComputedStyle(app).overflowY;
+  return (oy === 'auto' || oy === 'scroll') ? app : null;
+}
+function scrollPageTop(behavior) {
+  const el = pageScroller();
+  if (el) el.scrollTo({ top: 0, behavior: behavior || 'auto' });
+  else scrollTo({ top: 0, behavior: behavior || 'auto' });
+}
+function go(v, sub = null) { if (S.view === v && S.sub === sub) return; hap('sel'); S.view = v; S.sub = sub; S.q = ''; render(); scrollPageTop('smooth'); }
 
 // ---------- data ----------
 // e-class loads in small server steps (free plan request limits): keep calling continue until done
@@ -1766,6 +1865,16 @@ async function signOut() { hap('medium'); try { await api('/api/logout', {}); } 
 
 // ---- e-class one-time connect ----
 const expiryClock = ms => `${Math.floor(ms / 6e4)}:${String(Math.floor(ms % 6e4 / 1e3)).padStart(2, '0')}`;
+function paintRequestRing(el, ms) {
+  if (!el || !L.requestRingShown) return;
+  const shown = L.requestRingShown(ms, 590e3);
+  const gap = Math.round((100 - shown) * 10) / 10;
+  el.setAttribute('pathLength', '100');
+  el.setAttribute('stroke-dasharray', shown + ' ' + gap);
+  el.setAttribute('stroke-dashoffset', '0');
+  el.style.strokeDasharray = '';
+  el.style.strokeDashoffset = '';
+}
 const expiryLabel = iso => { const ms = Date.parse(iso || '') - Date.now(); if (isNaN(ms) || ms <= 0) return tx('connect.expired'); return tx('connect.requestExpires', { time: expiryClock(ms) }); };
 function showConnect() {
   const st = Q.get('cstep') || 'start';
@@ -1787,7 +1896,7 @@ function connectRender() {
     <p class="note" style="text-align:center;margin-top:12px">${esc(tx('connect.skipLater'))}</p>`;
   else if (C.step === 'otp') body = `<div class="cx-top"><div class="lg-mark"><span>🔐</span></div><h1>${esc(tx('connect.enterCode'))}</h1><p>${esc(tx('connect.otpHint'))}</p></div>
     ${dots}
-    <div class="cx-otp"><div class="cx-expire"><div class="cring" aria-hidden="true"><svg viewBox="0 0 64 64"><circle class="tr" cx="32" cy="32" r="28"/><circle class="pr" data-cring cx="32" cy="32" r="28"/></svg></div><div class="cx-expire-tx"><b data-cexp="${esc(C.otpExpiresAt || '')}" data-ctext>${esc(expiryLabel(C.otpExpiresAt))}</b><span>${esc(tx('connect.afterExpiry'))}</span></div></div>
+    <div class="cx-otp"><div class="cx-expire"><div class="cring" aria-hidden="true"><svg viewBox="0 0 64 64"><circle class="tr" cx="32" cy="32" r="26"/><circle class="pr" data-cring cx="32" cy="32" r="26" pathLength="100"/></svg></div><div class="cx-expire-tx"><b data-cexp="${esc(C.otpExpiresAt || '')}" data-ctext>${esc(expiryLabel(C.otpExpiresAt))}</b><span>${esc(tx('connect.afterExpiry'))}</span></div></div>
       <div class="otpwrap">${[0, 1, 2, 3, 4, 5].map(i => `<input class="otpbox" data-otpi="${i}" inputmode="numeric" autocomplete="${i === 0 ? 'one-time-code' : 'off'}" maxlength="1" aria-label="${esc(tx('connect.digit', { n: i + 1 }))}">`).join('')}</div></div>
     ${C.msg ? `<div class="cx-msg ok">${esc(C.msg)}</div>` : ''}${C.error ? `<div class="cx-msg bad">${esc(C.error)}</div>` : ''}
     <button class="btn full" data-act="connectotp" ${C.busy ? 'disabled' : ''}>${C.busy ? '<span class="spin2"></span>' + esc(tx('connect.checking')) : esc(tx('connect.verify'))}</button>
@@ -1807,9 +1916,8 @@ function startConnectTimer() {
   clearInterval(startConnectTimer.h);
   const tick = () => {
     const el = document.querySelector('[data-cexp]'); if (!el) return;
-    const ms = Date.parse(el.dataset.cexp || '') - Date.now(), total = 590e3;
-    const c = document.querySelector('[data-cring]');
-    if (c) { const circ = 2 * Math.PI * 28; c.style.strokeDasharray = circ; c.style.strokeDashoffset = circ * (1 - Math.max(0, Math.min(1, ms / total))); }
+    const ms = Date.parse(el.dataset.cexp || '') - Date.now();
+    paintRequestRing(document.querySelector('[data-cring]'), ms);
     const t = document.querySelector('[data-ctext]'); if (t) t.textContent = ms <= 0 ? tx('connect.expired') : tx('connect.requestExpires', { time: expiryClock(ms) });
     if (ms <= 0) clearInterval(startConnectTimer.h);
   };
@@ -2192,7 +2300,8 @@ $('#sheetBg').onclick = closeSheet;
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#sheet').classList.contains('open')) { e.preventDefault(); closeSheet(); } });
 addEventListener('resize', moveNavPill);
 (() => { let y0 = null, d = 0; const p = $('#ptr');
-  addEventListener('touchstart', e => { y0 = scrollY <= 0 && !$('#sheet').classList.contains('open') ? e.touches[0].clientY : null; }, { passive: true });
+  const yTop = () => { const el = pageScroller(); return el ? el.scrollTop : scrollY; };
+  addEventListener('touchstart', e => { y0 = yTop() <= 0 && !$('#sheet').classList.contains('open') ? e.touches[0].clientY : null; }, { passive: true });
   addEventListener('touchmove', e => { if (y0 == null) return; d = Math.max(0, Math.min(90, e.touches[0].clientY - y0)); p.style.height = d * .7 + 'px'; }, { passive: true });
   addEventListener('touchend', () => { if (y0 != null && d > 70) { hap('medium'); load('force'); } p.style.height = 0; y0 = null; d = 0; });
 })();
