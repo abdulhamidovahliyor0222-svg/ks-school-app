@@ -54,6 +54,9 @@ function safeEq(a, b) {
   let r = 0; for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i); return r === 0;
 }
 function bearer(req, token) { const h = req.headers.get('authorization') || ''; return !!token && h.startsWith('Bearer ') && safeEq(h.slice(7), token); }
+// Operator-only routes use their own credential: PUSH_TOKEN is shared with the push automation, so it must never
+// grant bot reconfiguration or a lockout reset. With ADMIN_TOKEN unset these routes fail closed (403).
+const operatorDenied = (req, env) => !env.ADMIN_TOKEN ? json({ error: 'unauthorized' }, 403) : (bearer(req, env.ADMIN_TOKEN) ? null : json({ error: 'unauthorized' }, 401));
 
 // ---------- Telegram identity ----------
 export async function verifyInitData(initData, botToken, maxAgeSec = 86400, now = Date.now()) {
@@ -121,15 +124,26 @@ function randomSaltHex() { const b = new Uint8Array(16); crypto.getRandomValues(
 export async function hashApplockPin(env, uid, salt, pin) {
   return hex(await hmac(await sessionKey(env), 'applock:v1:' + uid + ':' + salt + ':' + String(pin)));
 }
+// A wrong PIN costs an attempt on every route that checks one. Counting only in unlock let a guessed PIN be
+// tried without limit through set/disable, which locks the app the same way.
+async function applockWrong(env, us, cur) {
+  const fails = (cur.fails || 0) + 1;
+  if (fails >= APPLOCK_MAX_FAILS) {
+    await us.delete('applock');
+    await us.put('auth:epoch', String(Date.now()));
+    return { status: 403, body: { ok: false, error: 'applock_locked', requireLogin: true } };
+  }
+  await us.put('applock', JSON.stringify({ ...cur, fails, lastFailAt: new Date().toISOString() }));
+  return { status: 401, body: { ok: false, error: 'wrong', remaining: APPLOCK_MAX_FAILS - fails } };
+}
 export async function handleApplockSet(env, us, uid, body = {}) {
   const pin = String(body.pin || '');
   if (!isValidApplockPin(pin)) return { status: 400, body: { ok: false, error: 'invalid' } };
   const cur = await us.get('applock', 'json');
   if (cur && cur.hash) {
     const current = String(body.current || body.old || '');
-    if (!isValidApplockPin(current) || !safeEq(cur.hash, await hashApplockPin(env, uid, cur.salt, current))) {
-      return { status: 401, body: { ok: false, error: 'wrong', remaining: Math.max(0, APPLOCK_MAX_FAILS - (cur.fails || 0)) } };
-    }
+    if (!isValidApplockPin(current)) return { status: 401, body: { ok: false, error: 'wrong', remaining: Math.max(0, APPLOCK_MAX_FAILS - (cur.fails || 0)) } }; // nothing was guessed
+    if (!safeEq(cur.hash, await hashApplockPin(env, uid, cur.salt, current))) return await applockWrong(env, us, cur);
   }
   const salt = randomSaltHex();
   const hash = await hashApplockPin(env, uid, salt, pin);
@@ -141,9 +155,8 @@ export async function handleApplockDisable(env, us, uid, body = {}) {
   const cur = await us.get('applock', 'json');
   if (!cur || !cur.hash) return { status: 200, body: { ok: true, enabled: false, bio: false, remaining: APPLOCK_MAX_FAILS } };
   const pin = String(body.pin || body.current || '');
-  if (!isValidApplockPin(pin) || !safeEq(cur.hash, await hashApplockPin(env, uid, cur.salt, pin))) {
-    return { status: 401, body: { ok: false, error: 'wrong', remaining: Math.max(0, APPLOCK_MAX_FAILS - (cur.fails || 0)) } };
-  }
+  if (!isValidApplockPin(pin)) return { status: 401, body: { ok: false, error: 'wrong', remaining: Math.max(0, APPLOCK_MAX_FAILS - (cur.fails || 0)) } }; // nothing was guessed
+  if (!safeEq(cur.hash, await hashApplockPin(env, uid, cur.salt, pin))) return await applockWrong(env, us, cur);
   await us.delete('applock');
   return { status: 200, body: { ok: true, enabled: false, bio: false, remaining: APPLOCK_MAX_FAILS } };
 }
@@ -152,14 +165,8 @@ export async function handleApplockUnlock(env, us, uid, body = {}) {
   if (!cur || !cur.hash) return { status: 200, body: { ok: true, enabled: false, bio: false, remaining: APPLOCK_MAX_FAILS } };
   const pin = String(body.pin || '');
   if (!isValidApplockPin(pin) || !safeEq(cur.hash, await hashApplockPin(env, uid, cur.salt, pin))) {
-    const fails = (cur.fails || 0) + 1;
-    if (fails >= APPLOCK_MAX_FAILS) {
-      await us.delete('applock');
-      await us.put('auth:epoch', String(Date.now()));
-      return { status: 403, body: { ok: false, error: 'applock_locked', requireLogin: true } };
-    }
-    await us.put('applock', JSON.stringify({ ...cur, fails, lastFailAt: new Date().toISOString() }));
-    return { status: 401, body: { ok: false, error: 'wrong', remaining: APPLOCK_MAX_FAILS - fails } };
+    if (!isValidApplockPin(pin)) return { status: 401, body: { ok: false, error: 'wrong', remaining: Math.max(0, APPLOCK_MAX_FAILS - (cur.fails || 0)) } };
+    return await applockWrong(env, us, cur);
   }
   const next = { ...cur, fails: 0 };
   if (typeof body.bio === 'boolean') next.bio = body.bio;
@@ -678,8 +685,10 @@ export async function handleLogin(req, env, uid, origin) {
     if (L.blocked) return json(blockedResp(L.guard), 429);
     if (L.rejected) return json({ ...blockedResp(L.guard), error: 'wrong', message: L.guard.hard ? HARD_MSG : REJECT_MSG, attemptsLeft: L.guard.hard ? 0 : Math.max(0, 5 - L.guard.fails) }, 401);
     // signed in: bind this student ID to this Telegram user only
+    // A student ID points at one Telegram account at a time. Move the binding only: the previous account's data is
+    // never erased by someone else's sign-in (its owner may still need it, and a shared ID must not ping-pong-wipe).
     const prevUid = await uidForSid(env, L.sid);
-    if (prevUid && String(prevUid) !== String(uid)) await wipeUser(env, prevUid);
+    if (prevUid && String(prevUid) !== String(uid)) await unbindSid(env, L.sid, prevUid);
     const prev = await us.get('cred', 'json');
     if (prev && prev.id && prev.id.toLowerCase() !== id.toLowerCase()) await clearPrivate(env, us, uid); // switching student accounts: never mix data
     await bindSid(env, uid, L.sid);
@@ -981,7 +990,7 @@ export default {
       if (p === '/admin/check' && req.method === 'POST') { if (!bearer(req, env.PUSH_TOKEN)) return json({ error: 'unauthorized' }, 401); return json(await checkBoards(env, origin)); }
       if (p === '/admin/migrate-owner' && req.method === 'POST') { if (!bearer(req, env.PUSH_TOKEN)) return json({ error: 'unauthorized' }, 401); return json(await migrateOwner(env)); }
       if (p === '/admin/reset-login' && req.method === 'POST') { // operator only: clears the 3-strike stop for one student ID
-        if (!bearer(req, env.PUSH_TOKEN)) return json({ error: 'unauthorized' }, 401);
+        const denied = operatorDenied(req, env); if (denied) return denied;
         const b = await req.json().catch(() => ({})); const id = String(b.sid || b.id || '').trim();
         if (!/^[A-Za-z0-9]{4,20}$/.test(id)) return json({ error: 'bad student id' }, 400);
         if (!secretsReady(env)) return json({ ok: false, error: 'not_configured' }, 503);
@@ -997,7 +1006,7 @@ export default {
         return json(await waitlistCounts(env));
       }
       if (p === '/admin/setup' && req.method === 'POST') {
-        if (!bearer(req, env.PUSH_TOKEN)) return json({ error: 'unauthorized' }, 401);
+        const denied = operatorDenied(req, env); if (denied) return denied;
         const appOrigin = env.APP_ORIGIN || origin;
         const menu = await tg(env, 'setChatMenuButton', { menu_button: { type: 'web_app', text: 'Open app 📲', web_app: { url: appOrigin + '/' } } });
         const cmds = await tg(env, 'setMyCommands', { commands: [{ command: 'start', description: 'Open the school app' }, { command: 'delete', description: 'Delete my account & data' }] });

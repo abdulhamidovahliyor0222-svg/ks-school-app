@@ -11,7 +11,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process
 const BOT = '321:SECTEST';
 const K1 = Buffer.from('a'.repeat(32)).toString('base64'), K2 = Buffer.from('b'.repeat(32)).toString('base64'), K3 = Buffer.from('c'.repeat(32)).toString('base64');
 const SECRETS = { SESSION_SECRET: 'session-secret-for-tests', SID_HASH_KEY: 'sid-hash-key-for-tests', PW_FP_KEY: 'pw-fp-key-for-tests', CRED_KEY: K1 };
-const mkEnv = (over = {}) => ({ DB: makeD1(), KV: makeKV(), BOT_TOKEN: BOT, ...SECRETS, PUSH_TOKEN: 'p'.repeat(40), PRIVATE_PUSH_TOKEN: 'q'.repeat(40), ASSETS: { fetch: () => new Response('asset') }, AI: { run: async () => ({ response: 'x' }) }, ...over });
+const mkEnv = (over = {}) => ({ DB: makeD1(), KV: makeKV(), BOT_TOKEN: BOT, ...SECRETS, PUSH_TOKEN: 'p'.repeat(40), PRIVATE_PUSH_TOKEN: 'q'.repeat(40), ADMIN_TOKEN: 'o'.repeat(40), ASSETS: { fetch: () => new Response('asset') }, AI: { run: async () => ({ response: 'x' }) }, ...over });
 
 // ---- mocks ----
 const mock = { tg: true, portal: 0, eclass: null };
@@ -70,13 +70,18 @@ console.log('\n# hard lockout');
   await consent(env, '5009');
   const r5 = await login(env, '5009', 'a202355551', 'Correct-Pass-9!');
   ok(r5.status === 429 && mock.portal === hits, 'the stop follows the student ID to another Telegram account');
-  const reset = await call(env, '/admin/reset-login', { m: 'POST', h: { authorization: 'Bearer ' + env.PUSH_TOKEN }, b: { sid: 'a202355551' } });
+  const reset = await call(env, '/admin/reset-login', { m: 'POST', h: { authorization: 'Bearer ' + env.ADMIN_TOKEN }, b: { sid: 'a202355551' } });
   ok(reset.status === 200 && reset.body.reset === true, 'owner reset endpoint clears the stop');
   const r6 = await login(env, UID, 'a202355551', 'Correct-Pass-9!');
   ok(r6.status === 200 && /^v1\./.test(r6.body.token), 'after the owner reset, sign-in works again');
   ok((await getGuard(env, 'x')).fails === 0, 'no stale guard rows for unknown ids');
   const bad = await call(env, '/admin/reset-login', { m: 'POST', b: { sid: '2023' } });
   ok(bad.status === 401, 'reset requires the operator token');
+  const pushTok = await call(env, '/admin/reset-login', { m: 'POST', h: { authorization: 'Bearer ' + env.PUSH_TOKEN }, b: { sid: 'a202355551' } });
+  ok(pushTok.status === 401, 'the push token cannot reset a lockout');
+  const noAdmin = mkEnv({ ADMIN_TOKEN: '' });
+  const closed = await call(noAdmin, '/admin/reset-login', { m: 'POST', h: { authorization: 'Bearer ' + noAdmin.PUSH_TOKEN }, b: { sid: 'a202355551' } });
+  ok(closed.status === 403, 'an unset admin token fails closed');
   await consent(env, '5010');
   const r7 = await login(env, '5010', 'a202355551', 'Correct-Pass-9!');
   ok(r7.status === 200, 'and a fresh student ID still signs in');
