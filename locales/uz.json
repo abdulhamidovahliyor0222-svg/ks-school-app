@@ -128,7 +128,18 @@
     "notifyBtn": "Tayyor boʻlsa xabar bering",
     "notified": "{school} roʻyxatidasiz.",
     "change": "Universitetni almashtirish",
-    "count": "{n, plural, one {# universitet} other {# universitet}}"
+    "count": "{n, plural, one {# universitet} other {# universitet}}",
+    "heroTitle": "Xush kelibsiz! Kyungsungda oʻqiysizmi?",
+    "heroSub": "Ilova hozircha Kyungsung University talabalari uchun ishlaydi. Boshlash uchun universitetingizni bosing.",
+    "continueCta": "Davom etish uchun bosing",
+    "otherLink": "Men boshqa universitetdaman",
+    "otherTitle": "Boshqa universitet",
+    "otherNote": "Hozircha faqat Kyungsung University qoʻllab-quvvatlanadi. Boshqa universitetlar hali qoʻllab-quvvatlanmaydi. Oʻzingiznikida «Kutish roʻyxatiga qoʻshilish» tugmasini bosing, ochilganda Telegramda xabar beramiz.",
+    "notSupported": "Hali qoʻllab-quvvatlanmaydi",
+    "joinWaitlist": "Kutish roʻyxatiga qoʻshilish",
+    "onWaitlist": "Kutish roʻyxatidasiz",
+    "backToKs": "Kyungsung Universityga qaytish",
+    "selected": "Tanlandi"
   },
   "consent": {
     "title": "Maʼlumotlaringiz — oʻz qoʻlingizda",
@@ -742,7 +753,15 @@
     "syncPortal": "Portalni sinxronlash",
     "checkBoards": "Eʼlonlarni tekshirish",
     "syncNow": "Hozir sinxronlash",
-    "notYet": "Hali yoʻq"
+    "notYet": "Hali yoʻq",
+    "progressTitle": "Maʼlumotlaringiz tayyorlanmoqda",
+    "progressStep": "{n}-qadam, jami {total}",
+    "stepLogin": "Tizimga kirish",
+    "stepLoginHint": "Oʻz hisobingiz bilan universitet portaliga kiryapmiz.",
+    "stepCourses": "Kurslar",
+    "stepCoursesHint": "Jadval, baholar va davomat Bosh sahifa va Jadval boʻlimida koʻrinadi.",
+    "stepEclass": "E-class",
+    "stepEclassHint": "Topshiriqlar va muddatlar «Yaqin muddatlar» boʻlimida chiqadi."
   },
   "month": {
     "janShort": "yan",

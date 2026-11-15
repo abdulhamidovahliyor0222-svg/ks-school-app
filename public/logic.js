@@ -265,7 +265,46 @@ function whatsNewStep(state, action) {
   return { index, interacting, count, auto: !reduce && !interacting };
 }
 
-const api = { PALETTE, DAYS, parseDate, dayKey, kstNow, toMin, norm, courses, timetable, nextClass, score, attVal, attCounts, submitted, performance, left, deadlines, courseName, friendlyPersonName, displayName, formatRoom, roomLine, creditCategory, catBucket, countsAsEarned, graduationRules, graduationPlan, requestRingShown, whatsNewStep };
+// ---- anonymous screen-view meter: buffers counts in memory, flushes one batched POST (no ids, no personal data) ----
+// send(counts) must return a promise; on failure the counts are put back (bounded) so nothing is double-sent or lost silently.
+function makeMeter(send, { flushMs = 60000, maxPending = 20, setT = g.setTimeout, clearT = g.clearTimeout } = {}) {
+  let pending = {}, last = null, timer = 0, busy = false;
+  const total = () => Object.values(pending).reduce((a, b) => a + b, 0);
+  async function flush() {
+    if (busy || !total()) return false;
+    const batch = pending; pending = {}; busy = true; if (timer) { clearT(timer); timer = 0; }
+    try { await send(batch); return true; }
+    catch { for (const k in batch) pending[k] = Math.min(50, (pending[k] || 0) + batch[k]); return false; }
+    finally { busy = false; }
+  }
+  function track(screen, { force = false } = {}) {
+    if (!screen) return;
+    if (!force && screen === last) return; // re-renders of the same screen are not new views
+    last = screen; pending[screen] = (pending[screen] || 0) + 1;
+    if (total() >= maxPending) flush(); else if (!timer) timer = setT(() => { timer = 0; flush(); }, flushMs);
+  }
+  return { track, flush, pending: () => ({ ...pending }), reset: () => { last = null; } };
+}
+
+// First-run picker model: one primary (ready) school; everything else stays behind "I'm at another school".
+function pickerModel(unis, q = '') {
+  const list = Array.isArray(unis) ? unis : [];
+  const primary = list.find(u => u.ready) || null;
+  const others = list.filter(u => !u.ready);
+  const n = String(q || '').trim().toLowerCase();
+  const found = !n ? others : others.filter(u => String(u.nameEn).toLowerCase().includes(n) || String(u.nameKo).includes(String(q).trim()) || String(u.id).toLowerCase().includes(n));
+  return { primary, others, found };
+}
+
+// Sync progress: map the server's privateSync.status to a 3-step view (logging in -> courses -> e-class).
+const SYNC_STEPS = ['login', 'courses', 'eclass'];
+function syncProgress(status) {
+  const at = { requested: 0, running: 1, eclass_loading: 2 }[status];
+  if (at == null) return null; // not in progress
+  return SYNC_STEPS.map((id, i) => ({ id, state: i < at ? 'done' : i === at ? 'active' : 'todo' }));
+}
+
+const api = { makeMeter, pickerModel, syncProgress, SYNC_STEPS, PALETTE, DAYS, parseDate, dayKey, kstNow, toMin, norm, courses, timetable, nextClass, score, attVal, attCounts, submitted, performance, left, deadlines, courseName, friendlyPersonName, displayName, formatRoom, roomLine, creditCategory, catBucket, countsAsEarned, graduationRules, graduationPlan, requestRingShown, whatsNewStep };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 g.KSL = api;

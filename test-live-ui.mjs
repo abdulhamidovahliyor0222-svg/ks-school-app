@@ -76,7 +76,7 @@ console.log('\n# what\'s new');
   const motion = app.slice(app.indexOf('function bindWhatsNew'), app.indexOf('function ladderHtml'));
   ok(/whatsLockTitle/.test(strip) && /whatsReadTitle/.test(strip) && /whatsInviteTitle/.test(strip), 'the three cards live in the one strip');
   ok(/data-act="inviteshare"/.test(strip) && /class="wn-card invite"/.test(strip), 'the invite card uses the same share action');
-  ok(/dueCard\}\$\{banners\(\)\}\$\{whatsNewStrip\(\)/.test(app), 'Due soon sits above the banner, then the one carousel');
+  ok(/\$\{dueCard\}<\/div>` \+ stats \+ `<div class="stack tab-clear home-stack">\$\{banners\(\)\}\$\{whatsNewStrip\(\)/.test(app), 'Due soon sits above the stats, then the banner, then the one carousel');
   ok(!/inviteHomeCard|inviteMoreCard|class="card invite-mini"|class="card invite-cta"/.test(app), 'Invite is not a Home row or a More card');
   const pause = KSL.whatsNewStep({ index: 0, count: 3, reduce: false, interacting: true }, 'tick');
   ok(pause.index === 0 && pause.auto === false, 'a touch pauses auto-advance');

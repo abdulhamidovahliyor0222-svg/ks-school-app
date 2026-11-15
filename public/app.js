@@ -472,7 +472,17 @@ const skel = (n, h = 64) => Array.from({ length: n }, () => `<div class="sk" sty
 function syncState() {
   const ps = (S.data && S.data.state.privateSync) || {};
   const m = { ok: ['', tx('sync.synced', { when: ago(ps.lastSynced) })], requested: ['busy warn', tx('sync.requested')], running: ['busy', tx('sync.syncing')], otp_needed: ['bad', tx('sync.codeNeeded')], eclass_loading: ['busy', tx('sync.loadingEclass')], otp_expired: ['warn', tx('sync.codeExpired')], error: ['bad', tx('sync.failed')], idle: ['warn', tx('sync.notSynced')], needs_password: ['warn', tx('sync.passwordNotSet')], login_blocked: ['bad', tx('sync.loginPaused')] };
-  return { ps, cls: (m[ps.status] || m.idle)[0], txt: (m[ps.status] || m.idle)[1] };
+  const steps = L.syncProgress(ps.status); const cur = steps ? steps.findIndex(x => x.state === 'active') : -1;
+  if (cur >= 0) m[ps.status] = ['busy', tx('sync.progressStep', { n: cur + 1, total: steps.length }) + ' · ' + tx(SYNC_STEP_KEYS[cur][0])];
+  return { ps, cls: (m[ps.status] || m.idle)[0], txt: (m[ps.status] || m.idle)[1], steps, cur };
+}
+const SYNC_STEP_KEYS = [['sync.stepLogin', 'sync.stepLoginHint'], ['sync.stepCourses', 'sync.stepCoursesHint'], ['sync.stepEclass', 'sync.stepEclassHint']];
+// Visible sync steps (logging in -> courses -> e-class), one short line each saying what the app will show. Doubles as onboarding.
+function syncProgressHtml(s = syncState()) {
+  if (!s.steps) { S.syncTracked = false; return ''; }
+  if (!S.syncTracked) { S.syncTracked = true; track('sync_progress', { force: true }); }
+  return `<div class="card tight sync-prog in" role="status" aria-live="polite"><div class="card-h"><span class="title">${esc(tx('sync.progressTitle'))}</span><span class="badge tint-brand">${esc(tx('sync.progressStep', { n: s.cur + 1, total: s.steps.length }))}</span></div>
+    <ol class="sp-steps">${s.steps.map((st, i) => `<li class="sp-step ${st.state}"${st.state === 'active' ? ' aria-current="step"' : ''}><i class="sp-dot" aria-hidden="true">${st.state === 'done' ? ico('check', 12) : ''}</i><div class="sp-tx"><b>${esc(tx(SYNC_STEP_KEYS[i][0]))}</b><span>${esc(tx(SYNC_STEP_KEYS[i][1]))}</span></div></li>`).join('')}</ol></div>`;
 }
 function hero({ kick, title, sub, art, extra = '', chip = true }) {
   const s = syncState();
@@ -724,7 +734,7 @@ const VIEWS = {
     const allN = nn.length ? nn : notices().slice(0, 3);
     const newCard = `<div class="card tight"><div class="card-h"><span class="title">${esc(tx('home.newForYou'))}</span>${nn.length ? `<span class="badge tint-brand">${esc(tx('home.nNew', { n: nn.length }))}</span>` : `<button class="link" data-go="updates">${esc(tx('home.seeAll'))}</button>`}</div>
       ${S.loading && !S.data && !S.err ? `<div class="wrap" style="padding:8px 16px 16px">${skel(2, 56)}</div>` : allN.length ? allN.map(it => `<button class="lrow" data-id="${esc(it.tab)}::${esc(it.id)}">${tileIcon('bell', 'tint-info')}<div class="main"><div class="t">${esc(it.title)}</div><div class="s">${esc([it.course || it.label || tabLabel(it.tab), isTranslated(it) ? tx('home.translated') : '', shortDate(it.date)].filter(Boolean).join(' · '))}</div></div><span class="chev">${ICO.chev}</span></button>`).join('') : `<div class="empty-card"><p>${esc(tx('home.noticesLand'))}</p></div>`}</div>`;
-    return hero + stats + `<div class="stack tab-clear home-stack">${dueCard}${banners()}${whatsNewStrip()}${newCard}<button class="btn ghost full" data-act="refreshdata" style="color:var(--color-brand-text)">${esc(tx('home.refresh'))}</button></div>`;
+    return hero + `<div class="stack home-top">${syncProgressHtml()}${dueCard}</div>` + stats + `<div class="stack tab-clear home-stack">${banners()}${whatsNewStrip()}${newCard}<button class="btn ghost full" data-act="refreshdata" style="color:var(--color-brand-text)">${esc(tx('home.refresh'))}</button></div>`;
   },
 
   timetable() {
@@ -1475,8 +1485,9 @@ function courseSheet(key) {
   <div class="sec-h" style="margin-top:20px"><h2>${esc(tx('sheet.assignments'))}</h2></div>${r.asg.length ? `<div class="glass rows">${r.asg.map(a => `<div class="row"><div class="bd"><div class="t">${esc(a.title)}</div><div class="s">${esc(a.due || '')}</div></div><span class="badge ${a.sub ? 'ok' : a.missing ? 'over' : 'warm'}">${esc(a.sub ? tx('asg.submitted') : a.missing ? tx('sheet.missing') : tx('sheet.open'))}</span></div>`).join('')}</div>` : `<p class="muted">${esc(tx('sheet.noAssignments'))}</p>`}`);
 }
 function syncSheet() {
-  const s = syncState(); const busy = ['requested', 'running'].includes(s.ps.status);
+  const s = syncState(); const busy = ['requested', 'running', 'eclass_loading'].includes(s.ps.status);
   openSheet(`<div class="sh-hero"><div class="k">${esc(tx('sync.portalEclass'))}</div><h3>${esc(s.txt)}</h3><p>${esc(tx('sync.lastSynced'))} ${esc(ago(s.ps.lastSynced))}${s.ps.message ? ' · ' + esc(s.ps.message) : ''}</p></div>
+  ${s.steps ? `<div style="margin-top:16px">${syncProgressHtml(s)}</div>` : ''}
   <button class="btn full" style="margin-top:20px" data-act="sync" ${busy ? 'disabled' : ''}>${esc(busy ? tx('sync.requested') : tx('sync.syncNow'))}</button>`);
 }
 
@@ -1507,7 +1518,7 @@ function render() {
   try {
     view.innerHTML = html;
     syncNavLabels();
-    if (key !== lastView) { view.style.animation = 'none'; void view.offsetWidth; view.style.animation = ''; lastView = key; }
+    if (key !== lastView) { track(S.sub || S.view); view.style.animation = 'none'; void view.offsetWidth; view.style.animation = ''; lastView = key; }
     document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === S.view));
     moveNavPill(); animateRings(view);
     const nb = $('#navBadge'); const n = S.data ? notices().filter(isNew).length : 0; nb.textContent = n > 99 ? '99+' : n; nb.classList.toggle('show', n > 0 && S.view !== 'updates');
@@ -1604,49 +1615,88 @@ function themeSwitchHtml() {
     `</div>`;
 }
 
+// ---- anonymous screen counter (no ids, no personal data): buffered, flushed as ONE batched POST ----
+const meter = L.makeMeter(counts => DEMO ? Promise.resolve() : fetch('/api/metric', { method: 'POST', keepalive: true, headers: { 'x-init-data': initData, 'content-type': 'application/json' }, body: JSON.stringify({ counts }) }).then(r => { if (!r.ok) throw new Error('metric ' + r.status); }));
+const track = (screen, o) => { try { if (initData || DEMO) meter.track(screen, o); } catch {} };
+addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') meter.flush(); });
+addEventListener('pagehide', () => meter.flush());
+const reducedMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+function pickerRowsHtml(list, waiting) {
+  if (!list.length) return `<div class="card empty-card">${illo('school', 72)}<p>${esc(tx('picker.empty'))}</p></div>`;
+  const by = {}; for (const u of list) (by[u.region] = by[u.region] || []).push(u);
+  return uniRegions().filter(r => by[r] && by[r].length).map(r => `<section class="uni-group"><h3>${esc(tx('region.' + r))}</h3>${by[r].map(u => {
+    const wait = waiting.has(u.id); const lbl = wait ? tx('picker.onWaitlist') : tx('picker.joinWaitlist');
+    return `<div class="uni-row" role="listitem"><span class="uni-ic">${ico('buildings', 22)}</span>
+      <div class="main"><div class="t">${esc(u.nameEn)}</div><div class="s">${esc(u.nameKo)} · ${esc(tx('picker.notSupported'))}</div>
+      <span class="uni-actions"><button type="button" class="notify${wait ? ' done' : ''}" data-notifyuni="${esc(u.id)}" ${wait ? 'aria-disabled="true"' : ''}>${ico(wait ? 'check' : 'bell', 16)}<span class="notify-lbl">${esc(lbl)}</span></button></span></div></div>`;
+  }).join('')}</section>`).join('');
+}
+
 function showPicker(note) {
   $('#nav').style.display = 'none'; clearInterval(lockTick.h); clearInterval(startConnectTimer.h); closeSheet();
   if (tg && tg.BackButton) tg.BackButton.hide();
-  S.picker = S.picker || { q: '' };
-  const q = (S.picker.q || '').trim().toLowerCase();
+  const P = S.picker = S.picker || { q: '', other: false };
+  const m = L.pickerModel(uniCatalog(), P.q);
+  if (!m.primary) P.other = true; // nothing supported in the catalog: only the honest list makes sense
   const waiting = new Set((S.me && S.me.waitlist) || []);
-  const list = uniCatalog().filter(u => !q || u.nameEn.toLowerCase().includes(q) || u.nameKo.includes(S.picker.q) || u.id.toLowerCase().includes(q));
-  const by = {};
-  for (const u of list) (by[u.region] = by[u.region] || []).push(u);
-  const groups = uniRegions().filter(r => by[r] && by[r].length).map(r => {
-    const rows = by[r].map(u => {
-      const ready = !!u.ready;
-      const wait = waiting.has(u.id);
-      const notifyLbl = wait ? tx('common.notified') : tx('common.notifyMeShort');
-      const action = ready
-        ? `<span class="uni-actions"><span class="badge-ready">${esc(tx('common.ready'))}</span>${ico('caret-right', 20)}</span>`
-        : `<span class="uni-actions"><span class="badge-soon">${esc(tx('common.comingSoon'))}</span><button type="button" class="notify${wait ? ' done' : ''}" data-notifyuni="${esc(u.id)}" aria-label="${esc(notifyLbl)}">${ico('bell', 16)}<span class="notify-lbl">${esc(notifyLbl)}</span></button></span>`;
-      const tag = ready ? 'button' : 'div';
-      const pick = ready ? `type="button" data-pickuni="${esc(u.id)}"` : 'role="listitem"';
-      return `<${tag} class="uni-row${ready ? ' ready' : ''}" ${pick}>
-        <span class="uni-ic">${ico(ready ? 'cap' : 'buildings', 22)}</span>
-        <div class="main"><div class="t">${esc(u.nameEn)}</div><div class="s">${esc(u.nameKo)} · ${esc(tx('region.' + u.region))}</div>${ready ? '' : action}</div>
-        ${ready ? action : ''}
-      </${tag}>`;
-    }).join('');
-    return `<section class="uni-group"><h3>${esc(tx('region.' + r))}</h3>${rows}</section>`;
-  }).join('');
-  view.innerHTML = `<div class="picker in">
-    <div class="picker-head">${brandMark()}${illo('school', 96)}
-      <h1>${esc(tx('picker.title'))}</h1>
-      <p>${esc(tx('picker.subtitle'))}</p>
-      ${langSwitchHtml()}
-    </div>
-    ${note ? `<div class="lg-note">${esc(note)}</div>` : ''}
-    <label class="picker-search">${ico('search', 20)}<input id="uniQ" type="search" value="${esc(S.picker.q || '')}" placeholder="${esc(tx('picker.search'))}" aria-label="${esc(tx('picker.search'))}"></label>
-    ${list.length ? groups : `<div class="card empty-card">${illo('school', 72)}<p>${esc(tx('picker.empty'))}</p></div>`}
-  </div>`;
-  const inp = document.getElementById('uniQ');
-  if (inp) { inp.addEventListener('input', e => { S.picker.q = e.target.value; clearTimeout(S.picker.t); S.picker.t = setTimeout(() => showPicker(note), 140); }); if (!Q.has('shot')) /* no autofocus in shots */ 0; }
+  if (!P.viewed) { P.viewed = true; track('picker_view'); }
+  const head = `<div class="picker-head">${brandMark()}${langSwitchHtml()}</div>${note ? `<div class="lg-note">${esc(note)}</div>` : ''}`;
+  if (!P.other) {
+    const pulse = !P.pulsed; P.pulsed = true;
+    view.innerHTML = `<div class="picker picker-first in">${head}
+      <div class="picker-hero-copy"><h1>${esc(tx('picker.heroTitle'))}</h1><p>${esc(tx('picker.heroSub'))}</p></div>
+      <button type="button" class="uni-hero${pulse ? ' pulse' : ''}" data-pickuni="${esc(m.primary.id)}" data-primary="1">
+        <span class="uni-hero-ic">${illo('school', 72)}</span>
+        <span class="uni-hero-main"><span class="uni-hero-name">${esc(m.primary.nameEn)}</span><span class="uni-hero-ko">${esc(m.primary.nameKo)} · ${esc(tx('region.' + m.primary.region))}</span></span>
+        <span class="uni-hero-go"><span class="uni-hero-cta">${esc(tx('picker.continueCta'))}</span>${ico('caret-right', 20)}</span>
+        <span class="uni-hero-check" aria-hidden="true">${I.check}</span>
+      </button>
+      <button type="button" class="link picker-other" data-act="pickother">${esc(tx('picker.otherLink'))}</button>
+    </div>`;
+  } else {
+    view.innerHTML = `<div class="picker in">${head}
+      <div class="picker-hero-copy"><h1>${esc(tx('picker.otherTitle'))}</h1><p class="picker-honest">${esc(tx('picker.otherNote'))}</p></div>
+      <label class="picker-search">${ico('search', 20)}<input id="uniQ" type="search" value="${esc(P.q || '')}" placeholder="${esc(tx('picker.search'))}" aria-label="${esc(tx('picker.search'))}"></label>
+      <div id="uniList" role="list">${pickerRowsHtml(m.found, waiting)}</div>
+      ${m.primary ? `<button type="button" class="link picker-other" data-act="pickback">${esc(tx('picker.backToKs'))}</button>` : ''}
+    </div>`;
+    const inp = document.getElementById('uniQ');
+    // Update only the list while typing: re-rendering the whole screen used to drop focus and close the keyboard after every key.
+    if (inp) inp.addEventListener('input', e => {
+      P.q = e.target.value; clearTimeout(P.t);
+      P.t = setTimeout(() => { const el = document.getElementById('uniList'); if (!el) return; if (P.q.trim() && !P.searched) { P.searched = true; track('picker_search', { force: true }); } el.innerHTML = pickerRowsHtml(L.pickerModel(uniCatalog(), P.q).found, new Set((S.me && S.me.waitlist) || [])); }, 140);
+    });
+  }
   scrollTo({ top: 0 });
+}
+function pickerOther(on) {
+  S.picker = S.picker || { q: '' }; S.picker.other = on; S.picker.token = (S.picker.token || 0) + 1; S.picker.q = ''; S.picker.picking = false;
+  hap('sel'); if (on) track('picker_other', { force: true });
+  showPicker();
+}
+// One tap on the school card: check + haptic, then slide into the next screen. Only transform/opacity, <300ms,
+// CSS animations are switched off by the global reduced-motion rule, and the timers collapse to 0 here. Nothing is ever disabled.
+async function pickPrimary(btn) {
+  const P = S.picker = S.picker || { q: '' }; if (P.picking) return; P.picking = true; const tok = P.token = (P.token || 0) + 1;
+  btn.classList.add('picked'); hap('ok');
+  const anim = reducedMotion() ? 0 : 220;
+  const started = Date.now();
+  const r = await chooseUniversity(btn.dataset.pickuni, { silent: true, beforeNext: async () => {
+    const wait = Math.max(0, anim - (Date.now() - started)); if (wait) await new Promise(x => setTimeout(x, wait));
+    if (P.token !== tok) return false; // user tapped "another school" meanwhile: do not yank them away
+    const root = document.querySelector('.picker'); if (root && anim) root.classList.add('leaving');
+    if (anim) await new Promise(x => setTimeout(x, 160));
+    if (P.token !== tok) return false;
+    view.classList.toggle('slide-in', !!anim); if (anim) setTimeout(() => view.classList.remove('slide-in'), 300);
+    return true;
+  } });
+  P.picking = false;
+  if (!r) { btn.classList.remove('picked'); const root = document.querySelector('.picker'); if (root) root.classList.remove('leaving'); }
 }
 
 function showConsent(note) {
+  track('consent');
   $('#nav').style.display = 'none'; clearInterval(lockTick.h); clearInterval(startConnectTimer.h); closeSheet();
   if (tg && tg.BackButton) tg.BackButton.hide();
   S.consent = { agree: false, age: false, version: (S.me && S.me.consentVersion) || CONSENT_V };
@@ -1673,22 +1723,27 @@ function showConsent(note) {
 }
 
 
-async function chooseUniversity(id) {
+async function chooseUniversity(id, o = {}) {
   try {
     const r = await api('/api/university', { id });
     if (r && r.ok) {
       S.me = S.me || {}; S.me.university = r.university;
-      hap('ok');
+      track('picker_pick', { force: true });
+      if (!o.silent) hap('ok');
+      if (o.beforeNext && (await o.beforeNext()) === false) return true;
+      S.picker = null;
       if (!S.me.consent) showConsent();
       else if (!Sess.t) showLogin();
       else { $('#nav').style.display = ''; render(); }
+      return true;
     } else if (r && (r.error === 'not_ready' || r.error === 'already_ready')) {
       await notifyUniversity(id);
     } else { toast(tx('errors.universityNotReady')); hap('error'); }
   } catch (e) {
-    if (e && e.body && e.body.error === 'not_ready') return notifyUniversity(id);
+    if (e && e.body && e.body.error === 'not_ready') { await notifyUniversity(id); return false; }
     toast((e.body && e.body.message) || tx('errors.universityNotReady')); hap('error');
   }
+  return false;
 }
 async function notifyUniversity(id) {
   try {
@@ -1696,7 +1751,7 @@ async function notifyUniversity(id) {
     if (r && r.ok) {
       S.me = S.me || {}; S.me.waitlist = Array.from(new Set([...(S.me.waitlist || []), id]));
       const school = ((uniCatalog().find(u => u.id === id) || {}).nameEn) || id;
-      hap('ok'); toast(tx('picker.notified', { school }));
+      hap('ok'); toast(tx('picker.notified', { school })); track('picker_waitlist', { force: true });
       if (document.querySelector('.picker')) showPicker();
     } else toast(tx('errors.universityNotReady'));
   } catch (e) { toast(tx('common.error')); hap('error'); }
@@ -1723,6 +1778,7 @@ async function acceptConsent() {
 
 // ---- sign-in ----
 function showLogin(why, msg) {
+  track('login');
   S.login = S.login || { keep: true };
   if (Q.get('lock')) S.login.lockUntil = Date.now() + (+Q.get('lock') || 900) * 1000;
   $('#nav').style.display = 'none'; closeSheet(); if (tg && tg.BackButton) tg.BackButton.hide();
@@ -1871,6 +1927,7 @@ function paintRequestRing(el, ms) {
 }
 const expiryLabel = iso => { const ms = Date.parse(iso || '') - Date.now(); if (isNaN(ms) || ms <= 0) return tx('connect.expired'); return tx('connect.requestExpires', { time: expiryClock(ms) }); };
 function showConnect() {
+  track('connect');
   const st = Q.get('cstep') || 'start';
   S.connect = { step: st, busy: false, msg: '', error: '', otpExpiresAt: st === 'otp' ? new Date(Date.now() + 590e3).toISOString() : null, left: null };
   connectRender();
@@ -2183,7 +2240,7 @@ document.addEventListener('click', async e => {
   }
   const langBtn = e.target.closest('[data-langapp]'); if (langBtn) { e.preventDefault(); chooseLang(langBtn.dataset.langapp); return; }
   const themePrefBtn = e.target.closest('[data-themepref]'); if (themePrefBtn) { e.preventDefault(); setThemePref(themePrefBtn.dataset.themepref); hap('sel'); render(); return; }
-  const pick = e.target.closest('[data-pickuni]'); if (pick) { e.preventDefault(); chooseUniversity(pick.dataset.pickuni); return; }
+  const pick = e.target.closest('[data-pickuni]'); if (pick) { e.preventDefault(); if (pick.dataset.primary) pickPrimary(pick); else chooseUniversity(pick.dataset.pickuni); return; }
   const ntf = e.target.closest('[data-notifyuni]'); if (ntf) { e.preventDefault(); notifyUniversity(ntf.dataset.notifyuni); return; }
   const t = e.target.closest('[data-asg],[data-asgc],[data-back],[data-sfdel],[data-mail],[data-cct],[data-tpl],[data-lang],[data-mailact],[data-cdel],[data-cedit],[data-v],[data-go],[data-act],[data-alert],[data-id],[data-open],[data-cls],[data-course],[data-sub],[data-day],[data-cal],[data-calm],[data-sort]'); if (!t) return;
   if (t.closest('#nav')) { go(t.dataset.v); return; }
@@ -2250,7 +2307,9 @@ document.addEventListener('click', async e => {
   if (t.dataset.open) { hap('medium'); tg && tg.openLink ? tg.openLink(t.dataset.open) : open(t.dataset.open, '_blank', 'noopener'); return; }
   if (t.dataset.alert) { const k = t.dataset.alert; const v = !(S.data.state.alerts[k] !== false); S.data.state.alerts[k] = v; render(); hap('light'); try { S.data.state = (await api('/api/state', { alerts: { [k]: v } })).state; } catch { toast(tx('contacts.saveFailed')); S.data.state.alerts[k] = !v; render(); } return; }
   const a = t.dataset.act;
-  if (a === 'changeuni') { showPicker(); return; }
+  if (a === 'changeuni') { S.picker = null; showPicker(); return; }
+  if (a === 'pickother') { pickerOther(true); return; }
+  if (a === 'pickback') { pickerOther(false); return; }
   if (a === 'consentagree') { acceptConsent(); return; }
   if (a === 'consentnotice') { openSheet(privacyHtml()); return; }
   if (a === 'keeptoggle') { S.login.keep = !(S.login.keep !== false); t.setAttribute('aria-checked', S.login.keep); const sw = t.querySelector('.sw'); if (sw) sw.classList.toggle('on', S.login.keep); const sm = t.querySelector('.lks small'); if (sm) sm.textContent = S.login.keep ? tx('login.stayOn') : tx('login.stayOff'); hap('sel'); return; }

@@ -128,7 +128,18 @@
     "notifyBtn": "Notify me when ready",
     "notified": "You’re on the list for {school}.",
     "change": "Change university",
-    "count": "{n, plural, one {# university} other {# universities}}"
+    "count": "{n, plural, one {# university} other {# universities}}",
+    "heroTitle": "Welcome! Are you at Kyungsung?",
+    "heroSub": "This app works for Kyungsung University students right now. Tap your school to start.",
+    "continueCta": "Tap to continue",
+    "otherLink": "I’m at another school",
+    "otherTitle": "Another school",
+    "otherNote": "Only Kyungsung University is supported right now. Other schools are not supported yet. Tap “Join waitlist” on yours and we’ll message you in Telegram when it opens.",
+    "notSupported": "Not supported yet",
+    "joinWaitlist": "Join waitlist",
+    "onWaitlist": "On the waitlist",
+    "backToKs": "Back to Kyungsung University",
+    "selected": "Selected"
   },
   "consent": {
     "title": "Your data, your call",
@@ -742,7 +753,15 @@
     "syncPortal": "Sync portal",
     "checkBoards": "Check boards",
     "syncNow": "Sync now",
-    "notYet": "Not yet"
+    "notYet": "Not yet",
+    "progressTitle": "Setting up your data",
+    "progressStep": "Step {n} of {total}",
+    "stepLogin": "Logging in",
+    "stepLoginHint": "Signing in to the school portal with your own account.",
+    "stepCourses": "Courses",
+    "stepCoursesHint": "Your timetable, grades and attendance will appear on Home and Timetable.",
+    "stepEclass": "E-class",
+    "stepEclassHint": "Assignments and deadlines will show up under Due soon."
   },
   "month": {
     "janShort": "Jan",
