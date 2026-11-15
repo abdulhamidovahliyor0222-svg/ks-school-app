@@ -482,12 +482,15 @@ function syncProgressHtml(s = syncState()) {
   if (!s.steps) { S.syncTracked = false; S.syncStart = null; S.syncPct = 0; return ''; }
   if (!S.syncTracked) { S.syncTracked = true; track('sync_progress', { force: true }); }
   if (!S.syncStart) { S.syncStart = Date.now(); S.syncPct = 0; }
+  const prevPct = S.syncPct, onScreen = !!document.querySelector('.sync-prog');
   const m = L.syncMeter(s.ps.status, Date.now() - S.syncStart, S.syncPct); S.syncPct = m.pct;
   armSyncTick();
+  // Card already on screen (a step change): no entrance animation; the bar starts at its old value and slides forward.
+  if (onScreen && prevPct !== m.pct) requestAnimationFrame(() => requestAnimationFrame(() => { const f = document.querySelector('.sync-prog .sp-bar i'); if (f) f.style.transform = `scaleX(${m.pct / 100})`; }));
   const eta = m.stalled ? tx('sync.stalled') : tx('sync.eta', { n: m.leftS });
-  return `<div class="card tight sync-prog in${m.stalled ? ' stalled' : ''}" role="status" aria-live="polite"><div class="card-h"><span class="title">${esc(tx('sync.progressTitle'))}</span><span class="badge tint-brand">${esc(tx('sync.progressStep', { n: s.cur + 1, total: s.steps.length }))}</span></div>
+  return `<div class="card tight sync-prog${onScreen ? '' : ' in'}${m.stalled ? ' stalled' : ''}" role="status" aria-live="polite"><div class="card-h"><span class="title">${esc(tx('sync.progressTitle'))}</span><span class="badge tint-brand">${esc(tx('sync.progressStep', { n: s.cur + 1, total: s.steps.length }))}</span></div>
     <ol class="sp-steps">${s.steps.map((st, i) => `<li class="sp-step ${st.state}"${st.state === 'active' ? ' aria-current="step"' : ''}><i class="sp-dot" aria-hidden="true">${st.state === 'done' ? ico('check', 12) : ''}</i><div class="sp-tx"><b>${esc(tx(SYNC_STEP_KEYS[i][0]))}</b><span>${esc(tx(SYNC_STEP_KEYS[i][1]))}</span></div></li>`).join('')}</ol>
-    <div class="sp-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${m.pct}"><i style="transform:scaleX(${m.pct / 100})"></i></div>
+    <div class="sp-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${m.pct}"><i style="transform:scaleX(${(onScreen ? prevPct : m.pct) / 100})"></i></div>
     <span class="sp-eta">${esc(eta)}</span>
     ${m.stalled ? `<button type="button" class="btn full sp-retry" data-act="sync">${esc(tx('sync.retry'))}</button>` : ''}</div>`;
 }
