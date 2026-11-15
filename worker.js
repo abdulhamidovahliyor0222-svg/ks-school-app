@@ -6,6 +6,7 @@ import { UserStore, validUid, touchUser, getUser, uidForSid, bindSid, unbindSid,
 import { ensureInvite, inviteSummary, claimReferral, markReferredSignedIn, handleBotStart, welcomeHtml, startWelcomeCaption, movedToNewBotHtml, startPayload, savePortalProfile, readDisplayProfile } from './referrals.js';
 import { BOT_USERNAME as FALLBACK_BOT_USERNAME, BOT_USERNAME_OLD, inviteLinks, inviteShareText, parseRefCode, prettyInviteLink } from './names.js';
 import { t, i18n, telegramLang, detectLang, LANGS } from './i18n.js';
+import { recordCounts, readCounts } from './metrics.js';
 import { userUniversity, userLang, setUserLang, setUserUniversity, addWaitlist, userWaitlist, wipeWaitlist, waitlistCounts, isUniversityReady, catalog } from './waitlist.js';
 import { ensureStickerSet, sendFlowSticker, STICKER_SET_URL } from './stickers.js';
 
@@ -1005,6 +1006,10 @@ export default {
         if (!(bearer(req, env.PUSH_TOKEN) || bearer(req, env.PRIVATE_PUSH_TOKEN))) return json({ error: 'unauthorized' }, 401);
         return json(await waitlistCounts(env));
       }
+      if (p === '/admin/metrics' && req.method === 'GET') { // anonymous per-day screen counts; no user ids exist in this data
+        if (!bearer(req, env.PUSH_TOKEN)) return json({ error: 'unauthorized' }, 401);
+        return json(await readCounts(env, url.searchParams.get('days')));
+      }
       if (p === '/admin/setup' && req.method === 'POST') {
         const denied = operatorDenied(req, env); if (denied) return denied;
         const appOrigin = env.APP_ORIGIN || origin;
@@ -1024,6 +1029,8 @@ export default {
       if (p.startsWith('/api/') || p.startsWith('/private/')) {
         const v = await verifyInitDataEnv(req.headers.get('x-init-data'), env);
         if (!v.ok) return json({ error: 'forbidden', why: v.why }, 403);
+        // Anonymous screen counter: Telegram proof only gates abuse; the uid is deliberately never read here.
+        if (p === '/api/metric' && req.method === 'POST') return json(await recordCounts(env, await req.json().catch(() => ({}))));
         const uid = String(v.user.id); const us = new UserStore(env, uid);
         if (v.bot === 'new') try { await markNewBotStarted(us); } catch {}
         // endpoints that work before sign-in
