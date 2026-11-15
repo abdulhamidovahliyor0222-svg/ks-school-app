@@ -479,10 +479,30 @@ function syncState() {
 const SYNC_STEP_KEYS = [['sync.stepLogin', 'sync.stepLoginHint'], ['sync.stepCourses', 'sync.stepCoursesHint'], ['sync.stepEclass', 'sync.stepEclassHint']];
 // Visible sync steps (logging in -> courses -> e-class), one short line each saying what the app will show. Doubles as onboarding.
 function syncProgressHtml(s = syncState()) {
-  if (!s.steps) { S.syncTracked = false; return ''; }
+  if (!s.steps) { S.syncTracked = false; S.syncStart = null; S.syncPct = 0; return ''; }
   if (!S.syncTracked) { S.syncTracked = true; track('sync_progress', { force: true }); }
-  return `<div class="card tight sync-prog in" role="status" aria-live="polite"><div class="card-h"><span class="title">${esc(tx('sync.progressTitle'))}</span><span class="badge tint-brand">${esc(tx('sync.progressStep', { n: s.cur + 1, total: s.steps.length }))}</span></div>
-    <ol class="sp-steps">${s.steps.map((st, i) => `<li class="sp-step ${st.state}"${st.state === 'active' ? ' aria-current="step"' : ''}><i class="sp-dot" aria-hidden="true">${st.state === 'done' ? ico('check', 12) : ''}</i><div class="sp-tx"><b>${esc(tx(SYNC_STEP_KEYS[i][0]))}</b><span>${esc(tx(SYNC_STEP_KEYS[i][1]))}</span></div></li>`).join('')}</ol></div>`;
+  if (!S.syncStart) { S.syncStart = Date.now(); S.syncPct = 0; }
+  const m = L.syncMeter(s.ps.status, Date.now() - S.syncStart, S.syncPct); S.syncPct = m.pct;
+  armSyncTick();
+  const eta = m.stalled ? tx('sync.stalled') : tx('sync.eta', { n: m.leftS });
+  return `<div class="card tight sync-prog in${m.stalled ? ' stalled' : ''}" role="status" aria-live="polite"><div class="card-h"><span class="title">${esc(tx('sync.progressTitle'))}</span><span class="badge tint-brand">${esc(tx('sync.progressStep', { n: s.cur + 1, total: s.steps.length }))}</span></div>
+    <ol class="sp-steps">${s.steps.map((st, i) => `<li class="sp-step ${st.state}"${st.state === 'active' ? ' aria-current="step"' : ''}><i class="sp-dot" aria-hidden="true">${st.state === 'done' ? ico('check', 12) : ''}</i><div class="sp-tx"><b>${esc(tx(SYNC_STEP_KEYS[i][0]))}</b><span>${esc(tx(SYNC_STEP_KEYS[i][1]))}</span></div></li>`).join('')}</ol>
+    <div class="sp-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${m.pct}"><i style="transform:scaleX(${m.pct / 100})"></i></div>
+    <span class="sp-eta">${esc(eta)}</span>
+    ${m.stalled ? `<button type="button" class="btn full sp-retry" data-act="sync">${esc(tx('sync.retry'))}</button>` : ''}</div>`;
+}
+// Once a second, move the bar and the estimate in place (no re-render); past the 60s limit re-render once to show Retry.
+function armSyncTick() {
+  if (armSyncTick.h) return;
+  armSyncTick.h = setInterval(() => {
+    const s = syncState(); const card = document.querySelector('.sync-prog');
+    if (!s.steps || !card) { clearInterval(armSyncTick.h); armSyncTick.h = 0; return; }
+    const m = L.syncMeter(s.ps.status, Date.now() - (S.syncStart || Date.now()), S.syncPct); S.syncPct = m.pct;
+    if (m.stalled && !card.classList.contains('stalled')) { render(); return; }
+    const bar = card.querySelector('.sp-bar'), fill = bar && bar.firstElementChild, eta = card.querySelector('.sp-eta');
+    if (fill) fill.style.transform = `scaleX(${m.pct / 100})`; if (bar) bar.setAttribute('aria-valuenow', m.pct);
+    if (eta && !m.stalled) eta.textContent = tx('sync.eta', { n: m.leftS });
+  }, 1000);
 }
 function hero({ kick, title, sub, art, extra = '', chip = true }) {
   const s = syncState();
@@ -1487,7 +1507,7 @@ function courseSheet(key) {
 function syncSheet() {
   const s = syncState(); const busy = ['requested', 'running', 'eclass_loading'].includes(s.ps.status);
   openSheet(`<div class="sh-hero"><div class="k">${esc(tx('sync.portalEclass'))}</div><h3>${esc(s.txt)}</h3><p>${esc(tx('sync.lastSynced'))} ${esc(ago(s.ps.lastSynced))}${s.ps.message ? ' · ' + esc(s.ps.message) : ''}</p></div>
-  ${s.steps ? `<div style="margin-top:16px">${syncProgressHtml(s)}</div>` : ''}
+  ${s.steps ? `<div class="sync-slot">${syncProgressHtml(s)}</div>` : ''}
   <button class="btn full" style="margin-top:20px" data-act="sync" ${busy ? 'disabled' : ''}>${esc(busy ? tx('sync.requested') : tx('sync.syncNow'))}</button>`);
 }
 
@@ -1680,7 +1700,7 @@ function pickerOther(on) {
 async function pickPrimary(btn) {
   const P = S.picker = S.picker || { q: '' }; if (P.picking) return; P.picking = true; const tok = P.token = (P.token || 0) + 1;
   btn.classList.add('picked'); hap('ok');
-  const anim = reducedMotion() ? 0 : 220;
+  const anim = reducedMotion() ? 0 : 280; // long enough for the ~250ms check draw
   const started = Date.now();
   const r = await chooseUniversity(btn.dataset.pickuni, { silent: true, beforeNext: async () => {
     const wait = Math.max(0, anim - (Date.now() - started)); if (wait) await new Promise(x => setTimeout(x, wait));
@@ -1688,7 +1708,7 @@ async function pickPrimary(btn) {
     const root = document.querySelector('.picker'); if (root && anim) root.classList.add('leaving');
     if (anim) await new Promise(x => setTimeout(x, 160));
     if (P.token !== tok) return false;
-    view.classList.toggle('slide-in', !!anim); if (anim) setTimeout(() => view.classList.remove('slide-in'), 300);
+    view.classList.toggle('slide-in', !!anim); if (anim) setTimeout(() => view.classList.remove('slide-in'), 320);
     return true;
   } });
   P.picking = false;
@@ -2340,7 +2360,7 @@ document.addEventListener('click', async e => {
   if (a === 'navback') { if (S.sub === 'compose') go('more', 'contacts'); else if (S.sub === 'submit') go('more', 'assignment'); else if (S.sub === 'assignment') go('more', 'assignments'); else if (S.sub === 'assignments' && S.asgFrom === 'home') go('home'); else if (S.sub) go('more'); else go('home'); return; }
   if (a === 'syncsheet') syncSheet();
   if (a === 'pause') { const v = !S.data.state.paused; S.data.state.paused = v; render(); hap('medium'); try { S.data.state = (await api('/api/state', { paused: v })).state; toast(v ? tx('toast.alertsPaused') : tx('toast.alertsOn')); } catch { toast(tx('contacts.saveFailed')); } render(); }
-  if (a === 'sync') { hap('medium'); try { const r = await api('/api/sync', {}); if (r.status === 'needs_password') { closeSheet(); askPassword('sync'); return; } S.data.state.privateSync = r.privateSync; const hm = t => t ? new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }) : ''; if (r.throttled) { hap('warning'); toast(tx('toast.tooSoonSync', { when: hm(r.nextAllowedAt || r.privateSync.nextAllowedAt) }) + (r.eclassConnected === false ? tx('toast.tooSoonConnect') : '')); } else if (r.skipped) { toast(tx('toast.syncRunning')); } else if (r.ok === false) { hap('error'); toast(r.privateSync.message || tx('sync.failed')); } else { hap('ok'); toast(r.status === 'otp_needed' ? tx('toast.enterAuth') : r.continue ? tx('toast.portalThenEclass') : tx('toast.syncComplete')); if (r.continue) runContinue(); } } catch { hap('error'); toast(tx('toast.syncRequestFailed')); } closeSheet(); render(); }
+  if (a === 'sync') { hap('medium'); S.syncStart = null; S.syncPct = 0; try { const r = await api('/api/sync', {}); if (r.status === 'needs_password') { closeSheet(); askPassword('sync'); return; } S.data.state.privateSync = r.privateSync; const hm = t => t ? new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }) : ''; if (r.throttled) { hap('warning'); toast(tx('toast.tooSoonSync', { when: hm(r.nextAllowedAt || r.privateSync.nextAllowedAt) }) + (r.eclassConnected === false ? tx('toast.tooSoonConnect') : '')); } else if (r.skipped) { toast(tx('toast.syncRunning')); } else if (r.ok === false) { hap('error'); toast(r.privateSync.message || tx('sync.failed')); } else { hap('ok'); toast(r.status === 'otp_needed' ? tx('toast.enterAuth') : r.continue ? tx('toast.portalThenEclass') : tx('toast.syncComplete')); if (r.continue) runContinue(); } } catch { hap('error'); toast(tx('toast.syncRequestFailed')); } closeSheet(); render(); }
 });
 document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.getAttribute && e.target.getAttribute('role') === 'button') { e.preventDefault(); e.target.click(); } });
 document.addEventListener('change', e => { if (e.target.id === 'ckAgree' || e.target.id === 'ckAge') { if (S.consent) S.consent[e.target.id === 'ckAgree' ? 'agree' : 'age'] = e.target.checked; updateConsentBtn(); return; } if (e.target.id === 'sfile') { const fs = [...e.target.files]; const bad = fs.filter(f => !DOCS.test(f.name) && !/^image\//.test(f.type)); const big = fs.filter(f => f.size > MAXF); S.sm.files = S.sm.files.concat(fs.filter(f => !bad.includes(f))).slice(0, 10); if (bad.length) toast(tx('subm.fileTypeBad', { n: bad.length })); else if (big.length) toast(tx('subm.fileTooBig')); hap(bad.length || big.length ? 'warning' : 'light'); render(); return; } if (e.target.id === 'sortSel') { hap('sel'); S.sort = e.target.value; render(); } });

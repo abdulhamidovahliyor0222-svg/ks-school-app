@@ -102,6 +102,7 @@ if (PS.get('name')) { data.me.name = PS.get('name'); data.me.name_ko = PS.get('n
 if (PS.has('nodue')) { data.items.eclass = (data.items.eclass || []).filter(x => x.type !== 'assignment'); data.items.portal = (data.items.portal || []).filter(x => x.type !== 'assignment'); }
 
 if (PS.get('ps') === 'otp') data.state.privateSync = { status: 'otp_needed', otpExpiresAt: new Date(now + 4 * 6e4 + 32e3).toISOString(), lastSynced: new Date(now - 5 * 36e5).toISOString() };
+if (['requested', 'running', 'eclass_loading'].includes(PS.get('ps'))) data.state.privateSync = { status: PS.get('ps'), lastSynced: new Date(now - 5 * 36e5).toISOString() };
 if (PS.get('ps') === 'error') data.state.privateSync = { status: 'error', message: 'E-class login timed out after 60 seconds while waiting for the portal SSO redirect', lastSynced: new Date(now - 26 * 36e5).toISOString() };
 if (PS.get('ps') === 'needs_password') data.state.privateSync = { status: 'needs_password', message: 'Enter your portal password to sync (it is not saved).' };
 if (PS.has('empty')) data.items = { news: [], scholar: [], jobs: [], eclass: [], portal: [] };

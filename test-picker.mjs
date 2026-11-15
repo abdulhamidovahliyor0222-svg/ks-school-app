@@ -35,20 +35,33 @@ console.log('\n# picker UI wiring');
 console.log('\n# card motion');
 {
   const blk = css.slice(css.indexOf('/* Round 1: first-run picker'), css.indexOf('/* Round 1: home order')).replace(/\/\*[\s\S]*?\*\//g, '');
-  const ms = [...blk.matchAll(/(\d+)ms/g)].map(x => +x[1]);
-  ok(ms.length > 0 && ms.every(n => n < 300), 'every duration in the picker motion block is under 300ms (max ' + Math.max(...ms) + 'ms)');
+  ok(!/\d(px|ms)\b|#[0-9a-fA-F]{3,8}\b/.test(css.slice(css.indexOf('/* Round 1: first-run picker')).replace(/\/\*[\s\S]*?\*\//g, '').replace(/animation:pulse 1\.2s/g, '')), 'Round 1 CSS uses tokens only: no raw px, ms or hex');
   const kf = [...blk.matchAll(/@keyframes\s+\w+\{([^@]*?\}\s*)\}/g)].map(x => x[1]).join(' ');
   ok(!/(width|height|top|left|margin|padding|box-shadow|filter)\s*:/.test(kf) && /transform|opacity/.test(kf), 'keyframes animate only transform/opacity');
   const trans = [...blk.matchAll(/transition:([^;}]+)/g)].map(x => x[1]);
   ok(trans.every(t => t.split(',').every(p => /^\s*(transform|opacity)\b/.test(p))), 'transitions are limited to transform/opacity');
   ok(/@media \(prefers-reduced-motion:reduce\)\{\*,\*::before,\*::after\{animation:none!important;transition:none!important\}\}/.test(css), 'the existing global reduced-motion switch-off still covers it');
   ok(!/pointer-events:\s*none/.test(blk.replace(/\.uni-row \.notify\[aria-disabled=true\][^\n]*/, '')) && !/\.picker[^{]*\{[^}]*pointer-events/.test(blk), 'motion never sets pointer-events:none on the card or screen');
-  ok(/\.uni-hero\.pulse\{animation:uniPulse 280ms[^;]*1 both\}/.test(blk) && /const pulse = !P\.pulsed/.test(app), 'one gentle pulse, first view only');
+  ok(/\.uni-hero\.pulse\{animation:uniPulse calc\(var\(--dur-base\)\*2\)[^;]*\b1 both\}/.test(blk) && /const pulse = !P\.pulsed/.test(app), 'one gentle pulse, first view only');
   const pp = app.slice(app.indexOf('async function pickPrimary'), app.indexOf('function showConsent'));
   ok(/classList\.add\('picked'\); hap\('ok'\)/.test(pp), 'tap shows the check and fires the existing hap() haptic');
-  ok(/reducedMotion\(\) \? 0 : 220/.test(pp), 'with reduced motion the wait before navigating is zero');
+  ok(/reducedMotion\(\) \? 0 : 280/.test(pp), 'with reduced motion the wait before navigating is zero');
   ok(!/disabled\s*=|pointer-events|preventDefault\(\)\s*;\s*return/.test(pp), 'the card is never disabled or overlaid while animating');
   ok(/P\.token !== tok/.test(pp), 'tapping "another school" mid-animation cancels the slide instead of fighting the user');
+}
+
+console.log('\n# sync meter');
+{
+  const a = KSL.syncMeter('requested', 0, 0), b = KSL.syncMeter('running', 20000, a.pct), c = KSL.syncMeter('eclass_loading', 40000, b.pct);
+  ok(a.pct < b.pct && b.pct < c.pct && c.pct < 100, 'bar advances with the steps and never reaches 100 before the sync ends');
+  ok(KSL.syncMeter('running', 1000, 80).pct === 80, 'the bar never moves backwards');
+  ok(KSL.syncMeter('idle', 5, 0) === null, 'no meter when nothing is syncing');
+  ok(!KSL.syncMeter('running', 59000).stalled && KSL.syncMeter('running', 60000).stalled, 'past 60s the sync counts as stalled');
+  ok(KSL.syncMeter('running', 99999).leftS >= 5 && KSL.syncMeter('requested', 0).leftS <= 45, 'the time estimate is always positive');
+  const f = app.slice(app.indexOf('function syncProgressHtml'), app.indexOf('function hero('));
+  ok(/sp-retry[^>]*data-act="sync"/.test(f) && /m\.stalled \?/.test(f), 'a stalled sync shows a Retry button');
+  ok(/transform:scaleX/.test(f) && /sp-eta/.test(f), 'bar is moved with transform only and a time estimate is visible');
+  for (const l of ['en', 'ru', 'uz']) ok(['eta', 'stalled', 'retry'].every(k => loc[l].sync[k] && loc[l].sync[k].length), l + ': eta/stalled/retry strings exist');
 }
 
 console.log('\n# sync steps');

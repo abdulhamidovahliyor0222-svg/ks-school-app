@@ -761,7 +761,10 @@
     "stepCourses": "Courses",
     "stepCoursesHint": "Your timetable, grades and attendance will appear on Home and Timetable.",
     "stepEclass": "E-class",
-    "stepEclassHint": "Assignments and deadlines will show up under Due soon."
+    "stepEclassHint": "Assignments and deadlines will show up under Due soon.",
+    "eta": "About {n}s left",
+    "stalled": "This is taking longer than usual.",
+    "retry": "Retry"
   },
   "month": {
     "janShort": "Jan",

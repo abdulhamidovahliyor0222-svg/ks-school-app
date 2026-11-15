@@ -761,7 +761,10 @@
     "stepCourses": "Kurslar",
     "stepCoursesHint": "Jadval, baholar va davomat Bosh sahifa va Jadval boʻlimida koʻrinadi.",
     "stepEclass": "E-class",
-    "stepEclassHint": "Topshiriqlar va muddatlar «Yaqin muddatlar» boʻlimida chiqadi."
+    "stepEclassHint": "Topshiriqlar va muddatlar «Yaqin muddatlar» boʻlimida chiqadi.",
+    "eta": "Taxminan {n} soniya qoldi",
+    "stalled": "Odatdagidan uzoqroq davom etmoqda.",
+    "retry": "Qayta urinish"
   },
   "month": {
     "janShort": "yan",

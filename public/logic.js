@@ -304,7 +304,18 @@ function syncProgress(status) {
   return SYNC_STEPS.map((id, i) => ({ id, state: i < at ? 'done' : i === at ? 'active' : 'todo' }));
 }
 
-const api = { makeMeter, pickerModel, syncProgress, SYNC_STEPS, PALETTE, DAYS, parseDate, dayKey, kstNow, toMin, norm, courses, timetable, nextClass, score, attVal, attCounts, submitted, performance, left, deadlines, courseName, friendlyPersonName, displayName, formatRoom, roomLine, creditCategory, catBucket, countsAsEarned, graduationRules, graduationPlan, requestRingShown, whatsNewStep };
+// Forward-only progress estimate for a running sync: the bar sits in the band of the current step, creeps with time inside it,
+// and never goes below what it already showed (prev). stalled = past the 60s limit, so the UI offers Retry instead of spinning.
+const SYNC_EST_S = 45, SYNC_LIMIT_S = 60;
+function syncMeter(status, elapsedMs, prev = 0) {
+  const at = { requested: 0, running: 1, eclass_loading: 2 }[status];
+  if (at == null) return null;
+  const el = Math.max(0, Number(elapsedMs) || 0) / 1000;
+  const lo = [4, 34, 67][at], hi = [33, 66, 94][at];
+  const pct = Math.round(Math.max(Number(prev) || 0, lo, Math.min(el / SYNC_EST_S * 94, hi)));
+  return { pct, leftS: Math.max(5, Math.ceil((SYNC_EST_S - el) / 5) * 5), stalled: el >= SYNC_LIMIT_S };
+}
+const api = { makeMeter, pickerModel, syncProgress, syncMeter, SYNC_STEPS, SYNC_EST_S, SYNC_LIMIT_S, PALETTE, DAYS, parseDate, dayKey, kstNow, toMin, norm, courses, timetable, nextClass, score, attVal, attCounts, submitted, performance, left, deadlines, courseName, friendlyPersonName, displayName, formatRoom, roomLine, creditCategory, catBucket, countsAsEarned, graduationRules, graduationPlan, requestRingShown, whatsNewStep };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 g.KSL = api;
