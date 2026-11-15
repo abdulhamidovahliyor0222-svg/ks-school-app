@@ -1567,16 +1567,18 @@ function go(v, sub = null) { if (S.view === v && S.sub === sub) return; hap('sel
 // ---------- data ----------
 // e-class loads in small server steps (free plan request limits): keep calling continue until done
 let contRun = false;
-async function runContinue() { if (contRun) return; contRun = true; let r = {};
+async function runContinue() { if (contRun) return; contRun = true; let r = {}, noFlow = false;
   try { for (let i = 0; i < 20; i++) {
       try { r = await api('/api/sync/continue', {}, { timeout: 18000 }); }
       catch (e) { if (e && e.timeout) { await new Promise(x => setTimeout(x, 1500)); continue; } throw e; }
       if (r.privateSync && S.data) { S.data.state.privateSync = r.privateSync; render(); }
+      if (i === 0 && r.done && r.status === 'eclass_loading') { noFlow = true; break; } // server has no flow to resume
       if (!r.continue) break;
       if (r.busy) await new Promise(x => setTimeout(x, 2500));
     }
+    if (noFlow) return { noFlow: true };
     if (r.done) { toast(tx('toast.eclassSynced')); hap('ok'); } else if (r.again) { toast(tx('toast.codeNext')); } else if (r.ok === false) { toast((r.privateSync && r.privateSync.message) || tx('toast.eclassStopped')); hap('error'); }
-  } catch { toast(tx('toast.eclassStillLoading')); } finally { contRun = false; } await load(); }
+  } catch { toast(tx('toast.eclassStillLoading')); } finally { contRun = false; } await load(); return { noFlow: false }; }
 async function load(trigger) {
   S.loading = true; render();
   try {
@@ -2363,7 +2365,10 @@ document.addEventListener('click', async e => {
   if (a === 'navback') { if (S.sub === 'compose') go('more', 'contacts'); else if (S.sub === 'submit') go('more', 'assignment'); else if (S.sub === 'assignment') go('more', 'assignments'); else if (S.sub === 'assignments' && S.asgFrom === 'home') go('home'); else if (S.sub) go('more'); else go('home'); return; }
   if (a === 'syncsheet') syncSheet();
   if (a === 'pause') { const v = !S.data.state.paused; S.data.state.paused = v; render(); hap('medium'); try { S.data.state = (await api('/api/state', { paused: v })).state; toast(v ? tx('toast.alertsPaused') : tx('toast.alertsOn')); } catch { toast(tx('contacts.saveFailed')); } render(); }
-  if (a === 'sync') { hap('medium'); S.syncStart = null; S.syncPct = 0; try { const r = await api('/api/sync', {}); if (r.status === 'needs_password') { closeSheet(); askPassword('sync'); return; } S.data.state.privateSync = r.privateSync; const hm = t => t ? new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }) : ''; if (r.throttled) { hap('warning'); toast(tx('toast.tooSoonSync', { when: hm(r.nextAllowedAt || r.privateSync.nextAllowedAt) }) + (r.eclassConnected === false ? tx('toast.tooSoonConnect') : '')); } else if (r.skipped) { toast(tx('toast.syncRunning')); } else if (r.ok === false) { hap('error'); toast(r.privateSync.message || tx('sync.failed')); } else { hap('ok'); toast(r.status === 'otp_needed' ? tx('toast.enterAuth') : r.continue ? tx('toast.portalThenEclass') : tx('toast.syncComplete')); if (r.continue) runContinue(); } } catch { hap('error'); toast(tx('toast.syncRequestFailed')); } closeSheet(); render(); }
+  if (a === 'sync') { hap('medium'); S.syncStart = null; S.syncPct = 0;
+    // e-class is mid-flow (stuck): resume the continue loop instead of /api/sync, which is throttled or skipped here
+    if (S.data && S.data.state.privateSync && S.data.state.privateSync.status === 'eclass_loading') { contRun = false; const rc = await runContinue(); if (!rc || !rc.noFlow) { closeSheet(); render(); return; } }
+    try { const r = await api('/api/sync', {}); if (r.status === 'needs_password') { closeSheet(); askPassword('sync'); return; } S.data.state.privateSync = r.privateSync; const hm = t => t ? new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }) : ''; if (r.throttled) { hap('warning'); toast(tx('toast.tooSoonSync', { when: hm(r.nextAllowedAt || r.privateSync.nextAllowedAt) }) + (r.eclassConnected === false ? tx('toast.tooSoonConnect') : '')); } else if (r.skipped) { toast(tx('toast.syncRunning')); } else if (r.ok === false) { hap('error'); toast(r.privateSync.message || tx('sync.failed')); } else { hap('ok'); toast(r.status === 'otp_needed' ? tx('toast.enterAuth') : r.continue ? tx('toast.portalThenEclass') : tx('toast.syncComplete')); if (r.continue) runContinue(); } } catch { hap('error'); toast(tx('toast.syncRequestFailed')); } closeSheet(); render(); }
 });
 document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.getAttribute && e.target.getAttribute('role') === 'button') { e.preventDefault(); e.target.click(); } });
 document.addEventListener('change', e => { if (e.target.id === 'ckAgree' || e.target.id === 'ckAge') { if (S.consent) S.consent[e.target.id === 'ckAgree' ? 'agree' : 'age'] = e.target.checked; updateConsentBtn(); return; } if (e.target.id === 'sfile') { const fs = [...e.target.files]; const bad = fs.filter(f => !DOCS.test(f.name) && !/^image\//.test(f.type)); const big = fs.filter(f => f.size > MAXF); S.sm.files = S.sm.files.concat(fs.filter(f => !bad.includes(f))).slice(0, 10); if (bad.length) toast(tx('subm.fileTypeBad', { n: bad.length })); else if (big.length) toast(tx('subm.fileTooBig')); hap(bad.length || big.length ? 'warning' : 'light'); render(); return; } if (e.target.id === 'sortSel') { hap('sel'); S.sort = e.target.value; render(); } });
