@@ -6,7 +6,7 @@ import { UserStore, validUid, touchUser, getUser, uidForSid, bindSid, unbindSid,
 import { ensureInvite, inviteSummary, claimReferral, markReferredSignedIn, handleBotStart, welcomeHtml, startWelcomeCaption, movedToNewBotHtml, startPayload, savePortalProfile, readDisplayProfile } from './referrals.js';
 import { BOT_USERNAME as FALLBACK_BOT_USERNAME, BOT_USERNAME_OLD, inviteLinks, inviteShareText, parseRefCode, prettyInviteLink } from './names.js';
 import { t, i18n, telegramLang, detectLang, LANGS } from './i18n.js';
-import { recordCounts, readCounts } from './metrics.js';
+import { recordCounts, readCounts, metricAllowed } from './metrics.js';
 import { userUniversity, userLang, setUserLang, setUserUniversity, addWaitlist, userWaitlist, wipeWaitlist, waitlistCounts, isUniversityReady, catalog } from './waitlist.js';
 import { ensureStickerSet, sendFlowSticker, STICKER_SET_URL } from './stickers.js';
 
@@ -555,21 +555,23 @@ export async function drainOutbox(env, origin, limit = 20) {
 }
 
 // ---------- portal sign-in with lockout protection ----------
-// Kyungsung locks an account after 5 wrong passwords, so the app stops well before that: a short wait after the first
-// and second rejection (15 min, then 1 h) and a HARD stop after the third. A hard-stopped student ID gets no portal
-// request at all until it signs in successfully elsewhere (a good password clears the guard) or the owner resets it.
+// Kyungsung locks an account after 5 wrong passwords, so the app waits between rejections and the wait grows with each
+// one: 1 min, 5 min, 15 min (3rd strike), 1 h, then 2 h (max). Every lock EXPIRES by itself; after it the next attempt is
+// allowed again, so there is never a dead end. Only a real wrong-password answer from the portal counts as a strike.
 // Strike state is tied to the student ID (global), so another Telegram account cannot burn someone's attempts.
-const BACKOFF_MS = [15 * 60e3, 60 * 60e3];
-const HARD_STOP_FAILS = 3;
+const BACKOFF_MS = [60e3, 5 * 60e3, 15 * 60e3, 60 * 60e3, 2 * 60 * 60e3];
+const backoffMs = fails => BACKOFF_MS[Math.min(Math.max(fails, 1), BACKOFF_MS.length) - 1];
 const SID_PER_DAY = 2;
-const HARD_MSG = 'Three wrong passwords were tried for this student ID, so the app stopped trying. Sign in on the Kyungsung portal directly — a successful sign-in there clears the stop — or ask the app owner to reset it.';
+const waitText = ms => { const m = Math.max(1, Math.ceil(ms / 60e3)); return m >= 60 ? Math.round(m / 6) / 10 + ' h' : m + ' min'; };
+const lockMsg = until => 'Too many wrong passwords for this student ID, so sign-in is paused to protect your account. You can try again in about ' + waitText(until - Date.now()) + ' (at ' + new Date(until).toISOString().slice(11, 16) + ' UTC).';
 async function guardState(env, us, sid) {
   const ug = (await us.get('login:guard', 'json')) || {};
   const mine = ug.sid === sid ? ug : { fails: 0, until: 0 }; // a strike only counts for the ID it was earned on
   const sg = await getGuard(env, sid);
-  return { fails: Math.max(mine.fails || 0, sg.fails || 0), until: Math.max(mine.until || 0, sg.until || 0), hard: !!(mine.hard || sg.hard) };
+  // legacy permanent stops (hard=1, no expiry) from the old design are treated as already expired
+  return { fails: Math.max(mine.fails || 0, sg.fails || 0), until: Math.max(mine.until || 0, sg.until || 0) };
 }
-const blockedResp = (g, extra = {}) => ({ ok: false, error: 'locked', status: 'login_blocked', hard: !!g.hard, fails: g.fails, retryAt: g.hard ? null : new Date(g.until).toISOString(), retryInSec: g.hard ? 0 : Math.max(1, Math.ceil((g.until - Date.now()) / 1000)), message: g.hard ? HARD_MSG : undefined, ...extra });
+const blockedResp = (g, extra = {}) => ({ ok: false, error: 'locked', status: 'login_blocked', fails: g.fails, retryAt: new Date(g.until).toISOString(), retryInSec: Math.max(1, Math.ceil((g.until - Date.now()) / 1000)), message: lockMsg(g.until), ...extra });
 const sidDayKey = now => 'login:sids:' + new Date(now).toISOString().slice(0, 10);
 // One Telegram account may attempt at most two DIFFERENT student IDs per day (stops ID probing across accounts).
 async function sidCap(env, us, sid, now = Date.now()) {
@@ -581,20 +583,20 @@ async function sidCap(env, us, sid, now = Date.now()) {
 }
 export async function guardedLogin(env, us, uid, id, pw, { saved = false, jar: useJar = null } = {}) {
   const sid = await sidHash(env, id); const g = await guardState(env, us, sid); const now = Date.now();
-  if (g.hard || g.until > now) return { blocked: true, guard: g };
+  if (g.until > now) return { blocked: true, guard: g };
   const fp = await pwFingerprint(env, uid, pw);
   if (saved && (await us.get('portal:lock')) === fp) return { blocked: true, savedRejected: true, guard: g };
   const jar = useJar || new Jar([], 45); const trail = [];
   try {
     const { menu } = await portalLogin(jar, id, pw, m => trail.push(m));
-    if (g.fails || g.until || g.hard) { await us.delete('login:guard'); await setGuard(env, sid, null); }
+    if (g.fails || g.until) { await us.delete('login:guard'); await setGuard(env, sid, null); }
     if (await us.get('portal:lock')) await us.delete('portal:lock');
     return { jar, menu, sid, trail };
   } catch (e) {
     if (e instanceof LoginFailed) {
-      const fails = g.fails + 1; const hard = fails >= HARD_STOP_FAILS;
-      const ng = hard ? { fails, until: 0, hard: 1 } : { fails, until: now + BACKOFF_MS[Math.min(fails, BACKOFF_MS.length) - 1] };
-      if (hard) await us.delete('login:guard'); else await us.put('login:guard', JSON.stringify({ ...ng, sid }), { expirationTtl: 7 * 86400 });
+      const fails = g.fails + 1;
+      const ng = { fails, until: now + backoffMs(fails) };
+      await us.put('login:guard', JSON.stringify({ ...ng, sid }), { expirationTtl: 7 * 86400 });
       await setGuard(env, sid, ng);
       if (saved) {
         await us.put('portal:lock', fp); // remember that the saved password is known-bad; never retry it on its own
@@ -669,7 +671,7 @@ export async function handleLogin(req, env, uid, origin) {
   }
   // Check the lockout guard BEFORE any portal request: a blocked attempt must never touch the portal at all.
   const sid0 = await sidHash(env, id); const g0 = await guardState(env, us, sid0);
-  if (g0.hard || g0.until > Date.now()) return json(blockedResp(g0), 429);
+  if (g0.until > Date.now()) return json(blockedResp(g0), 429);
   if ((await sidCap(env, us, sid0)).blocked) return json({ ok: false, error: 'sid_limit', status: 'login_blocked', message: 'For safety, one Telegram account can try two different student IDs per day. Try again tomorrow.' }, 429);
   const busyUntil = Date.now() + LOGIN_BUSY_TTL_SEC * 1000;
   await us.put('login:busy', JSON.stringify({ until: busyUntil }), { expirationTtl: LOGIN_BUSY_TTL_SEC });
@@ -685,7 +687,7 @@ export async function handleLogin(req, env, uid, origin) {
       return json({ ok: false, error: 'portal_unavailable', reason, message: t(key, {}, lang) }, 502);
     }
     if (L.blocked) return json(blockedResp(L.guard), 429);
-    if (L.rejected) return json({ ...blockedResp(L.guard), error: 'wrong', message: L.guard.hard ? HARD_MSG : REJECT_MSG, attemptsLeft: L.guard.hard ? 0 : Math.max(0, 5 - L.guard.fails) }, 401);
+    if (L.rejected) return json({ ...blockedResp(L.guard), error: 'wrong', message: REJECT_MSG + ' ' + lockMsg(L.guard.until), attemptsLeft: Math.max(0, 5 - L.guard.fails) }, 401);
     // signed in: bind this student ID to this Telegram user only
     // A student ID points at one Telegram account at a time. Move the binding only: the previous account's data is
     // never erased by someone else's sign-in (its owner may still need it, and a shared ID must not ping-pong-wipe).
@@ -730,6 +732,8 @@ function allowTarget(allow, raw) {
 
 // ---------- private sync (per user) ----------
 const SYNC_EVERY_MS = 30 * 60 * 1000;
+const SYNC_RETRY_MS = 60 * 1000; // after a FAILED sync Retry opens again after this, not after the full 30 min
+const failedRun = now => ({ userRunAt: new Date(now - SYNC_EVERY_MS + SYNC_RETRY_MS).toISOString(), nextAllowedAt: new Date(now + SYNC_RETRY_MS).toISOString() });
 // In-isolate single-flight: two overlapping POST /api/sync calls must not both start a portal login.
 const syncInFlight = new Set();
 const NOTIFY_TYPES = ['grade', 'assignment', 'announcement', 'notice'];
@@ -739,7 +743,7 @@ async function dropEclassJar(env, us, uid) { await us.delete('eclass:jar'); awai
 async function startFlow(us, flow, message) { await us.put('eclass:flow', JSON.stringify({ cursor: 0, tries: 0, ...flow, at: new Date().toISOString() }), { expirationTtl: FLOW_TTL }); await setSync(us, { status: 'eclass_loading', message: message || 'Loading e-class…' }); }
 
 export async function continueEclass(env, us, uid, origin) {
-  const flow = await us.get('eclass:flow', 'json'); if (!flow) return { ok: true, done: true, status: (await getState(us)).privateSync.status };
+  const flow = await us.get('eclass:flow', 'json'); if (!flow) { const status = (await getState(us)).privateSync.status; return { ok: status === 'ok', done: true, status }; }
   if (await us.get('eclass:flowlock')) return { ok: true, continue: true, busy: true };
   await us.put('eclass:flowlock', '1', { expirationTtl: 60 });
   const save = f => us.put('eclass:flow', JSON.stringify({ ...f, at: new Date().toISOString() }), { expirationTtl: FLOW_TTL });
@@ -820,9 +824,9 @@ export async function runPrivateSync(env, us, uid, origin, source, { force = fal
   const old = await us.get('portal:jar', 'json'); if (old) { await portalLogout(new Jar(old, 3)); await us.delete('portal:jar'); }
   let L;
   try { L = await guardedLogin(env, us, uid, cred.id, pw, { saved: !password }); }
-  catch (e) { await setSync(us, { status: 'error', portal: { ok: false, at: startedAt, error: String(e.message).slice(0, 200) }, message: portalReason(e.message) }); return { ok: false, status: 'error', error: String(e.message).slice(0, 200) }; }
+  catch (e) { await setSync(us, { status: 'error', portal: { ok: false, at: startedAt, error: String(e.message).slice(0, 200) }, message: portalReason(e.message), ...failedRun(Date.now()) }); return { ok: false, status: 'error', error: String(e.message).slice(0, 200) }; }
   if (L.blocked) { const g = L.guard; await setSync(us, { status: 'login_blocked', userRunAt: ps.userRunAt || null, message: L.savedRejected ? 'Your saved password was rejected before. Sign in again with your current password.' : 'Sign-in is paused until ' + new Date(g.until).toISOString() + ' to protect your account.' }); return { ...blockedResp(g.until > now ? g : { ...g, until: now }), savedRejected: !!L.savedRejected }; }
-  if (L.rejected) { await setSync(us, { status: 'login_blocked', portal: { ok: false, at: startedAt, error: 'login rejected' }, message: L.guard.hard ? HARD_MSG : REJECT_MSG + ' Sign in again with your current password.' }); return { ...blockedResp(L.guard), error: 'wrong' }; }
+  if (L.rejected) { await setSync(us, { status: 'login_blocked', portal: { ok: false, at: startedAt, error: 'login rejected' }, ...failedRun(Date.now()), message: REJECT_MSG + ' Sign in again with your current password. ' + lockMsg(L.guard.until) }); return { ...blockedResp(L.guard), error: 'wrong' }; }
   if (password && remember) await us.put('cred', JSON.stringify({ id: cred.id, pw: password }));
   const portal = await scrapePortalJar(L.jar, L.menu);
   await debugPut(env, us, uid, 'portal', { at: startedAt, shapes: portal.shapes, errors: portal.errors });
@@ -1030,8 +1034,11 @@ export default {
       if (p.startsWith('/api/') || p.startsWith('/private/')) {
         const v = await verifyInitDataEnv(req.headers.get('x-init-data'), env);
         if (!v.ok) return json({ error: 'forbidden', why: v.why }, 403);
-        // Anonymous screen counter: Telegram proof only gates abuse; the uid is deliberately never read here.
-        if (p === '/api/metric' && req.method === 'POST') return json(await recordCounts(env, await req.json().catch(() => ({}))));
+        // Anonymous screen counter: counts are never tied to a user. The verified uid is used only for a flood limit and is not stored.
+        if (p === '/api/metric' && req.method === 'POST') {
+          if (!metricAllowed(v.user.id)) return json({ ok: true, recorded: 0, limited: true });
+          return json(await recordCounts(env, await req.json().catch(() => ({}))));
+        }
         const uid = String(v.user.id); const us = new UserStore(env, uid);
         if (v.bot === 'new') try { await markNewBotStarted(us); } catch {}
         // endpoints that work before sign-in

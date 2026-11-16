@@ -58,7 +58,7 @@ const AUTH = { authorization: 'Bearer ' + env.PUSH_TOKEN };
 {
   ok(kstDay(Date.parse('2026-11-15T14:59:59Z')) === '2026-11-15' && kstDay(Date.parse('2026-11-15T15:00:00Z')) === '2026-11-16', 'day key rolls over at midnight KST');
   const c = sanitizeCounts({ counts: { home: 3, picker_view: 1, evil: 9, login: -2, consent: 'x', perf: 9999, more: 1.9 } });
-  ok(c.home === 3 && c.picker_view === 1 && c.perf === 50 && c.more === 1 && !('evil' in c) && !('login' in c) && !('consent' in c), 'unknown screens, bad numbers dropped; counts clamped to 50');
+  ok(c.home === 3 && c.picker_view === 1 && c.perf === 5 && c.more === 1 && !('evil' in c) && !('login' in c) && !('consent' in c), 'unknown screens, bad numbers dropped; counts clamped to 5 per screen');
   ok(Object.keys(sanitizeCounts(null)).length === 0 && Object.keys(sanitizeCounts({ counts: 'x' })).length === 0, 'garbage bodies sanitize to nothing');
 }
 

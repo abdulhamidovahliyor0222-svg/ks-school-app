@@ -242,6 +242,8 @@
     "stillSigningIn": "Sign-in is still running. Please wait…"
   },
   "gate": {
+    "serverDown": "Can’t reach the server",
+    "serverDownHint": "Check your connection and try again. You are still signed in.",
     "needTelegram": "Open this app from Telegram so we can sign you in securely.",
     "launch": "Open in Telegram",
     "openIn": "Launch from @{username}",

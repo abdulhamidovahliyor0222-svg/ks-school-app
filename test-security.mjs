@@ -49,27 +49,43 @@ const pick = (env, uid) => call(env, '/api/university', { m: 'POST', uid, b: { i
 const login = async (env, uid, id, password) => { await pick(env, uid); return call(env, '/api/login', { m: 'POST', uid, b: { id, password } }); };
 const clearWaits = env => { env.DB.raw.prepare('UPDATE login_guard SET until = 0').run(); env.DB.raw.prepare("DELETE FROM user_kv WHERE k = 'login:guard'").run(); };
 
-// ---- 1. three-strike hard lockout ----
-console.log('\n# hard lockout');
+// ---- 1. three-strike timed lockout (auto-expires, escalates, never a dead end) ----
+console.log('\n# timed lockout');
 {
   const env = mkEnv(); const UID = '5001'; await consent(env, UID);
   const r1 = await login(env, UID, 'a202355551', 'wrong-one');
-  ok(r1.status === 401 && r1.body.error === 'wrong' && r1.body.attemptsLeft === 4 && !r1.body.hard, 'first wrong password: paused, 4 attempts left');
+  ok(r1.status === 401 && r1.body.error === 'wrong' && r1.body.attemptsLeft === 4, 'first wrong password: paused, 4 attempts left');
   clearWaits(env);
   const r2 = await login(env, UID, 'a202355551', 'wrong-two');
-  ok(r2.status === 401 && r2.body.attemptsLeft === 3 && !r2.body.hard, 'second wrong password: paused, 3 attempts left');
+  ok(r2.status === 401 && r2.body.attemptsLeft === 3, 'second wrong password: paused, 3 attempts left');
   clearWaits(env);
   const r3 = await login(env, UID, 'a202355551', 'wrong-three');
-  ok(r3.status === 401 && r3.body.hard === true && r3.body.hard && r3.body.attemptsLeft === 0, 'third wrong password is the hard stop');
-  const guard = env.DB.raw.prepare('SELECT fails, until, hard FROM login_guard').get();
-  ok(guard.fails === 3 && guard.hard === 1 && guard.until === 0, 'guard stored globally per student ID with hard=1');
+  const g3 = env.DB.raw.prepare('SELECT fails, until, hard FROM login_guard').get();
+  ok(r3.status === 401 && r3.body.attemptsLeft === 2 && !r3.body.hard, 'third wrong password is a timed lock, not a permanent stop');
+  ok(g3.fails === 3 && g3.hard === 0 && Math.abs(g3.until - Date.now() - 15 * 60e3) < 10e3, 'third strike locks for ~15 min');
+  ok(/try again in about 15 min/.test(r3.body.message) && r3.body.retryInSec > 800, 'message says when they can retry');
   const hits = mock.portal;
   const r4 = await login(env, UID, 'a202355551', 'Correct-Pass-9!');
-  ok(r4.status === 429 && r4.body.hard === true && r4.body.retryAt === null, 'hard stop refuses even the correct password');
-  ok(mock.portal === hits, 'hard stop makes ZERO portal requests (no way to reach the 5-strike limit)');
+  ok(r4.status === 429 && r4.body.retryAt && !r4.body.hard && mock.portal === hits, 'during the lock even the correct password makes ZERO portal requests');
   await consent(env, '5009');
   const r5 = await login(env, '5009', 'a202355551', 'Correct-Pass-9!');
-  ok(r5.status === 429 && mock.portal === hits, 'the stop follows the student ID to another Telegram account');
+  ok(r5.status === 429 && mock.portal === hits, 'the lock follows the student ID to another Telegram account');
+  env.DB.raw.prepare('UPDATE login_guard SET until = ?1').run(Date.now() - 1000); // time passes
+  env.DB.raw.prepare("DELETE FROM user_kv WHERE k = 'login:guard'").run();
+  const r4b = await login(env, UID, 'a202355551', 'wrong-four');
+  const g4 = env.DB.raw.prepare('SELECT fails, until FROM login_guard').get();
+  ok(r4b.status === 401 && mock.portal > hits && g4.fails === 4 && Math.abs(g4.until - Date.now() - 3600e3) < 10e3, 'after the lock expires one attempt is allowed; the next lock escalates to 1 h');
+  env.DB.raw.prepare('UPDATE login_guard SET until = ?1, fails = 9').run(Date.now() - 1000);
+  env.DB.raw.prepare("DELETE FROM user_kv WHERE k = 'login:guard'").run();
+  await login(env, UID, 'a202355551', 'wrong-more');
+  const g9 = env.DB.raw.prepare('SELECT until FROM login_guard').get();
+  ok(g9.until - Date.now() <= 2 * 3600e3 + 10e3 && g9.until - Date.now() > 3600e3, 'lock is capped at 2 h');
+  env.DB.raw.prepare('UPDATE login_guard SET until = ?1').run(Date.now() - 1000);
+  env.DB.raw.prepare("DELETE FROM user_kv WHERE k = 'login:guard'").run();
+  const rOk = await login(env, UID, 'a202355551', 'Correct-Pass-9!');
+  ok(rOk.status === 200 && env.DB.raw.prepare('SELECT COUNT(*) n FROM login_guard').get().n === 0, 'a correct password after expiry signs in and clears the strikes');
+  env.DB.raw.prepare("INSERT INTO login_guard (sid_hash, fails, until, hard, updated_at) VALUES ('legacy', 3, 0, 1, 0)").run();
+  ok((await getGuard(env, 'legacy')).hard === 1, 'legacy hard rows stay readable (and are ignored by the guard)');
   const reset = await call(env, '/admin/reset-login', { m: 'POST', h: { authorization: 'Bearer ' + env.ADMIN_TOKEN }, b: { sid: 'a202355551' } });
   ok(reset.status === 200 && reset.body.reset === true, 'owner reset endpoint clears the stop');
   const r6 = await login(env, UID, 'a202355551', 'Correct-Pass-9!');
