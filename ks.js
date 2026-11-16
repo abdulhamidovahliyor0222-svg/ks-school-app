@@ -17,6 +17,7 @@ export class Jar {
   }
   header(u) { const { hostname, pathname } = new URL(u); return this.c.filter(x => (hostname === x.d || hostname.endsWith('.' + x.d)) && pathname.startsWith(x.p)).map(x => x.n + '=' + x.v).join('; '); }
   get(name, host) { const x = this.c.find(c => c.n === name && (!host || host === c.d || host.endsWith('.' + c.d))); return x ? x.v : null; }
+  drop(name) { this.c = this.c.filter(x => x.n !== name); }
   toJSON() { return this.c; }
 }
 
@@ -473,14 +474,81 @@ export async function canvasCourse(jar, courseId) {
   const c = await capi(jar, `/api/v1/courses/${encodeURIComponent(courseId)}`);
   return { id: (c && c.id) || courseId, name: String((c && c.name) || '') };
 }
-// LearningX weekly modules (used by courses that disable Files). Missing Bearer token -> one LTI hop to refresh the
-// session, then give up: source B is unavailable, never a thrown list. Item urls are returned, never fetched.
+// ---------- LearningX "Weekly Learning" launch ----------
+// The module list needs the xn_api_token cookie, and only the tool's own LTI launch mints it: the launch form is signed
+// per page load, so the page is fetched and its form posted back unchanged and immediately. The launch only opens the
+// module list page — item urls, lecture_attendance/items/view and econtents are never requested here.
+const LX_TOOL_ID = 45;
+const onCanvas = u => { try { const x = new URL(u, CANVAS); return x.hostname === 'canvas.ks.ac.kr' || x.hostname.endsWith('.canvas.ks.ac.kr'); } catch { return false; } };
+function formAttrs(s) {
+  const o = {};
+  for (const m of String(s).matchAll(/([A-Za-z_:][-A-Za-z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g)) o[m[1].toLowerCase()] = ent(m[2] ?? m[3] ?? m[4] ?? '');
+  return o;
+}
+// first form on the page whose action launches learningx, with its hidden fields decoded
+export function ltiForm(html, base = CANVAS) {
+  for (const m of String(html || '').matchAll(/<form\b([^>]*)>([\s\S]*?)<\/form>/gi)) {
+    const a = formAttrs(m[1]);
+    if (!/\/learningx\//i.test(a.action || '')) continue;
+    const fields = [];
+    for (const i of m[2].matchAll(/<input\b([^>]*)>/gi)) {
+      const f = formAttrs(i[1]);
+      if (!f.name || (f.type && String(f.type).toLowerCase() !== 'hidden')) continue;
+      fields.push([f.name, f.value == null ? '' : f.value]);
+    }
+    return { action: new URL(a.action, base).href, fields };
+  }
+  return null;
+}
+// The Weekly Learning tab of a course: label first, then whichever external tool really launches learningx, then tool 45.
+export async function findWeeklyTool(jar, courseId) {
+  const home = CANVAS + '/courses/' + encodeURIComponent(courseId);
+  let tabs = [];
+  try { tabs = await capi(jar, `/api/v1/courses/${encodeURIComponent(courseId)}/tabs`); } catch (e) { if (e && e.expired) throw e; }
+  const tools = (Array.isArray(tabs) ? tabs : [])
+    .map(t => ({ label: String((t && (t.label || t.title)) || ''), url: String((t && (t.html_url || t.url)) || '') }))
+    .filter(t => /\/external_tools\/\d+/.test(t.url));
+  const named = tools.find(t => /weekly|주차|learning|강의/i.test(t.label));
+  if (named) return named.url;
+  for (const t of tools) { const x = await req(jar, new URL(t.url, home).href, { referer: home }).catch(() => null); if (x && /\/learningx\/lti\//i.test(x.text)) return t.url; }
+  return `/courses/${encodeURIComponent(courseId)}/external_tools/${LX_TOOL_ID}`;
+}
+// POST the tool's form with the course jar, following redirects inside canvas only. Returns true once the jar holds the token.
+export async function learningxLaunch(jar, courseId) {
+  const home = CANVAS + '/courses/' + encodeURIComponent(courseId);
+  const pageUrl = new URL(await findWeeklyTool(jar, courseId), home).href;
+  const page = await req(jar, pageUrl, { referer: home });
+  if (page.status >= 300 && page.status < 400) throw Object.assign(new Error('canvas session expired (' + page.status + ')'), { expired: true });
+  const form = ltiForm(page.text, page.url);
+  if (!form || !onCanvas(form.action)) return false;
+  let hop = { url: form.action, method: 'POST', body: new URLSearchParams(form.fields).toString() };
+  let prev = pageUrl;
+  for (let i = 0; i < 5 && hop; i++) {
+    if (!onCanvas(hop.url)) return false;
+    const x = await req(jar, hop.url, { method: hop.method || 'GET', body: hop.body, referer: prev });
+    prev = x.url;
+    if (x.status >= 300 && x.status < 400 && x.location) {
+      let path = ''; try { path = new URL(x.location).pathname; } catch { }
+      if (/^\/login/i.test(path)) throw Object.assign(new Error('canvas session expired (' + x.status + ')'), { expired: true });
+      hop = { url: x.location }; continue;
+    }
+    hop = null;
+  }
+  return !!jar.get('xn_api_token', 'canvas.ks.ac.kr');
+}
+// LearningX weekly modules (used by courses that disable Files). The Bearer token comes from the Weekly Learning launch;
+// a stale one is dropped, relaunched and retried once. Failure is never a thrown list: source B is just unavailable.
+// Item urls are returned, never fetched.
 export async function weeklyModules(jar, courseId) {
   const path = `/learningx/api/v1/courses/${encodeURIComponent(courseId)}/modules`;
-  let tok = jar.get('xn_api_token', 'canvas.ks.ac.kr');
-  if (!tok) { try { await lmsHop(jar); } catch { } tok = jar.get('xn_api_token', 'canvas.ks.ac.kr'); }
-  if (!tok) return { unavailable: 'token' };
-  const r = await req(jar, CANVAS + path, { headers: { accept: 'application/json', authorization: 'Bearer ' + tok } });
+  const tok = () => jar.get('xn_api_token', 'canvas.ks.ac.kr');
+  const ask = t => req(jar, CANVAS + path, { headers: { accept: 'application/json', authorization: 'Bearer ' + t } });
+  const launch = async () => { try { return await learningxLaunch(jar, courseId); } catch (e) { if (e && e.expired) throw e; return false; } };
+  let t = tok();
+  if (!t) { await launch(); t = tok(); }
+  if (!t) return { unavailable: 'token' };
+  let r = await ask(t);
+  if (r.status === 401 || r.status === 403) { jar.drop('xn_api_token'); await launch(); t = tok(); if (!t) return { unavailable: 'token' }; r = await ask(t); }
   if (r.status === 401 || r.status === 403) return { unavailable: 'token' };
   if (r.status !== 200) return { unavailable: 'status ' + r.status };
   try { const j = JSON.parse(r.text.replace(/^while\(1\);/, '')); return { weeks: Array.isArray(j) ? j : [] }; } catch { return { unavailable: 'json' }; }

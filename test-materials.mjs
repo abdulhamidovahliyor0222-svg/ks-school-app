@@ -16,8 +16,8 @@ const A = '71001', B = '71002';
 const daysAgo = n => new Date(Date.now() - n * 864e5).toISOString();
 
 // ---- mock upstream ----
-let mode = 'ok';
-const reqs = []; const tgCalls = []; let moduleHits = 0; let authSeen = '';
+let mode = 'ok'; let launchMode = 'ok'; let launchSeq = 0; let tabsHits = 0; let formHits = 0;
+const reqs = []; const tgCalls = []; const launchPosts = []; const modulesAuth = []; let moduleHits = 0; let authSeen = '';
 const H = (b, s = 200, h = {}) => new Response(b, { status: s, headers: { 'content-type': 'text/html; charset=utf-8', ...h } });
 const J = (v, s = 200) => new Response(JSON.stringify(v), { status: s, headers: { 'content-type': 'application/json' } });
 const canvasList = [
@@ -38,6 +38,15 @@ const weeks = [
     { content_type: 'attendance_item', title: 'Week 3 handout', url: 'canvas.ks.ac.kr/learningx/lti/lecture_attendance/items/view/5', module_item_id: 202, content_data: { week_position: 3, item_content_data: { content_type: 'file', file_name: 'Week 3 handout.pptx', total_file_size: 4096, updated_at: daysAgo(1), view_url: 'econtents.ks.ac.kr/em/14' } } },
   ] },
 ];
+const lxWeeks = [{ position: 1, title: '1주차', module_items: [
+  { content_type: 'attendance_item', title: 'Week 1 handout', url: 'canvas.ks.ac.kr/learningx/lti/lecture_attendance/items/view/8', module_item_id: 301, content_data: { week_position: 1, item_content_data: { content_type: 'pdf', file_name: 'Week 1 note.pdf', total_file_size: 100, updated_at: daysAgo(1), view_url: 'econtents.ks.ac.kr/em/21' } } },
+  { content_type: 'assignment', title: 'Week 1 homework', url: null, module_item_id: 302, content_data: { week_position: 1, due_at: daysAgo(-3) } },
+] }];
+const ltiPage = '<html><body><form id="tool_form" method="post" action="https://canvas.ks.ac.kr/learningx/lti/modulebuilder">' +
+  '<input type="hidden" name="oauth_signature" value="SIG&amp;X"><input type="hidden" name="oauth_timestamp" value="1700000000">' +
+  '<input type="hidden" name="oauth_nonce" value="N1"><input type="hidden" name="user_id" value="42">' +
+  '<input type="hidden" name="custom_course" value="555"><input type="hidden" name="lis_person_name_full" value="Kim &amp; Lee">' +
+  '<input type="submit" value="Launch"></form></body></html>';
 globalThis.fetch = async (u, o = {}) => {
   const s = String(u); reqs.push(s);
   if (s.includes('api.telegram.org')) {
@@ -55,6 +64,32 @@ globalThis.fetch = async (u, o = {}) => {
   if (/\/api\/v1\/courses\/999$/.test(s) && mode === 'expired') return H('', 302, { location: 'https://canvas.ks.ac.kr/login' });
   if (s.includes('/learningx/api/v1/courses/777/modules')) { moduleHits++; authSeen = (o.headers && (o.headers.authorization || o.headers.Authorization)) || ''; return J(weeks); }
   if (s.includes('/learningx/api/v1/courses/888/modules')) return J([]);
+  if (s.includes('/api/v1/courses/555/files')) return J([canvasList[0]]);
+  if (/\/api\/v1\/courses\/555$/.test(s)) return J({ id: 555, name: 'Launch Course' });
+  if (s.includes('/api/v1/courses/555/tabs')) {
+    tabsHits++;
+    return launchMode === 'notabs' ? J([]) : J([
+      { id: 'home', label: 'Home', type: 'internal', html_url: 'https://canvas.ks.ac.kr/courses/555' },
+      { id: 'syllabus', label: 'Syllabus', type: 'external', html_url: 'https://canvas.ks.ac.kr/courses/555/external_tools/12' },
+      { id: 'context_external_tool_45', label: 'Weekly Learning', type: 'external', html_url: 'https://canvas.ks.ac.kr/courses/555/external_tools/45' },
+    ]);
+  }
+  if (s.includes('/courses/555/external_tools/45')) { formHits++; return launchMode === 'noform' ? H('<html><body>The tool could not be loaded.</body></html>') : H(ltiPage); }
+  if (s === 'https://canvas.ks.ac.kr/learningx/lti/modulebuilder') {
+    launchPosts.push({
+      body: String(o.body || ''),
+      ct: String((o.headers && (o.headers['content-type'] || o.headers['Content-Type'])) || ''),
+      referer: String((o.headers && (o.headers.referer || o.headers.Referer)) || ''),
+    });
+    launchSeq++;
+    const off = launchMode === 'offcanvas';
+    return off ? H('', 302, { location: 'https://econtents.ks.ac.kr/em/1' }) : H('', 302, { location: 'https://canvas.ks.ac.kr/courses/555', 'set-cookie': 'xn_api_token=LX' + launchSeq + '; Path=/; Secure; SameSite=Lax' });
+  }
+  if (s.includes('/learningx/api/v1/courses/555/modules')) {
+    const auth = String((o.headers && (o.headers.authorization || o.headers.Authorization)) || '');
+    modulesAuth.push(auth);
+    return /^Bearer LX\d+$/.test(auth) ? J(lxWeeks) : J({ errors: [{ message: 'unauthorized' }] }, 401);
+  }
   if (s.includes('/files/9001/download')) return mode === 'evil' ? H('', 302, { location: 'https://evil.example/take' }) : H('', 302, { location: 'https://kr.object.gov-ncloudstorage.com/b/9001' });
   if (s.startsWith('https://kr.object.gov-ncloudstorage.com/')) return new Response('PDFDATA', { status: 200, headers: { 'content-type': 'application/pdf', 'content-length': '7' } });
   if (s.includes('/files/9002/download')) return new Response('KOREAN', { status: 200, headers: { 'content-type': 'application/pdf' } });
@@ -210,6 +245,65 @@ console.log('\n# expired session');
   ok(r.status === 409 && r.body.reconnect === true && r.body.error === 'expired', 'expired Canvas session -> the same reconnect error the feed uses');
   ok((await new UserStore(env, A).get('eclass:jar')) === null, 'the dead session is dropped');
   mode = 'ok';
+}
+
+const noToken = JSON.stringify([{ n: '_normandy_session', v: 'SESS', d: 'canvas.ks.ac.kr', p: '/' }]);
+console.log('\n# Weekly Learning: no token -> the LTI launch mints xn_api_token');
+{
+  launchMode = 'ok'; launchSeq = 0; tabsHits = 0; formHits = 0; launchPosts.length = 0; modulesAuth.length = 0;
+  await usA.put('eclass:jar', noToken, { expirationTtl: 3600 });
+  const r = await call('/private/materials?course=555', { token: tokA });
+  ok(r.status === 200 && r.body.ok, 'materials load once the launch supplies the token');
+  ok(tabsHits === 1 && formHits === 1 && launchPosts.length === 1, 'no token -> tabs, external tool page, then exactly one launch POST');
+  const post = launchPosts[0] || {}; const form = new URLSearchParams(post.body || '');
+  ok(/application\/x-www-form-urlencoded/.test(post.ct), 'the launch is posted as a form');
+  ok(form.get('oauth_signature') === 'SIG&X' && form.get('oauth_nonce') === 'N1' && form.get('oauth_timestamp') === '1700000000', 'the signed oauth_* fields are forwarded unchanged (entities decoded)');
+  ok(form.get('user_id') === '42' && form.get('custom_course') === '555' && form.get('lis_person_name_full') === 'Kim & Lee', 'every other hidden field is forwarded too');
+  ok(/external_tools\/45$/.test(post.referer), 'the launch is posted with the tool page as referer');
+  ok(modulesAuth[0] === 'Bearer LX1', 'modules are asked with the freshly minted Bearer token');
+  ok((r.body.weeks || []).some(x => x.week === 1 && x.items.some(i => i.name === 'Week 1 note.pdf')), 'weekly items appear in the material list');
+  ok(r.body.weeks[0].week === null && r.body.weeks[0].items.some(i => i.source === 'canvas'), 'Canvas files are still listed first');
+  const saved = JSON.parse((await new UserStore(env, A).get('eclass:jar')) || '[]');
+  ok(saved.some(c => c.n === 'xn_api_token' && c.v === 'LX1'), 'the session cookie is kept in the saved jar, so the next load reuses it');
+}
+
+console.log('\n# launch form missing -> weekly unavailable, Canvas files still listed');
+{
+  launchMode = 'noform'; launchPosts.length = 0; modulesAuth.length = 0;
+  await usA.put('eclass:jar', noToken, { expirationTtl: 3600 });
+  const r = await call('/private/materials?course=555&refresh=1', { token: tokA });
+  ok(r.status === 200 && r.body.ok, 'the course still loads');
+  ok((r.body.unavailable || []).includes('weekly'), 'weekly is reported as an unavailable source');
+  ok(r.body.weeks.length === 1 && r.body.weeks[0].week === null && r.body.weeks[0].items.length === 1, 'Canvas files are still listed');
+  ok(launchPosts.length === 0, 'nothing is posted when the page has no launch form');
+}
+
+console.log('\n# stale token -> one relaunch and one retry');
+{
+  launchMode = 'ok'; launchSeq = 0; launchPosts.length = 0; modulesAuth.length = 0;
+  await usA.put('eclass:jar', JSON.stringify([{ n: 'xn_api_token', v: 'OLD', d: 'canvas.ks.ac.kr', p: '/' }]), { expirationTtl: 3600 });
+  const r = await call('/private/materials?course=555&refresh=1', { token: tokA });
+  ok((r.body.weeks || []).some(x => x.week === 1), 'the module list loads on the retry');
+  ok(modulesAuth.length === 2 && modulesAuth[0] === 'Bearer OLD' && modulesAuth[1] === 'Bearer LX1', 'stale token: exactly one retry, with the new token');
+  ok(launchPosts.length === 1, 'exactly one relaunch');
+  const saved = JSON.parse((await new UserStore(env, A).get('eclass:jar')) || '[]');
+  ok(!saved.some(c => c.n === 'xn_api_token' && c.v === 'OLD'), 'the stale cookie is not kept');
+}
+
+console.log('\n# the launch never leaves canvas.ks.ac.kr');
+{
+  launchMode = 'offcanvas'; launchPosts.length = 0; modulesAuth.length = 0;
+  await usA.put('eclass:jar', noToken, { expirationTtl: 3600 });
+  const r = await call('/private/materials?course=555&refresh=1', { token: tokA });
+  ok(r.status === 200 && (r.body.unavailable || []).includes('weekly'), 'an off-Canvas redirect leaves weekly unavailable instead of throwing');
+  ok(launchPosts.length === 1, 'the launch itself was still posted');
+}
+
+console.log('\n# launch safety');
+{
+  ok(!reqs.some(u => u.includes('econtents.ks.ac.kr')), 'NO request ever reaches econtents.ks.ac.kr');
+  ok(!reqs.some(u => /lecture_attendance\/items\/view/.test(u)), 'NO request is made to lecture/attendance item urls');
+  ok(!reqs.some(u => /evil\.example/.test(u)), 'NO request is made to a foreign host');
 }
 
 console.log(`\n${fails ? 'FAILED' : 'PASSED'}: ${fails} failure(s)`);
