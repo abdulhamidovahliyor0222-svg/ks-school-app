@@ -1,9 +1,12 @@
-// Sentry error monitoring for the Worker. Privacy first: this app handles student portal passwords,
-// e-class one-time codes and Telegram ids, so nothing request-shaped may leave the Worker.
-// No SENTRY_DSN secret = the SDK stays off (tests, local dev, and any deploy before the secret is set).
+// Sentry error reporting for the Worker, without the @sentry/cloudflare SDK (its OpenTelemetry deps add ~480 KiB to the bundle).
+// It sends one error envelope per error straight to Sentry's ingest API. Errors only: no traces, no breadcrumbs.
+// Privacy first: this app handles student portal passwords, e-class one-time codes, Telegram ids and the bot token.
+// No SENTRY_DSN secret = nothing is sent (tests, local dev, and any deploy before the secret is set).
 
 const REDACTIONS = [
   [/userPass=[^&\s"']*/gi, 'userPass=[redacted]'],
+  [/\b(password|passwd|passcode|otp|pin)\s+[^\s\[]+/gi, '$1 [redacted]'],  // free text: 'password hunter2'
+  [/bot\d+:[A-Za-z0-9_-]+/g, 'bot[redacted]'],  // Telegram bot token, e.g. in api.telegram.org/bot<token>/method
   [/(password|passwd|pw|otp|token|secret|authorization|cookie|x-init-data|x-session)(["']?\s*[:=]\s*)(?:Bearer\s+)?[^\s,&"'}]+/gi, '$1$2[redacted]'],
   [/\bBearer\s+[A-Za-z0-9._~+\/=-]+/g, 'Bearer [redacted]'],
   [/\b\d{6}\b/g, '[code]'],       // e-class / Google Authenticator codes
@@ -17,11 +20,10 @@ export function scrubText(s) {
   return out.slice(0, 500);
 }
 
-// beforeSend: runs on every error event. Remove request data entirely, then redact text that remains.
+// Runs on every event before it is sent. Removes request data entirely, then redacts the text that remains.
 export function scrubEvent(event) {
   if (!event) return event;
   if (event.request) {
-    // keep only the method and the path; never the body, headers, cookies, or query string
     let path = '';
     try { path = new URL(event.request.url).pathname; } catch {}
     event.request = { method: event.request.method, url: path || undefined };
@@ -37,28 +39,70 @@ export function scrubEvent(event) {
   return event;
 }
 
-// Traces carry URLs and cron names only; strip anything else that could identify a student.
-export function scrubTransaction(event) {
-  if (!event) return event;
-  if (event.request) {
-    let path = '';
-    try { path = new URL(event.request.url).pathname; } catch {}
-    event.request = { method: event.request.method, url: path || undefined };
-  }
-  delete event.user;
-  delete event.extra;
-  return event;
+// Set once per request or cron run from env.SENTRY_DSN. Empty = Sentry off.
+let dsn = '';
+export function setSentryDsn(value) { dsn = typeof value === 'string' ? value.trim() : ''; }
+
+function parseDsn(s) {
+  const m = /^https:\/\/([^@\s]+)@([^/\s]+)\/(\d+)$/.exec(s || '');
+  return m ? { key: m[1], host: m[2], projectId: m[3] } : null;
 }
 
-export function sentryOptions(env) {
-  return {
-    dsn: env && env.SENTRY_DSN ? env.SENTRY_DSN : undefined,
+// Stack lines to Sentry frames, oldest first. File names and line numbers only, never locals or arguments.
+function frames(err) {
+  return String((err && err.stack) || '').split('\n').slice(1, 30).map(l => {
+    const m = /at (?:(.+?) \()?(.+?):(\d+):(\d+)\)?$/.exec(l.trim());
+    return m ? { function: scrubText(m[1] || '<anonymous>'), filename: m[2], lineno: +m[3], colno: +m[4], in_app: !/node_modules/.test(m[2]) } : null;
+  }).filter(Boolean).reverse();
+}
+
+function build(level, extra, tags) {
+  return scrubEvent({
+    event_id: globalThis.crypto.randomUUID().replace(/-/g, ''),
+    timestamp: Date.now() / 1000,
+    platform: 'javascript',
+    level,
     environment: 'production',
-    sendDefaultPii: false,
-    tracesSampleRate: 0.05,        // 8 users + a */5 cron: keep traces cheap
-    traceLifecycle: 'static',      // so beforeSendTransaction (our scrubber) really runs
-    beforeSend: scrubEvent,
-    beforeSendTransaction: scrubTransaction,
-    beforeBreadcrumb: () => null,  // no fetch/console breadcrumbs: they hold portal URLs and form fields
-  };
+    logger: 'ks-school-app',
+    contexts: { runtime: { name: 'cloudflare' } },
+    tags: { ...tags },
+    ...extra,
+  });
+}
+
+function send(event) {
+  const d = parseDsn(dsn);
+  if (!d) return Promise.resolve();
+  const body = [
+    JSON.stringify({ event_id: event.event_id, sent_at: new Date().toISOString(), dsn }),
+    JSON.stringify({ type: 'event' }),
+    JSON.stringify(event),
+  ].join('\n') + '\n';
+  return fetch(`https://${d.host}/api/${d.projectId}/envelope/`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/x-sentry-envelope',
+      'x-sentry-auth': `Sentry sentry_version=7, sentry_key=${d.key}, sentry_client=ks-school-app/1.0`,
+    },
+    body,
+  }).catch(() => {});
+}
+
+// Reports one thrown error. Pass ctx so the send finishes after the response is returned.
+export function captureError(err, tags = {}, ctx) {
+  if (!dsn) return Promise.resolve();
+  const e = err && typeof err === 'object' ? err : { message: String(err) };
+  const p = send(build('error', {
+    exception: { values: [{ type: String(e.name || 'Error').slice(0, 80), value: String(e.message || ''), stacktrace: { frames: frames(e) } }] },
+  }, tags));
+  if (ctx && ctx.waitUntil) ctx.waitUntil(p);
+  return p;
+}
+
+// Reports a handled problem that is not a thrown error, such as a failed sync.
+export function captureMessage(message, level = 'warning', tags = {}, ctx) {
+  if (!dsn) return Promise.resolve();
+  const p = send(build(level, { message: String(message) }, tags));
+  if (ctx && ctx.waitUntil) ctx.waitUntil(p);
+  return p;
 }

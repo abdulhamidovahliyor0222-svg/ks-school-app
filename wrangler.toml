@@ -2,7 +2,6 @@ name = "ks-school-app"
 main = "worker.js"
 compatibility_date = "2026-10-01"
 workers_dev = true
-compatibility_flags = ["nodejs_compat"]  # required by @sentry/cloudflare
 
 [assets]
 directory = "./public"
