@@ -574,7 +574,7 @@
     "privacyNotice": "Конфиденциальность",
     "delete": "Удалить аккаунт и данные",
     "signOut": "Выйти",
-    "session": "Сессия",
+    "session": "Вход в приложение",
     "needsPassword": "Введите пароль от портала ещё раз.",
     "yourControls": "Ваши данные — под вашим контролем",
     "name": "Имя",
@@ -588,7 +588,7 @@
     "saved": "Сохранён",
     "notSaved": "Не сохранён",
     "forgetNote": "Если забыть пароль, уже синхронизированные данные останутся; следующая синхронизация спросит пароль снова.",
-    "sessionUntilEclass": "Подключено · сессия до {when}",
+    "sessionUntilEclass": "Подключено · вход в e-class до {when}",
     "connectHint": "Один код authenticator откроет задания и оценки.",
     "disconnect": "Отключить e-class",
     "disconnectHint": "Удалить сохранённую сессию e-class. Синхронизированные данные останутся.",
@@ -596,6 +596,7 @@
     "eraseNote": "Стирает все записи, которые приложение хранит о вас.",
     "signInSection": "Вход",
     "eclassSection": "E-class",
+    "eclassTitle": "E-class",
     "privacySection": "Конфиденциальность",
     "passwordNeeded": "Нужен пароль",
     "syncYourPortal": "Синхронизируйте портал",
@@ -950,7 +951,8 @@
     "saveEmail": "Сохранить почту",
     "editTitle": "Изменить адрес почты",
     "editHint": "Вставьте адрес из учебного плана или e-class. Он сохраняется только в вашем аккаунте.",
-    "editAria": "Изменить почту: {name}"
+    "editAria": "Изменить почту: {name}",
+    "addEmail": "Добавить почту"
   },
   "ai": {
     "title": "E-class ИИ",

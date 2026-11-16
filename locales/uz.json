@@ -574,7 +574,7 @@
     "privacyNotice": "Maxfiylik bildirishnomasi",
     "delete": "Akkaunt va maʼlumotlarni oʻchirish",
     "signOut": "Chiqish",
-    "session": "Sessiya",
+    "session": "Ilovaga kirish",
     "needsPassword": "Portal parolini qayta kiriting.",
     "yourControls": "Maʼlumotlaringiz — oʻz qoʻlingizda",
     "name": "Ism",
@@ -588,7 +588,7 @@
     "saved": "Saqlangan",
     "notSaved": "Saqlanmagan",
     "forgetNote": "Parolni unutish sinxronlangan maʼlumotni oʻchirmaydi; keyingi sinxronlashda qayta soʻraladi.",
-    "sessionUntilEclass": "Ulangan · sessiya {when} gacha",
+    "sessionUntilEclass": "Ulangan · e-classga kirish {when} gacha",
     "connectHint": "Bitta authenticator kodi topshiriq va baholarni ochadi.",
     "disconnect": "E-classni uzish",
     "disconnectHint": "Saqlangan e-class sessiyasi oʻchiriladi. Sinxronlangan maʼlumot qoladi.",
@@ -596,6 +596,7 @@
     "eraseNote": "Ilova siz uchun saqlagan barcha yozuvlarni oʻchiradi.",
     "signInSection": "Kirish",
     "eclassSection": "E-class",
+    "eclassTitle": "E-class",
     "privacySection": "Maxfiylik",
     "passwordNeeded": "Parol kerak",
     "syncYourPortal": "Portalni sinxronlang",
@@ -950,7 +951,8 @@
     "saveEmail": "Emailni saqlash",
     "editTitle": "Professor emailini tahrirlash",
     "editHint": "Manzilni sillabus yoki e-classdan qoʻying. U faqat hisobingizda saqlanadi.",
-    "editAria": "{name} emailini tahrirlash"
+    "editAria": "{name} emailini tahrirlash",
+    "addEmail": "Email qoʻshish"
   },
   "ai": {
     "title": "E-class AI",

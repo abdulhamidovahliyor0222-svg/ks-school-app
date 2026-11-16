@@ -745,7 +745,7 @@ button:focus-visible,a:focus-visible,[role=button]:focus-visible,[role=switch]:f
 /* 2026-11-10 visual fixes: greeting, next-class, banner CTA, picker notify, nav padding, login safe-area */
 #view{padding-bottom:4px}
 .home-hero .hero-in .col{flex:1;min-width:0}
-.home-hero h1.hero-name{font:800 30px/36px var(--font-sans);letter-spacing:-.02em;margin:2px 0 4px;max-width:100%;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;word-break:break-word}
+.home-hero h1.hero-name{font:800 30px/36px var(--font-sans);letter-spacing:-.02em;margin:2px 0 4px;max-width:100%;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:keep-all;overflow-wrap:break-word}
 .home-hero h1.hero-name.long{font-size:22px;line-height:26px}
 .home-hero h1.hero-name.xlong{font-size:18px;line-height:22px}
 .home-hero .next .k{display:flex;justify-content:space-between;align-items:center;gap:8px;color:color-mix(in srgb,var(--color-on-brand) 80%,transparent);opacity:1}
@@ -1029,3 +1029,10 @@ html:has(#nav:not([style*="display: none"]):not([style*="display:none"])) #app{
 @media (prefers-reduced-motion:reduce){
   .home-hero .blob,.home-hero .art,.hero .orb,.hero .art,.lg-orb{animation:none!important}
 }
+
+/* live-data fixes 2026-11-16 */
+/* Hangul breaks between words only: the greeting name (hero rule above) and the Account name value. */
+.acct .kv .acct-name{word-break:keep-all;overflow-wrap:break-word}
+/* Timetable week view: the current-time line and its dot pass behind class blocks, so block titles stay readable. */
+.nowline{z-index:0}
+.blk{z-index:1}

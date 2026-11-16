@@ -416,7 +416,7 @@ function D() {
 function portalMe() { return (S.data && S.data.me) || (S.me && S.me.me) || S.me || {}; }
 function studentName(fallback) {
   const me = portalMe();
-  const n = L.displayName ? L.displayName(me, '') : (me.name || '');
+  const n = L.displayName ? L.displayName(me, '', currentLang()) : (me.name || '');
   const tg = me.telegram_first_name || '';
   if (n && n !== tg) return n;
   return fallback || tx('app.student') || 'Student';
@@ -957,7 +957,7 @@ const SUBS = {
     const until = ec.until ? new Date(ec.until).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }) : '';
     return subHero(tx('account.title'), tx('account.yourControls'), 'icon_settings_256.svg') + (S.acctErr ? `<div class="banner danger in"><div class="bt2"><b>${esc(tx('home.refreshFailed'))}</b><span>${esc(S.acctErr)}</span></div><button class="btn btn-primary banner-cta" data-act="retryaccount">${esc(tx('common.retry'))}</button></div>` : '') + `<div class="wrap acct tab-clear">
       <section class="sec"><div class="glass pad in">
-        <div class="kv"><span>${esc(tx('account.name'))}</span><b>${esc(a.name || studentName('—'))}</b></div>
+        <div class="kv"><span>${esc(tx('account.name'))}</span><b class="acct-name">${esc(a.name || studentName('—'))}</b></div>
         <div class="kv"><span>${esc(tx('account.studentId'))}</span><b>${esc(a.studentId || tx('account.notSignedIn'))}</b></div>
         <div class="kv"><span>${esc(tx('account.session'))}</span><b>${esc(a.sessionExp ? tx('account.sessionUntil', { when: kday(a.sessionExp) }) : sessInfo())}</b></div>
         <div class="kv"><span>${esc(tx('account.consentGiven'))}</span><b>${a.consentAt ? esc(shortDate(String(a.consentAt).slice(0, 10))) : '—'}</b></div>
@@ -966,7 +966,7 @@ const SUBS = {
         ${row('forgetpw', I.user, tx('account.savedPassword'), a.savedPassword ? tx('account.savedHint') : tx('account.notSavedHint'), a.savedPassword ? '<span class="badge ok">' + esc(tx('account.saved')) + '</span>' : '<span class="badge">' + esc(tx('account.notSaved')) + '</span>')}
       </div><p class="note" style="margin:8px 4px 0">${esc(tx('account.forgetNote'))}</p></section>
       <section class="sec">${secH(tx('account.eclassSection'), null)}<div class="glass rows">
-        ${row('eclassreconnect', I.alarm, ec.connected ? tx('more.reconnect') : tx('home.connectEclass'), ec.connected ? (until ? tx('account.sessionUntilEclass', { when: until }) : tx('account.connected')) : tx('account.connectHint'), `<span class="badge ${ec.connected ? 'ok' : 'cool'}">${esc(ec.connected ? tx('common.on') : tx('common.off'))}</span>`)}
+        ${row('eclassreconnect', I.alarm, ec.connected ? tx('account.eclassTitle') : tx('more.reconnect'), ec.connected ? (until ? tx('account.sessionUntilEclass', { when: until }) : tx('account.connected')) : tx('account.connectHint'), `<span class="badge ${ec.connected ? 'ok' : 'cool'}">${esc(ec.connected ? tx('common.on') : tx('common.off'))}</span>`)}
         ${ec.connected ? row('eclassdisconnect', I.warn, tx('account.disconnect'), tx('account.disconnectHint')) : ''}
       </div></section>
       <section class="sec">${secH(tx('account.privacySection'), null)}<div class="glass rows">
@@ -1299,9 +1299,13 @@ SUBS_EXTRA = {
       const sub = [c.role || c.course].filter(Boolean).join(' · ');
       const edit = c.office ? '' : `<button class="mailbtn" data-cedit="${esc(c.id)}" aria-label="${esc(tx('contacts.editAria', { name: c.name }))}">${I.gear}</button>`;
       const missing = !c.email && !c.office;
+      // No address on file: the shadowed "Add email" opens the same paste-email sheet as the gear.
+      const mailAct = missing
+        ? `<button class="act ghosty" data-cedit="${esc(c.id)}" aria-label="${esc(tx('contacts.addEmail'))}">${I.mail}<span>${esc(tx('contacts.addEmail'))}</span></button>`
+        : `<button class="act" data-cct="${esc(c.id)}">${I.mail}<span>${esc(tx('contacts.email'))}</span></button>`;
       const mailLine = c.email ? `<div class="s">${esc(c.email)}</div>` : (missing ? `<div class="s mail-missing">${esc(mailLbl)}</div>` : '');
       const del = c.manual ? `<button class="mailbtn" data-cdel="${esc(c.id)}" aria-label="${esc(tx('contacts.deleteAria'))}">✕</button>` : '';
-      return `<div class="row crow in" style="animation-delay:${i * 30}ms">${avatar(c.name, c.office ? '#4C8DFF' : d.C.color(c.course))}<div class="bd"><div class="crow-h"><div class="crow-id"><div class="t">${esc(c.name)}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ''}</div><div class="crow-acts">${del}${edit}<button class="act" data-cct="${esc(c.id)}">${I.mail}<span>${esc(tx('contacts.email'))}</span></button></div></div>${mailLine}</div></div>`;
+      return `<div class="row crow in" style="animation-delay:${i * 30}ms">${avatar(c.name, c.office ? '#4C8DFF' : d.C.color(c.course))}<div class="bd"><div class="crow-h"><div class="crow-id"><div class="t">${esc(c.name)}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ''}</div><div class="crow-acts">${del}${edit}${mailAct}</div></div>${mailLine}</div></div>`;
     };
     return subHero(tx('contacts.title'), tx('contacts.sub'), 'icon_portal_256.svg') + (S.contactsErr ? `<div class="banner danger in"><div class="bt2"><b>${esc(tx('home.refreshFailed'))}</b><span>${esc(S.contactsErr)}</span></div><button class="btn btn-primary banner-cta" data-act="retrycontacts">${esc(tx('common.retry'))}</button></div>` : '') + `<div class="wrap tab-clear"><section class="sec"><button class="btn full" data-act="addcontact">+ ${esc(tx('contacts.add'))}</button></section>
       <section class="sec">${secH(tx('contacts.professors'), profs.length)}${profs.length ? `<div class="glass rows">${profs.map(row).join('')}</div>` : `<div class="glass caught"><span class="em">👩‍🏫</span><div><b>${esc(tx('contacts.noProfessors'))}</b><p>${esc(tx('contacts.noProfessorsHint'))}</p></div></div>`}</section>

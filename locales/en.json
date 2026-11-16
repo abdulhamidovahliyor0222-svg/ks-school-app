@@ -574,7 +574,7 @@
     "privacyNotice": "Privacy notice",
     "delete": "Delete my account & data",
     "signOut": "Sign out",
-    "session": "Session",
+    "session": "App sign-in",
     "needsPassword": "Please enter your portal password again.",
     "yourControls": "Your data, your controls",
     "name": "Name",
@@ -588,7 +588,7 @@
     "saved": "Saved",
     "notSaved": "Not saved",
     "forgetNote": "Forgetting the password keeps your synced data; only future syncs will ask again.",
-    "sessionUntilEclass": "Connected · session until {when}",
+    "sessionUntilEclass": "Connected · e-class login until {when}",
     "connectHint": "One Authenticator code connects your assignments and grades.",
     "disconnect": "Disconnect e-class",
     "disconnectHint": "Delete the saved e-class session. Synced data stays.",
@@ -596,6 +596,7 @@
     "eraseNote": "Erases every row the app stores for you.",
     "signInSection": "Sign-in",
     "eclassSection": "E-class",
+    "eclassTitle": "E-class",
     "privacySection": "Privacy",
     "passwordNeeded": "Password needed",
     "syncYourPortal": "Sync your portal",
@@ -950,7 +951,8 @@
     "saveEmail": "Save email",
     "editTitle": "Edit professor email",
     "editHint": "Paste the address from the syllabus or e-class. It is saved only on your account.",
-    "editAria": "Edit email for {name}"
+    "editAria": "Edit email for {name}",
+    "addEmail": "Add email"
   },
   "ai": {
     "title": "E-class AI",
