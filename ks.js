@@ -479,6 +479,8 @@ export async function canvasCourse(jar, courseId) {
 // per page load, so the page is fetched and its form posted back unchanged and immediately. The launch only opens the
 // module list page — item urls, lecture_attendance/items/view and econtents are never requested here.
 const LX_TOOL_ID = 45;
+// TEMP diagnostics for the Weekly Learning launch: paths, statuses and cookie NAMES only (no values, no query strings).
+const lxlog = (...a) => { try { console.log('[lx]', ...a.map(x => typeof x === 'string' && /^https?:/.test(x) ? new URL(x).pathname : x)); } catch { } };
 const onCanvas = u => { try { const x = new URL(u, CANVAS); return x.hostname === 'canvas.ks.ac.kr' || x.hostname.endsWith('.canvas.ks.ac.kr'); } catch { return false; } };
 function formAttrs(s) {
   const o = {};
@@ -518,15 +520,18 @@ export async function learningxLaunch(jar, courseId) {
   const home = CANVAS + '/courses/' + encodeURIComponent(courseId);
   const pageUrl = new URL(await findWeeklyTool(jar, courseId), home).href;
   const page = await req(jar, pageUrl, { referer: home });
+  lxlog('page', page.status, pageUrl, 'forms=' + (String(page.text).match(/<form\b/gi) || []).length, 'lx=' + /\/learningx\//i.test(page.text));
   if (page.status >= 300 && page.status < 400) throw Object.assign(new Error('canvas session expired (' + page.status + ')'), { expired: true });
   const form = ltiForm(page.text, page.url);
   // only the Weekly Learning module list (modulebuilder) is ever launched; never an attendance or lecture tool
+  lxlog('form', form ? form.action : 'none', 'fields=' + (form ? form.fields.length : 0));
   if (!form || !onCanvas(form.action) || !/\/learningx\/lti\/modulebuilder/i.test(form.action)) return false;
   let hop = { url: form.action, method: 'POST', body: new URLSearchParams(form.fields).toString() };
   let prev = pageUrl;
   for (let i = 0; i < 5 && hop; i++) {
     if (!onCanvas(hop.url)) return false;
     const x = await req(jar, hop.url, { method: hop.method || 'GET', body: hop.body, referer: prev });
+    lxlog('hop', i, hop.method || 'GET', x.status, hop.url, '->', x.location || '', 'cookies=' + jar.c.filter(c => /canvas/.test(c.d)).map(c => c.n).join(','), 'snip=' + String(x.text).replace(/\s+/g, ' ').replace(/[A-Za-z0-9_-]{24,}/g, '#').slice(0, 160));
     prev = x.url;
     if (x.status >= 300 && x.status < 400 && x.location) {
       let path = ''; try { path = new URL(x.location).pathname; } catch { }
@@ -546,11 +551,13 @@ export async function weeklyModules(jar, courseId) {
   const ask = t => req(jar, CANVAS + path, { headers: { accept: 'application/json', authorization: 'Bearer ' + t } });
   const launch = async () => { try { return await learningxLaunch(jar, courseId); } catch (e) { if (e && e.expired) throw e; return false; } };
   let t = tok();
-  if (!t) { await launch(); t = tok(); }
+  lxlog('start', courseId, 'hasToken=' + !!t);
+  if (!t) { await launch(); t = tok(); lxlog('afterLaunch', 'hasToken=' + !!t); }
   if (!t) return { unavailable: 'token' };
-  let r = await ask(t);
-  if (r.status === 401 || r.status === 403) { jar.drop('xn_api_token'); await launch(); t = tok(); if (!t) return { unavailable: 'token' }; r = await ask(t); }
-  if (r.status === 401 || r.status === 403) return { unavailable: 'token' };
+  const bad = st => st === 400 || st === 401 || st === 403; // a stale or foreign token answers 400 here, not only 401
+  let r = await ask(t); lxlog('modules', r.status, bad(r.status) ? String(r.text).replace(/\s+/g, ' ').slice(0, 160) : '');
+  if (bad(r.status)) { jar.drop('xn_api_token'); await launch(); t = tok(); lxlog('relaunch', 'hasToken=' + !!t); if (!t) return { unavailable: 'token' }; r = await ask(t); lxlog('modules2', r.status, bad(r.status) ? String(r.text).replace(/\s+/g, ' ').slice(0, 160) : ''); }
+  if (bad(r.status)) return { unavailable: 'token' };
   if (r.status !== 200) return { unavailable: 'status ' + r.status };
   try { const j = JSON.parse(r.text.replace(/^while\(1\);/, '')); return { weeks: Array.isArray(j) ? j : [] }; } catch { return { unavailable: 'json' }; }
 }
