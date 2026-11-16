@@ -1,7 +1,8 @@
 import { translateItems, trHashes } from './tr.js';
 // ks-school-app (multi-user): Telegram Mini App + API for Kyungsung University students. Unofficial; not affiliated with the university.
 // Every student signs in with their OWN portal account. All private data is keyed by the Telegram user id verified from initData.
-import { portalLogout, portalLogin, scrapePortalJar, eclassStart, eclassSubmitOtp, canvasCourses, canvasAssignments, canvasInstructors, canvasAnnouncements, lmsHop, canvasAlive, Jar, LoginFailed, req as ksReq, portalReason, portalReasonCode } from './ks.js';
+import { portalLogout, portalLogin, scrapePortalJar, eclassStart, eclassSubmitOtp, canvasCourses, canvasAssignments, canvasInstructors, canvasSyllabusEmails, canvasAnnouncements, lmsHop, canvasAlive, Jar, LoginFailed, req as ksReq, portalReason, portalReasonCode } from './ks.js';
+import './public/faculty.js'; // name folding / Hangul romanization only (the public directory data is loaded by the client)
 import { UserStore, validUid, touchUser, getUser, uidForSid, bindSid, unbindSid, listUsers, listFlowUsers, listInactiveUsers, getGuard, setGuard, enqueueAll, takeOutbox, dropOutbox, purgeExpired, purgeTrHashes } from './store.js';
 import { ensureInvite, inviteSummary, claimReferral, markReferredSignedIn, handleBotStart, welcomeHtml, startWelcomeCaption, movedToNewBotHtml, startPayload, savePortalProfile, readDisplayProfile } from './referrals.js';
 import { BOT_USERNAME as FALLBACK_BOT_USERNAME, BOT_USERNAME_OLD, inviteLinks, inviteShareText, parseRefCode, prettyInviteLink } from './names.js';
@@ -210,6 +211,198 @@ const putBoard = (env, b) => env.KV.put(BOARD_KEY, JSON.stringify(b));
 const storeFor = (env, us, tab) => PRIVATE_TABS.includes(tab) ? us : env.KV;
 async function getItems(store, tab) { return (await store.get('items:' + tab, 'json')) || []; }
 
+// ---------- professor emails (per-student sync + shared staff-only directory) ----------
+const TWO_CHAR_SURNAMES = new Set(['남궁', '황보', '제갈', '선우', '독고', '사공', '서문']);
+const SURNAME_VARIANTS = {
+  park: 'park', bak: 'park', pak: 'park', pack: 'park',
+  lee: 'lee', yi: 'lee', rhee: 'lee', li: 'lee', ree: 'lee',
+  choi: 'choi', choe: 'choi', chwe: 'choi', choy: 'choi',
+  kim: 'kim', gim: 'kim', kimm: 'kim',
+  jung: 'jung', jeong: 'jung', chung: 'jung', joung: 'jung', cheong: 'jung',
+  kang: 'kang', gang: 'kang',
+  cho: 'cho', jo: 'cho', joh: 'cho', choh: 'cho',
+  yoon: 'yoon', yun: 'yoon', youn: 'yoon',
+  jang: 'jang', chang: 'jang',
+  lim: 'lim', im: 'lim', rim: 'lim',
+  shin: 'shin', sin: 'shin',
+  kwon: 'kwon', gwon: 'kwon',
+  hwang: 'hwang', whang: 'hwang',
+  ahn: 'ahn', an: 'ahn',
+  oh: 'oh', o: 'oh',
+  seo: 'seo', suh: 'seo',
+  han: 'han', song: 'song', hong: 'hong',
+  yu: 'yu', yoo: 'yu', you: 'yu',
+  moon: 'moon', mun: 'moon',
+  son: 'son', sohn: 'son',
+  bae: 'bae', nam: 'nam', ha: 'ha',
+  kwak: 'kwak', gwak: 'kwak',
+  jeon: 'jeon', chun: 'jeon', joen: 'jeon',
+  noh: 'noh', no: 'noh', heo: 'heo', huh: 'heo',
+  ko: 'ko', go: 'ko',
+};
+const CANON_SURNAMES = new Set(Object.values(SURNAME_VARIANTS));
+const canonSurname = tok => SURNAME_VARIANTS[String(tok || '').toLowerCase().replace(/[^a-z]/g, '')] || String(tok || '').toLowerCase().replace(/[^a-z]/g, '');
+function profNameParts(name) {
+  const F = globalThis.KSFaculty || {};
+  const raw = String(name || '').trim();
+  const stripped = F.stripTitle ? F.stripTitle(raw) : raw;
+  const ko = (stripped.match(/[\uac00-\ud7a3]+/g) || []).join('');
+  if (ko) {
+    const chars = [...ko];
+    const two = chars.length >= 3 && TWO_CHAR_SURNAMES.has(chars.slice(0, 2).join(''));
+    const cut = two ? 2 : 1;
+    const roman = s => (F.romanizeKo ? F.romanizeKo(s) : s).toLowerCase().replace(/[^a-z]/g, '');
+    const surname = canonSurname(roman(chars.slice(0, cut).join('')));
+    const given = roman(chars.slice(cut).join(''));
+    return { surname, given, tokens: [surname, given].filter(Boolean) };
+  }
+  const toks = stripped.toLowerCase().split(/[^a-z]+/).filter(Boolean).map(canonSurname);
+  if (!toks.length) return { surname: '', given: '', tokens: [] };
+  const known = toks.find(t => CANON_SURNAMES.has(t));
+  const surname = known || (toks.length >= 2 ? toks[toks.length - 1] : '');
+  const gi = surname ? toks.indexOf(surname) : -1;
+  const given = (gi >= 0 ? toks.filter((_, i) => i !== gi) : toks).join('');
+  return { surname, given, tokens: [surname, given].filter(Boolean) };
+}
+function profNameKey(name) {
+  const p = profNameParts(name);
+  if (!p.tokens.length) return '';
+  return 'en:' + [...new Set(p.tokens)].sort().join('|');
+}
+function sameProfName(a, b) {
+  const F = globalThis.KSFaculty;
+  if (F && F.sameProfessorName) { try { if (F.sameProfessorName(a, b)) return true; } catch { } }
+  const ka = profNameKey(a), kb = profNameKey(b);
+  return !!ka && ka === kb;
+}
+const isStaffDomain = email => /@(?:[a-z0-9-]+\.)*(?:ks|kyungsung)\.ac\.kr$/i.test(String(email || ''));
+// Hand-saved Contacts addresses never reach the shared table; only the university domain or a syllabus-published address do.
+const staffEmailAllowed = (email, source) => source === 'syllabus' || isStaffDomain(email);
+function emailNameMatch(name, email, context) {
+  const { surname, given } = profNameParts(name);
+  if (!surname && !given) return false;
+  const local = String(email || '').split('@')[0].toLowerCase();
+  const compact = local.replace(/[^a-z0-9]/g, '');
+  const ctx = String(context || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const ls = !!surname && compact.includes(surname), lg = !!given && compact.includes(given);
+  const cs = !!surname && ctx.includes(surname), cg = !!given && ctx.includes(given);
+  if (surname && given) {
+    // At least one name token must be in the address itself; otherwise a neighbouring professor's name in the
+    // 80-char context window could claim a colleague's address.
+    if (ls && (lg || (cs && cg))) return true;
+    if (lg && cs && cg) return true;
+    const gi = given[0];
+    return !!gi && ls && (compact.startsWith(surname + gi) || compact.startsWith(gi + surname));
+  }
+  return ls || lg;
+}
+function pickBestEmail(hits, name) {
+  return hits.slice().sort((a, b) =>
+    (isStaffDomain(b.email) ? 1 : 0) - (isStaffDomain(a.email) ? 1 : 0) ||
+    (emailNameMatch(name, b.email, b.context) ? 1 : 0) - (emailNameMatch(name, a.email, a.context) ? 1 : 0)
+  )[0];
+}
+// One instructor with one syllabus address is unambiguous. Otherwise the name must back the address (local part or nearby text).
+function attachSyllabusEmails(instructors, emails) {
+  const list = Array.isArray(emails) ? emails : [];
+  if (!instructors.length) return;
+  if (instructors.length === 1 && list.length === 1) {
+    const it = instructors[0];
+    if (!it.email) { it.email = list[0].email; it.emailSource = 'syllabus'; }
+    else it.emailSource = 'eclass-profile';
+    return;
+  }
+  for (const it of instructors) {
+    if (it.email) { it.emailSource = 'eclass-profile'; continue; }
+    const name = it.professor || it.title || '';
+    const hits = list.filter(e => emailNameMatch(name, e.email, e.context));
+    if (!hits.length) continue;
+    const best = pickBestEmail(hits, name);
+    it.email = best.email; it.emailSource = 'syllabus';
+  }
+}
+async function saveProfEmail(env, universityId, name, email, source) {
+  if (!env || !env.DB || !universityId || !email) return;
+  const key = profNameKey(name); if (!key) return;
+  const now = Date.now();
+  try {
+    await env.DB.prepare('INSERT INTO prof_emails (university_id, name_key, email, source, first_seen, last_seen, seen_count) VALUES (?1, ?2, ?3, ?4, ?5, ?5, 1) ON CONFLICT(university_id, name_key, email) DO UPDATE SET last_seen = ?5, seen_count = prof_emails.seen_count + 1, source = excluded.source')
+      .bind(String(universityId), key, String(email).toLowerCase(), String(source || ''), now).run();
+  } catch (e) { if (!/no such table|no such column/i.test(String(e && e.message))) throw e; } // migration not applied yet: no directory, no crash
+}
+// One D1 round trip returns the student's university/language plus every matching directory address.
+async function lookupProfEmails(env, uid, names) {
+  const out = { emails: new Map(), universityId: '', lang: '' };
+  if (!env || !env.DB || !uid) return out;
+  const keys = [...new Set((names || []).map(profNameKey).filter(Boolean))].slice(0, 60);
+  if (!keys.length) return out;
+  try {
+    const ph = keys.map((_, i) => '?' + (i + 2)).join(',');
+    const r = await env.DB.prepare(`SELECT 'u' AS kind, university_id AS uni, lang AS lang, '' AS name_key, '' AS email, 0 AS last_seen, 0 AS seen_count FROM users WHERE uid = ?1
+      UNION ALL
+      SELECT 'p', university_id, '', name_key, email, last_seen, seen_count FROM prof_emails
+      WHERE university_id = (SELECT university_id FROM users WHERE uid = ?1) AND name_key IN (${ph})`).bind(String(uid), ...keys).all();
+    const best = new Map();
+    for (const row of (r && r.results) || []) {
+      if (row.kind === 'u') { out.universityId = row.uni || ''; out.lang = row.lang || ''; continue; }
+      const score = (Number(row.seen_count) || 0) * 1e13 + (Number(row.last_seen) || 0);
+      const prev = best.get(row.name_key);
+      if (!prev || score > prev.score) best.set(row.name_key, { score, email: row.email });
+    }
+    for (const [k, v] of best) if (v.email) out.emails.set(k, v.email);
+  } catch (e) { if (!/no such table|no such column/i.test(String(e && e.message))) throw e; }
+  return out;
+}
+function professorNameOf(it) {
+  if (!it) return '';
+  if (it.type === 'instructor') return it.professor || it.title || '';
+  if (it.type === 'timetable') return it.professor || '';
+  return '';
+}
+// Fills missing professor addresses from the shared directory (one batched query for the whole feed).
+async function annotateDirectoryEmails(env, uid, items) {
+  const out = { lang: '' };
+  if (!items || !items.length) return out;
+  const names = items.filter(i => !i.email && professorNameOf(i)).map(professorNameOf);
+  if (!names.length) return out;
+  const dir = await lookupProfEmails(env, uid, names);
+  out.lang = dir.lang;
+  if (!dir.emails.size) return out;
+  for (const it of items) {
+    if (it.email) continue;
+    const name = professorNameOf(it); if (!name) continue;
+    const email = dir.emails.get(profNameKey(name));
+    if (email) { it.email = email; it.emailSource = 'directory'; }
+  }
+  return out;
+}
+async function attachAnnouncementEmails(env, us, uid, announcements) {
+  const byCourse = new Map();
+  for (const a of announcements || []) {
+    const list = Array.isArray(a.emails) ? a.emails : [];
+    if (!list.length) continue;
+    const k = a.course || '';
+    if (!byCourse.has(k)) byCourse.set(k, []);
+    byCourse.get(k).push(...list);
+  }
+  if (!byCourse.size) return;
+  const row = await getUser(env, uid); const uni = row && row.university_id ? String(row.university_id) : '';
+  const cur = await getItems(us, 'eclass');
+  let changed = false;
+  for (const it of cur) {
+    if (it.type !== 'instructor') continue;
+    const cands = [...(byCourse.get(it.course) || []), ...(byCourse.get('') || [])];
+    if (!cands.length) continue;
+    const name = it.professor || it.title || '';
+    const hits = cands.filter(e => emailNameMatch(name, e.email, e.context));
+    if (!hits.length) continue;
+    const best = pickBestEmail(hits, name);
+    if (!it.email) { it.email = best.email; it.emailSource = 'announcement'; changed = true; }
+    if (uni && staffEmailAllowed(it.email, it.emailSource || 'announcement')) await saveProfEmail(env, uni, name, it.email, it.emailSource || 'announcement');
+  }
+  if (changed) await us.put('items:eclass', JSON.stringify(cur));
+}
+
 const clean = (v, n = 300) => (v == null ? '' : String(v)).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
 const cleanUrl = u => { try { const x = new URL(String(u)); return x.protocol === 'https:' || x.protocol === 'http:' ? x.href : ''; } catch { return ''; } };
 export function normalize(raw, privateSrc) {
@@ -220,7 +413,7 @@ export function normalize(raw, privateSrc) {
   const type = privateSrc ? (PRIVATE_TYPES.includes(raw.type) ? raw.type : 'notice') : 'notice';
   const title = clean(raw.title); if (!title) return null;
   const it = { tab, type, title, label: clean(raw.label, 60), course: clean(raw.course, 120), date: clean(raw.date, 40), due: clean(raw.due, 40), url: cleanUrl(raw.url), ts: Date.now() };
-  if (privateSrc) for (const k of ['score', 'status', 'day', 'start', 'end', 'room', 'desc', 'professor', 'credits', 'email', 'category']) if (raw[k] != null && raw[k] !== '') it[k] = clean(raw[k], k === 'desc' ? 1000 : 80);
+  if (privateSrc) for (const k of ['score', 'status', 'day', 'start', 'end', 'room', 'desc', 'professor', 'credits', 'email', 'emailSource', 'category']) if (raw[k] != null && raw[k] !== '') it[k] = clean(raw[k], k === 'desc' ? 1000 : 80);
   if (!it.desc) { const body = clean(raw.desc || raw.body || raw.content || '', privateSrc ? 1000 : 4000); if (body) it.desc = body; }
   it.id = clean(raw.id, 120) || [tab, type, it.course, it.title, it.date, it.due].join('|').slice(0, 300);
   return it;
@@ -397,9 +590,9 @@ async function prepareInviteShare(env, origin, code, username, uid) {
   return (r && r.ok && r.result && r.result.id) ? String(r.result.id) : '';
 }
 
-async function invitePayload(env, uid, origin) {
+async function invitePayload(env, uid, origin, { lang: knownLang = '' } = {}) {
   const username = await resolveBotUsername(env);
-  const lang = (await userLang(env, uid)) || 'en';
+  const lang = knownLang || (await userLang(env, uid)) || 'en';
   const inv = await inviteSummary(env, uid, { username, lang });
   let preparedId = '';
   try { preparedId = await prepareInviteShare(env, origin, inv.code, username, uid); } catch {}
@@ -773,15 +966,31 @@ export async function continueEclass(env, us, uid, origin) {
       await save({ stage: r.courses.length ? 'assign' : 'ann', courses: r.courses, cursor: 0, tries: 0 }); await setSync(us, { status: 'eclass_loading', message: 'Loading assignments…' }); await saveEclassJar(env, us, uid, jar);
       return { ok: true, continue: true, stage: 'assign' }; }
     if (step === 'assign') { const items = []; const errs = flow.errors || []; const part = flow.courses.slice(flow.cursor, flow.cursor + COURSES_PER_STEP);
+      const contacts = (await us.get('contacts', 'json')) || [];
+      const uniRow = await getUser(env, uid); const uniId = uniRow && uniRow.university_id ? String(uniRow.university_id) : '';
       for (const c of part) {
         try { items.push(...await canvasAssignments(jar, c)); } catch (e) { if (e.expired || e.budget) throw e; errs.push(c.name + ': ' + e.message); }
-        try { items.push(...await canvasInstructors(jar, c)); } catch (e) { if (e.expired) throw e; }
+        let instructors = [];
+        try { instructors = await canvasInstructors(jar, c); } catch (e) { if (e.expired) throw e; }
+        if (instructors.length) {
+          try { attachSyllabusEmails(instructors, await canvasSyllabusEmails(jar, c)); } catch (e) { if (e.expired) throw e; }
+          for (const it of instructors) {
+            if (!it.email) continue;
+            // The student's own saved Contacts address wins and is never copied into the shared directory.
+            const hand = contacts.find(x => x && x.email && x.name && sameProfName(x.name, it.professor || it.title));
+            if (hand) { it.email = ''; it.emailSource = ''; continue; }
+            if (!it.emailSource) it.emailSource = 'eclass-profile';
+            if (uniId && staffEmailAllowed(it.email, it.emailSource)) await saveProfEmail(env, uniId, it.professor || it.title, it.email, it.emailSource);
+          }
+          items.push(...instructors);
+        }
       }
       await storePrivate(env, us, uid, origin, items, TR_PER_STEP); const cursor = flow.cursor + part.length;
       await save({ ...flow, stage: cursor >= flow.courses.length ? 'ann' : 'assign', cursor, errors: errs, n: (flow.n || 0) + items.length, tries: 0 });
       await setSync(us, { status: 'eclass_loading', message: `Loading assignments (${cursor}/${flow.courses.length})…` }); return { ok: true, continue: true, stage: 'assign', cursor }; }
     if (step === 'ann') { let items = []; const errs = flow.errors || [];
       try { items = await canvasAnnouncements(jar, flow.courses || []); } catch (e) { if (e.expired || e.budget) throw e; errs.push('announcements: ' + e.message); }
+      try { await attachAnnouncementEmails(env, us, uid, items); } catch (e) { if (e.expired) throw e; errs.push('professor emails: ' + e.message); }
       const s = await storePrivate(env, us, uid, origin, items, TR_PER_STEP); await us.delete('eclass:flow');
       await saveEclassJar(env, us, uid, jar);
       const done = new Date().toISOString(); await setSync(us, { status: 'ok', message: errs.length ? 'partial: ' + errs.join('; ').slice(0, 200) : '', lastSynced: done, eclass: { ok: true, items: (flow.n || 0) + items.length, added: s.added, errors: errs, at: done } });
@@ -1133,7 +1342,8 @@ export default {
         if (p === '/api/feed' && req.method === 'GET') {
           const [state, board, ...lists] = await Promise.all([getState(us), getBoard(env), ...TABS.map(t => getItems(storeFor(env, us, t), t))]);
           const items = {}; TABS.forEach((t, i) => (items[t] = lists[i]));
-          const [cred, jar, prof, invite] = await Promise.all([us.get('cred', 'json'), us.get('eclass:jar'), readDisplayProfile(us, v.user.first_name), invitePayload(env, uid, origin)]);
+          const known = await annotateDirectoryEmails(env, uid, [...(items.eclass || []), ...(items.portal || [])]);
+          const [cred, jar, prof, invite] = await Promise.all([us.get('cred', 'json'), us.get('eclass:jar'), readDisplayProfile(us, v.user.first_name), invitePayload(env, uid, origin, { lang: known.lang })]);
           const c = cred || {}; const ps = state.privateSync;
           const due = (!ps.userRunAt || Date.now() - Date.parse(ps.userRunAt) >= SYNC_EVERY_MS) && ps.status !== 'login_blocked';
           const connected = !!jar;
@@ -1155,7 +1365,17 @@ export default {
           return json({ ok: true, ...res });
         }
         if (p === '/api/contacts') {
-          if (req.method === 'GET') return json({ contacts: (await us.get('contacts', 'json')) || [] });
+          if (req.method === 'GET') {
+            const list = (await us.get('contacts', 'json')) || [];
+            const missing = list.filter(c => c && c.name && !c.email).map(c => c.name);
+            const dir = missing.length ? await lookupProfEmails(env, uid, missing) : { emails: new Map() };
+            const contacts = list.map(c => {
+              if (!c || c.email) return c;
+              const email = dir.emails.get(profNameKey(c.name));
+              return email ? { ...c, email, emailSource: 'directory' } : c;
+            });
+            return json({ contacts });
+          }
           if (req.method === 'POST') {
             const b = await req.json().catch(() => ({}));
             const list = (Array.isArray(b.contacts) ? b.contacts : []).slice(0, 50).map(c => ({ id: clean(c && c.id, 40) || crypto.randomUUID().slice(0, 8), name: clean(c && c.name, 80), email: clean(c && c.email, 120), role: clean(c && c.role, 80), course: clean(c && c.course, 120), phone: clean(c && c.phone, 40) }))

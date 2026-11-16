@@ -392,7 +392,7 @@ function canvasEmail(u) {
   return '';
 }
 export async function canvasInstructors(jar, c) {
-  const users = await capi(jar, `/api/v1/courses/${c.id}/users?enrollment_type[]=teacher&per_page=50`);
+  const users = await capi(jar, `/api/v1/courses/${c.id}/users?enrollment_type[]=teacher&include[]=email&per_page=50`);
   const items = [];
   for (const u of users || []) {
     const name = String((u && (u.short_name || u.name)) || '').trim();
@@ -401,6 +401,48 @@ export async function canvasInstructors(jar, c) {
     items.push({ source: 'eclass', type: 'instructor', title: name, professor: name, course: c.name, email, url: (u && u.html_url) || (CANVAS + '/courses/' + c.id + '/users/' + u.id), id: 'eci|' + c.id + '|' + u.id });
   }
   return items;
+}
+// Strict enough to reject prose that merely contains an @, loose enough for dotted, plus-tagged and hyphenated staff addresses.
+const EMAIL_RE = /[A-Za-z0-9][A-Za-z0-9._%+'-]{0,63}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z]{2,24})+/g;
+const NON_PERSON_LOCAL = /^(?:noreply|no-reply|donotreply|do-not-reply|mailer-daemon|postmaster)(?:[._+-]|$)/i;
+const IMAGE_TLD = /\.(?:png|jpe?g|gif|webp|svg|bmp|tiff?|ico)$/i;
+function deobfuscateEmails(s) {
+  return String(s || '')
+    .replace(/&#0*64;|&#x0*40;|&commat;/gi, '@')
+    .replace(/\s*\[\s*at\s*\]\s*/gi, '@')
+    .replace(/\s*\(\s*at\s*\)\s*/gi, '@')
+    .replace(/\s*\{\s*at\s*\}\s*/gi, '@')
+    .replace(/([A-Za-z0-9._%+-]+)\s+at\s+([A-Za-z0-9-]+(?:(?:\.|\s*\(dot\)\s*|\s*\[dot\]\s*)[A-Za-z0-9-]+)+)/gi, (_, u, d) => u + '@' + d.replace(/\s*(?:\(dot\)|\[dot\])\s*/gi, '.').replace(/\s+/g, '')); // "kim at ks.ac.kr" only, never "meet at 3pm"
+}
+// Reads emails from already-stripped text. Returns [{ email, context }] with at most 80 chars of surrounding text.
+export function extractEmails(text) {
+  const src = deobfuscateEmails(text);
+  const out = []; const seen = new Set();
+  EMAIL_RE.lastIndex = 0;
+  let m;
+  while ((m = EMAIL_RE.exec(src))) {
+    const email = m[0].toLowerCase().replace(/[.]{2,}/g, '.').replace(/^\.|\.$/g, '');
+    if (!email || seen.has(email)) continue;
+    const local = email.split('@')[0];
+    if (NON_PERSON_LOCAL.test(local)) continue;
+    if (/@(?:[^@]*\.)?example\.(?:com|org|net)$/i.test(email)) continue;
+    if (IMAGE_TLD.test(email)) continue;
+    if (email.length > 254) continue;
+    seen.add(email);
+    const start = Math.max(0, m.index - 40), end = Math.min(src.length, m.index + m[0].length + 40);
+    out.push({ email, context: src.slice(start, end).replace(/\s+/g, ' ').trim().slice(0, 80) });
+  }
+  return out;
+}
+// Course syllabus body (staff often publish office hours + email there). Missing / forbidden / broken -> [], expired session throws.
+export async function canvasSyllabusEmails(jar, c) {
+  try {
+    const course = await capi(jar, `/api/v1/courses/${c.id}?include[]=syllabus_body`);
+    return extractEmails(txt((course && course.syllabus_body) || ''));
+  } catch (e) {
+    if (e && e.expired) throw e;
+    return [];
+  }
 }
 export async function canvasCourses(jar) {
   const courses = await capi(jar, '/api/v1/users/self/courses?enrollment_state=active&include[]=total_scores&per_page=50'); const items = [];
@@ -417,7 +459,10 @@ export async function canvasAssignments(jar, c) {
 }
 export async function canvasAnnouncements(jar, courses) {
   const cname = {}; for (const c of courses) cname[c.id] = c.name; const codes = courses.map(c => 'context_codes[]=course_' + c.id).join('&'); if (!codes) return [];
-  return (await capi(jar, '/api/v1/announcements?' + codes + '&per_page=30')).map(n => ({ source: 'eclass', type: 'announcement', title: n.title, course: cname[(n.context_code || '').replace('course_', '')] || '', date: (n.posted_at || '').slice(0, 10), url: n.html_url, desc: txt(n.message || '').slice(0, 600), id: 'ecn|' + n.id }));
+  return (await capi(jar, '/api/v1/announcements?' + codes + '&per_page=30')).map(n => {
+    const body = txt(n.message || ''); const emails = extractEmails(body);
+    return { source: 'eclass', type: 'announcement', title: n.title, course: cname[(n.context_code || '').replace('course_', '')] || '', date: (n.posted_at || '').slice(0, 10), url: n.html_url, desc: body.slice(0, 600), ...(emails.length ? { emails } : {}), id: 'ecn|' + n.id };
+  });
 }
 // one hop chain from e-class to a Canvas session (used after the portal session is refreshed); stops on portal login pages / loops
 export async function lmsHop(jar, log = () => {}) {
