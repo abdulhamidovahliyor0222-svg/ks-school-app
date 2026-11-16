@@ -211,10 +211,21 @@ const POSTS = {
   grades: ['https://sugang.ks.ac.kr/sug/sug.Sug0051q.do', 'strCommand=DISPLAY01&strGubun=ALL&strGbn=1'],
 };
 
+// Only a status-based answer may become LoginFailed, because that costs the student a strike. A 5xx, throttling, an
+// unexpected redirect or any other non-200 status means the portal is unavailable: a plain Error, never a strike. The
+// page text is never inspected — a wrong-password page can itself contain words like "일시적" or "blocked".
+export function loginOutcome(r) {
+  const status = +r.status || 0, loc = String(r.location || '');
+  const down = () => new Error('portal login unavailable (HTTP ' + status + ')');
+  if (status >= 300 && status < 400) return /login\.do/i.test(loc) ? new LoginFailed('portal rejected the login (status ' + status + ')') : down();
+  if (status !== 200) return down();
+  return new LoginFailed('portal rejected the login (status ' + status + ')');
+}
+
 export async function portalLogin(jar, id, pw, log = () => {}) {
   await req(jar, PORTAL + '/login.do'); log('login.do');
   const r = await req(jar, PORTAL + '/user/login.do', { method: 'POST', referer: PORTAL + '/login.do', body: new URLSearchParams({ userId: id, userPass: pw }).toString() });
-  if (!(r.status >= 300 && r.status < 400 && r.location && r.location.includes('bandi.ks.ac.kr'))) throw new LoginFailed('portal rejected the login (status ' + r.status + ')');
+  if (!(r.status >= 300 && r.status < 400 && r.location && r.location.includes('bandi.ks.ac.kr'))) throw loginOutcome(r);
   log('user/login.do -> bandi');
   const b = await req(jar, r.location, { referer: PORTAL + '/login.do' }); log('bandi ' + b.status + ' -> ' + (b.location || '').split('?')[0]);
   const ap = await req(jar, PORTAL + '/sso/agentProc.jsp', { referer: 'https://bandi.ks.ac.kr/' });
@@ -538,7 +549,7 @@ export function portalReasonCode(err) {
   if (/duplicate/.test(err)) return 'duplicate';
   if (/menu not available/.test(err)) return 'menu';
   if (/agentProc/.test(err)) return 'sso';
-  if (/timeout|abort|HTTP 5|fetch/i.test(err)) return 'down';
+  if (/timeout|abort|HTTP \d{3}|unavailable|fetch/i.test(err)) return 'down';
   return 'failed';
 }
 const PORTAL_REASON_EN = {

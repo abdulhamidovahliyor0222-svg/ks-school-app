@@ -1688,7 +1688,8 @@ async function runContinue() { if (contRun) return; contRun = true; let r = {}, 
       if (r.busy) await new Promise(x => setTimeout(x, 2500));
     }
     if (noFlow) return { noFlow: true };
-    if (r.done) { toast(tx('toast.eclassSynced')); hap('ok'); } else if (r.again) { toast(tx('toast.codeNext')); } else if (r.ok === false) { toast((r.privateSync && r.privateSync.message) || tx('toast.eclassStopped')); hap('error'); }
+    if (r.done && r.status === 'ok') { toast(tx('toast.eclassSynced')); hap('ok'); }
+    else if (r.done) { toast((r.privateSync && r.privateSync.message) || tx('toast.eclassStopped')); hap('error'); } else if (r.again) { toast(tx('toast.codeNext')); } else if (r.ok === false) { toast((r.privateSync && r.privateSync.message) || tx('toast.eclassStopped')); hap('error'); }
   } catch { toast(tx('toast.eclassStillLoading')); } finally { contRun = false; } await load(); return { noFlow: false }; }
 async function load(trigger) {
   S.loading = true; render();
@@ -2335,6 +2336,10 @@ function gate(why) {
 }
 
 // ---- boot ----
+function bootError() {
+  $('#nav').style.display = 'none'; S.loading = false;
+  view.innerHTML = `<div class="gate in">${brandMark()}${illo('waving_hand', 96)}<h2>${esc(tx('gate.serverDown'))}</h2><p>${esc(tx('gate.serverDownHint'))}</p><button class="btn btn-primary" data-act="bootretry">${esc(tx('common.retry'))}</button></div>`;
+}
 async function boot() {
   if (!initData && !DEMO) return gate();
   // Load the stored token BEFORE /api/me. A cache-busting reload used to call /api/me with an empty
@@ -2343,7 +2348,15 @@ async function boot() {
   // Start the feed while /api/me is in flight; load() reuses it instead of asking for the same data twice.
   if (!DEMO && Sess.t) S.feedPre = api('/api/feed', undefined, { quiet401: true }).catch(() => null);
   let me = null;
-  try { me = await api('/api/me'); } catch (e) { if (e.status === 403) return gate(e.why); }
+  try { me = await api('/api/me'); try { sessionStorage.setItem('ks_me', JSON.stringify(me)); } catch {} }
+  catch (e) {
+    if (e.status === 403) return gate(e.why);
+    if (e.status === 401) { /* handled below as an empty profile, like before */ }
+    else { // network / timeout / 5xx: never fall through to the university picker. Keep cached state, or ask to retry.
+      let cached = null; try { cached = JSON.parse(sessionStorage.getItem('ks_me') || 'null'); } catch {}
+      if (cached && (DEMO || Sess.t)) me = cached; else return bootError();
+    }
+  }
   S.me = me || {};
   applyLangFrom(S.me);
   claimStartRef();
@@ -2485,6 +2498,7 @@ document.addEventListener('click', async e => {
   if (a === 'delaccount') { deleteAccount(); return; }
   if (a === 'unofficial') { openSheet(`<div class="sh-hero"><div class="k">${esc(tx('about.sheetTitle'))}</div><div style="display:flex;gap:10px;align-items:center;margin:8px 0">${brandMark()}${illo('graduation_cap', 64)}</div><h3>${esc(tx('about.sheetHead'))}</h3><p>${esc(unofficial())}</p></div><div class="pn" style="padding:8px 2px"><p>${esc(tx('about.sheetBody'))}</p></div>`); return; }
   if (a === 'refresh') { hap('medium'); load('force'); }
+  if (a === 'bootretry') { boot(); return; }
   if (a === 'refreshdata') { hap('medium'); closeSheet(); refreshData(); return; }
   if (a === 'closesheet') { closeSheet(); return; }
   if (a === 'navback') { if (S.sub === 'compose') go('more', 'contacts'); else if (S.sub === 'submit') go('more', 'assignment'); else if (S.sub === 'assignment') go('more', 'assignments'); else if (S.sub === 'assignments' && S.asgFrom === 'home') go('home'); else if (S.sub) go('more'); else go('home'); return; }

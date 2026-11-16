@@ -242,6 +242,8 @@
     "stillSigningIn": "Kirish hali ham davom etmoqda. Iltimos, kuting…"
   },
   "gate": {
+    "serverDown": "Serverga ulanib boʻlmadi",
+    "serverDownHint": "Internetni tekshirib, qayta urining. Siz hali tizimdasiz.",
     "needTelegram": "Xavfsiz kirish uchun bu ilovani Telegram orqali oching.",
     "launch": "Telegramda ochish",
     "openIn": "@{username} orqali oching",

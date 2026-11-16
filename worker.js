@@ -8,7 +8,7 @@ import { UserStore, validUid, touchUser, getUser, uidForSid, bindSid, unbindSid,
 import { ensureInvite, inviteSummary, claimReferral, markReferredSignedIn, handleBotStart, welcomeHtml, startWelcomeCaption, movedToNewBotHtml, startPayload, savePortalProfile, readDisplayProfile } from './referrals.js';
 import { BOT_USERNAME as FALLBACK_BOT_USERNAME, BOT_USERNAME_OLD, inviteLinks, inviteShareText, parseRefCode, prettyInviteLink } from './names.js';
 import { t, i18n, telegramLang, detectLang, LANGS } from './i18n.js';
-import { recordCounts, readCounts } from './metrics.js';
+import { recordCounts, readCounts, metricAllowed } from './metrics.js';
 import { userUniversity, userLang, setUserLang, setUserUniversity, addWaitlist, userWaitlist, wipeWaitlist, waitlistCounts, isUniversityReady, catalog, langFromRow, universityFromRow } from './waitlist.js';
 import { ensureStickerSet, sendFlowSticker, STICKER_SET_URL } from './stickers.js';
 
@@ -1067,6 +1067,8 @@ async function fetchMaterialStream(jar, rawUrl) {
 
 // ---------- private sync (per user) ----------
 const SYNC_EVERY_MS = 30 * 60 * 1000;
+const SYNC_RETRY_MS = 60 * 1000; // after a FAILED sync Retry opens again after this, not after the full 30 min
+const failedRun = now => ({ userRunAt: new Date(now - SYNC_EVERY_MS + SYNC_RETRY_MS).toISOString(), nextAllowedAt: new Date(now + SYNC_RETRY_MS).toISOString() });
 // In-isolate single-flight: two overlapping POST /api/sync calls must not both start a portal login.
 const syncInFlight = new Set();
 const NOTIFY_TYPES = ['grade', 'assignment', 'announcement', 'notice'];
@@ -1076,7 +1078,7 @@ async function dropEclassJar(env, us, uid) { await us.delete('eclass:jar'); awai
 async function startFlow(us, flow, message) { await us.put('eclass:flow', JSON.stringify({ cursor: 0, tries: 0, ...flow, at: new Date().toISOString() }), { expirationTtl: FLOW_TTL }); await setSync(us, { status: 'eclass_loading', message: message || 'Loading e-class…' }); }
 
 export async function continueEclass(env, us, uid, origin) {
-  const flow = await us.get('eclass:flow', 'json'); if (!flow) return { ok: true, done: true, status: (await getState(us)).privateSync.status };
+  const flow = await us.get('eclass:flow', 'json'); if (!flow) { const status = (await getState(us)).privateSync.status; return { ok: status === 'ok', done: true, status }; }
   if (await us.get('eclass:flowlock')) return { ok: true, continue: true, busy: true };
   await us.put('eclass:flowlock', '1', { expirationTtl: 60 });
   const save = f => us.put('eclass:flow', JSON.stringify({ ...f, at: new Date().toISOString() }), { expirationTtl: FLOW_TTL });
@@ -1173,9 +1175,9 @@ export async function runPrivateSync(env, us, uid, origin, source, { force = fal
   const old = await us.get('portal:jar', 'json'); if (old) { await portalLogout(new Jar(old, 3)); await us.delete('portal:jar'); }
   let L;
   try { L = await guardedLogin(env, us, uid, cred.id, pw, { saved: !password }); }
-  catch (e) { await setSync(us, { status: 'error', portal: { ok: false, at: startedAt, error: String(e.message).slice(0, 200) }, message: portalReason(e.message) }); return { ok: false, status: 'error', error: String(e.message).slice(0, 200) }; }
+  catch (e) { await setSync(us, { status: 'error', portal: { ok: false, at: startedAt, error: String(e.message).slice(0, 200) }, message: portalReason(e.message), ...failedRun(Date.now()) }); return { ok: false, status: 'error', error: String(e.message).slice(0, 200) }; }
   if (L.blocked) { const g = L.guard; await setSync(us, { status: 'login_blocked', userRunAt: ps.userRunAt || null, message: L.savedRejected ? 'Your saved password was rejected before. Sign in again with your current password.' : 'Sign-in is paused until ' + new Date(g.until).toISOString() + ' to protect your account.' }); return { ...blockedResp(g.until > now ? g : { ...g, until: now }), savedRejected: !!L.savedRejected }; }
-  if (L.rejected) { await setSync(us, { status: 'login_blocked', portal: { ok: false, at: startedAt, error: 'login rejected' }, message: L.guard.hard ? HARD_MSG : REJECT_MSG + ' Sign in again with your current password.' }); return { ...blockedResp(L.guard), error: 'wrong' }; }
+  if (L.rejected) { await setSync(us, { status: 'login_blocked', portal: { ok: false, at: startedAt, error: 'login rejected' }, ...failedRun(Date.now()), message: L.guard.hard ? HARD_MSG : REJECT_MSG + ' Sign in again with your current password.' }); return { ...blockedResp(L.guard), error: 'wrong' }; }
   if (password && remember) await us.put('cred', JSON.stringify({ id: cred.id, pw: password }));
   const portal = await scrapePortalJar(L.jar, L.menu);
   await debugPut(env, us, uid, 'portal', { at: startedAt, shapes: portal.shapes, errors: portal.errors });
@@ -1410,8 +1412,11 @@ const handler = {
       if (p.startsWith('/api/') || p.startsWith('/private/')) {
         const v = await verifyInitDataEnv(req.headers.get('x-init-data'), env);
         if (!v.ok) return json({ error: 'forbidden', why: v.why }, 403);
-        // Anonymous screen counter: Telegram proof only gates abuse; the uid is deliberately never read here.
-        if (p === '/api/metric' && req.method === 'POST') return json(await recordCounts(env, await req.json().catch(() => ({}))));
+        // Anonymous screen counter: counts are never tied to a user. The verified uid is used only for a flood limit and is not stored.
+        if (p === '/api/metric' && req.method === 'POST') {
+          if (!metricAllowed(v.user.id)) return json({ ok: true, recorded: 0, limited: true });
+          return json(await recordCounts(env, await req.json().catch(() => ({}))));
+        }
         const uid = String(v.user.id); const us = new UserStore(env, uid);
         // One batched read of the rows this route needs, before the handler touches them one by one.
         { const pf = ['bot:new_started', 'auth:epoch'];
