@@ -1207,9 +1207,9 @@ function contacts() {
       if (hit) {
         const pick = betterProfName({ name: hit.name, type: hit.type }, i.professor, i.type);
         hit.name = pick.name; hit.type = pick.type;
-        if (i.email && !hit.email) hit.email = i.email;
+        if (i.email && !hit.email) { hit.email = i.email; hit.emailSource = i.emailSource || ''; }
         hit.course = hit.course || L.courseName(i);
-      } else clusters.push({ name: i.professor, type: i.type, email: i.email || '', course: L.courseName(i) });
+      } else clusters.push({ name: i.professor, type: i.type, email: i.email || '', emailSource: i.emailSource || '', course: L.courseName(i) });
     }
     for (const cl of clusters) {
       const ck = (d.C.find(cl.course) || { k: L.norm(cl.course) }).k;
@@ -1218,8 +1218,10 @@ function contacts() {
       const ov = savedForProfessor(cl.name, cl.course, saved);
       if (ov) usedSaved.add(ov.id);
       const dir = F.matchProfessorEmail(cl.name);
-      const email = (ov && F.officialEmail(ov.email)) || F.officialEmail(cl.email) || (dir && dir.email) || '';
-      out.push({ id: 'p' + key.slice(0, 30), _key: key, name: cl.name, email, role: cl.course, course: cl.course, synced: 1, savedEmail: !!(ov && ov.email), overrideId: ov && ov.id });
+      const ownEmail = F.officialEmail(cl.email);
+      const email = (ov && F.officialEmail(ov.email)) || ownEmail || (dir && dir.email) || '';
+      const emailSource = (ov && F.officialEmail(ov.email)) ? '' : (ownEmail ? (cl.emailSource || '') : '');
+      out.push({ id: 'p' + key.slice(0, 30), _key: key, name: cl.name, email, emailSource, role: cl.course, course: cl.course, synced: 1, savedEmail: !!(ov && ov.email), overrideId: ov && ov.id });
     }
   }
   const manuals = saved.filter(c => c && c.name && !usedSaved.has(c.id) && !out.some(p => F.sameProfessorName(p.name, c.name) && (!c.course || (d.C.find(c.course) && d.C.find(p.course) === d.C.find(c.course))))).map(c => ({ ...c, manual: 1 }));
@@ -1303,7 +1305,9 @@ SUBS_EXTRA = {
       const mailAct = missing
         ? `<button class="act ghosty" data-cedit="${esc(c.id)}" aria-label="${esc(tx('contacts.addEmail'))}">${I.mail}<span>${esc(tx('contacts.addEmail'))}</span></button>`
         : `<button class="act" data-cct="${esc(c.id)}">${I.mail}<span>${esc(tx('contacts.email'))}</span></button>`;
-      const mailLine = c.email ? `<div class="s">${esc(c.email)}</div>` : (missing ? `<div class="s mail-missing">${esc(mailLbl)}</div>` : '');
+      const srcKey = { syllabus: 'contacts.fromSyllabus', 'eclass-profile': 'contacts.fromEclassProfile', announcement: 'contacts.fromAnnouncement', directory: 'contacts.fromDirectory' }[c.emailSource];
+      const srcLine = c.email && srcKey ? `<div class="s" style="font-size:11px;opacity:.62;margin-top:2px">${esc(tx(srcKey))}</div>` : '';
+      const mailLine = c.email ? `<div class="s">${esc(c.email)}</div>${srcLine}` : (missing ? `<div class="s mail-missing">${esc(mailLbl)}</div>` : '');
       const del = c.manual ? `<button class="mailbtn" data-cdel="${esc(c.id)}" aria-label="${esc(tx('contacts.deleteAria'))}">✕</button>` : '';
       return `<div class="row crow in" style="animation-delay:${i * 30}ms">${avatar(c.name, c.office ? '#4C8DFF' : d.C.color(c.course))}<div class="bd"><div class="crow-h"><div class="crow-id"><div class="t">${esc(c.name)}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ''}</div><div class="crow-acts">${del}${edit}${mailAct}</div></div>${mailLine}</div></div>`;
     };
