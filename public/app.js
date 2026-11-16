@@ -938,7 +938,7 @@ async function loadMatCourse(course, force) {
   S.mat = S.mat || {}; S.mat.sel = String(course); S.mat.oneLoading = 1; S.mat.oneErr = null; render();
   try {
     const r = await api('/private/materials?course=' + encodeURIComponent(course) + (force ? '&refresh=1' : ''));
-    S.mat.data = r; S.mat.oneErr = null; S.mat.reconnect = false;
+    S.mat.data = r; S.mat.got = Date.now(); S.mat.oneErr = null; S.mat.reconnect = false;
     S.mat.seen = matSeenAt(course); matMarkSeen(course);
   } catch (e) { S.mat.data = null; S.mat.oneErr = e.why || e.message; S.mat.reconnect = !!(e.body && e.body.reconnect); }
   finally { S.mat.oneLoading = 0; render(); }
@@ -952,6 +952,7 @@ async function matByName(name) {
   else { hap('warning'); toast(tx('materials.notFoundCourse')); }
 }
 async function matOpenFile(course, id) {
+  if (S.mat && S.mat.got && Date.now() - S.mat.got > 4 * 60e3) await loadMatCourse(course, false); // download links are signed for 5 min
   const it = (((S.mat && S.mat.data && S.mat.data.weeks) || []).flatMap(w => w.items)).find(x => String(x.id) === String(id));
   if (!it || !it.openUrl) { toast(tx('materials.notFound')); return; }
   hap('medium');

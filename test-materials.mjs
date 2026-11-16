@@ -29,6 +29,8 @@ const weeks = [
   { position: 2, title: '2주차', module_items: [
     { content_type: 'attendance_item', title: 'Week 2 handout', url: 'canvas.ks.ac.kr/learningx/lti/lecture_attendance/items/view/2', module_item_id: 101, content_data: { week_position: 2, item_content_data: { content_type: 'pdf', file_name: 'Week 2 handout.pdf', total_file_size: 1200000, updated_at: daysAgo(2), view_url: 'econtents.ks.ac.kr/em/11' } } },
     { content_type: 'attendance_item', title: 'Week 2 video lecture', url: 'canvas.ks.ac.kr/learningx/lti/lecture_attendance/items/view/3', module_item_id: 102, content_data: { week_position: 2, use_attendance: true, item_content_data: { content_type: 'video', view_url: 'econtents.ks.ac.kr/em/12' } } },
+    { content_type: 'attendance_item', title: 'Week 2 everlec lecture', url: 'canvas.ks.ac.kr/learningx/lti/lecture_attendance/items/view/6', module_item_id: 104, content_data: { week_position: 2, use_attendance: true, item_content_data: { content_type: 'everlec', view_url: 'econtents.ks.ac.kr/em/15' } } },
+    { content_type: 'attendance_item', title: 'Week 2 attended slides', url: 'canvas.ks.ac.kr/learningx/lti/lecture_attendance/items/view/7', module_item_id: 105, content_data: { week_position: 2, use_attendance: true, item_content_data: { content_type: 'pdf', file_name: 'Attended slides.pdf', total_file_size: 1000, view_url: 'econtents.ks.ac.kr/em/16' } } },
     { content_type: 'attendance_item', title: 'Week 2 reading link', url: 'canvas.ks.ac.kr/learningx/lti/lecture_attendance/items/view/4', module_item_id: 103, content_data: { week_position: 2, item_content_data: { content_type: 'embed', view_url: 'econtents.ks.ac.kr/em/13' } } },
   ] },
   { position: 3, title: '3주차', module_items: [
@@ -103,6 +105,8 @@ let listing;
   const handout = w2.items.find(i => i.name === 'Week 2 handout.pdf');
   ok(handout && handout.kind === 'file' && handout.source === 'weekly' && /^https:\/\/econtents\.ks\.ac\.kr\/em\/11$/.test(handout.openUrl), 'weekly file/pdf -> file item with the viewer URL');
   ok(handout && handout.canDownload === false, 'weekly documents are not proxied');
+  { const ev = w2.items.find(i => i.name === 'Week 2 everlec lecture'); ok(ev && ev.kind === 'lecture', 'attendance flag inside content_data -> lecture (everlec)');
+    const as = w2.items.find(i => /attended slides/i.test(i.name)); ok(as && as.kind === 'lecture' && !as.canDownload, 'a document that counts toward attendance is link-only, never a file'); }
   const video = w2.items.find(i => i.name === 'Week 2 video lecture');
   ok(video && video.kind === 'lecture' && video.canDownload === false, 'attendance lecture -> link-only lecture item');
   const embed = w2.items.find(i => i.name === 'Week 2 reading link');

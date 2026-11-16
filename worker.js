@@ -932,7 +932,7 @@ function allowTarget(allow, raw) {
 const MAT_TTL_MS = 30 * 60e3, MAT_TOKEN_MS = 5 * 60e3, MAT_SEND_MAX = 20 * 1024 * 1024, MAT_SEND_HOUR = 10;
 const DOC_EXT = new Set(['pdf', 'ppt', 'pptx', 'doc', 'docx', 'hwp', 'hwpx', 'xls', 'xlsx', 'zip', 'txt']);
 const WEEKLY_FILE_TYPES = new Set(['file', 'pdf']);
-const WEEKLY_LINK_TYPES = new Set(['video', 'movie', 'webvideo', 'youtube', 'embed', 'weblink']);
+const WEEKLY_LINK_TYPES = new Set(['video', 'movie', 'mp4', 'everlec', 'screenlecture', 'readystream', 'zoom', 'webvideo', 'youtube']);
 const extOf = name => { const m = /\.([A-Za-z0-9]{1,8})$/.exec(String(name || '')); return m ? m[1].toLowerCase() : ''; };
 const httpsUrl = raw => { let s = String(raw || '').trim(); if (!s) return ''; if (!/^https?:\/\//i.test(s)) s = 'https://' + s; try { const u = new URL(s); return u.protocol === 'https:' && !u.username && !u.password ? u.href : ''; } catch { return ''; } };
 const matHostOk = host => { host = String(host || '').toLowerCase(); return host === 'canvas.ks.ac.kr' || host === 'kr.object.gov-ncloudstorage.com' || host === 'ncloudstorage.com' || host.endsWith('.ncloudstorage.com'); };
@@ -955,12 +955,13 @@ export function materialsFromWeekly(weeks) {
         continue;
       }
       const doc = !!icd && (WEEKLY_FILE_TYPES.has(ct) || (fname && DOC_EXT.has(extOf(fname))));
-      if (doc && !mi.use_attendance) { // a handout: the student's own tap opens the econtents viewer
+      const att = !!(cd.use_attendance || mi.use_attendance); // LearningX keeps the flag in content_data
+      if (doc && !att) { // a handout: the student's own tap opens the econtents viewer
         const name = fname || base.name;
         items.push({ ...base, kind: 'file', name, ext: extOf(name), size: Math.max(0, Number(icd.total_file_size) || 0), canDownload: false, openUrl: httpsUrl(icd.view_url) });
         continue;
       }
-      const lecture = !!mi.use_attendance || WEEKLY_LINK_TYPES.has(ct);
+      const lecture = att || WEEKLY_LINK_TYPES.has(ct) || (String((mi && mi.content_type) || '').toLowerCase() === 'attendance_item' && !doc);
       items.push({ ...base, kind: lecture ? 'lecture' : 'link', canDownload: false, openUrl: httpsUrl(mi.url) });
     }
     if (items.length) out.push({ week: wpos, title, items });
