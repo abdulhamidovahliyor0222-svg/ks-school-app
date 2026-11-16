@@ -213,3 +213,12 @@ console.log('\n# expired session');
 }
 
 console.log(`\n${fails ? 'FAILED' : 'PASSED'}: ${fails} failure(s)`);
+
+// Every tap handler of the form `if (t.dataset.x)` must be reachable: its [data-x] has to be in the click router's closest() list.
+{ const fs = await import('node:fs'); const src = fs.readFileSync(new URL('./public/app.js', import.meta.url), 'utf8');
+  const m = /const t = e\.target\.closest\('([^']+)'\)/.exec(src); ok(!!m, 'click router selector found');
+  const sel = new Set(((m && m[1]) || '').split(',').map(x => x.trim()));
+  const kebab = n => 'data-' + n.replace(/[A-Z]/g, c => '-' + c.toLowerCase());
+  const used = [...new Set([...src.matchAll(/if \(t\.dataset\.([A-Za-z0-9]+)\)/g)].map(x => x[1]))];
+  const missing = used.filter(n => !sel.has('[' + kebab(n) + ']'));
+  ok(missing.length === 0, 'every t.dataset.* tap handler is routed (missing: ' + missing.join(', ') + ')'); }
