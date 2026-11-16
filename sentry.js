@@ -70,6 +70,22 @@ function build(level, extra, tags) {
   });
 }
 
+// Sends still in flight. The Worker waits for them (flushSentry) before a request or cron run ends.
+const inFlight = new Set();
+function track(p) { inFlight.add(p); p.finally(() => inFlight.delete(p)); return p; }
+export function flushSentry() { return Promise.allSettled([...inFlight]); }
+
+// Same handled problem at most once per 10 minutes per isolate, so a repeating cron failure can't use up the trial quota.
+const SEEN_MS = 10 * 60 * 1000;
+const seen = new Map();
+function firstSighting(key) {
+  const now = Date.now();
+  for (const [k, t] of seen) if (now - t > SEEN_MS) seen.delete(k);
+  if (seen.has(key)) return false;
+  if (seen.size < 200) seen.set(key, now);
+  return true;
+}
+
 function send(event) {
   const d = parseDsn(dsn);
   if (!d) return Promise.resolve();
@@ -85,6 +101,7 @@ function send(event) {
       'x-sentry-auth': `Sentry sentry_version=7, sentry_key=${d.key}, sentry_client=ks-school-app/1.0`,
     },
     body,
+    signal: AbortSignal.timeout(5000),
   }).catch(() => {});
 }
 
@@ -92,9 +109,9 @@ function send(event) {
 export function captureError(err, tags = {}, ctx) {
   if (!dsn) return Promise.resolve();
   const e = err && typeof err === 'object' ? err : { message: String(err) };
-  const p = send(build('error', {
+  const p = track(send(build('error', {
     exception: { values: [{ type: String(e.name || 'Error').slice(0, 80), value: String(e.message || ''), stacktrace: { frames: frames(e) } }] },
-  }, tags));
+  }, tags)));
   if (ctx && ctx.waitUntil) ctx.waitUntil(p);
   return p;
 }
@@ -102,7 +119,9 @@ export function captureError(err, tags = {}, ctx) {
 // Reports a handled problem that is not a thrown error, such as a failed sync.
 export function captureMessage(message, level = 'warning', tags = {}, ctx) {
   if (!dsn) return Promise.resolve();
-  const p = send(build(level, { message: String(message) }, tags));
+  const text = String(message);
+  if (!firstSighting(level + '|' + text.slice(0, 120))) return Promise.resolve();
+  const p = track(send(build(level, { message: text }, tags)));
   if (ctx && ctx.waitUntil) ctx.waitUntil(p);
   return p;
 }

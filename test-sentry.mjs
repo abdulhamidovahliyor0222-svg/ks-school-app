@@ -1,7 +1,7 @@
 // Sentry privacy and wiring: events must never carry passwords, OTP codes, Telegram ids or the bot token,
 // headers, cookies, bodies or query strings. Offline only: fetch is mocked, no real DSN, no network.
 import w from './worker.js';
-import { scrubEvent, scrubText, setSentryDsn, captureError, captureMessage } from './sentry.js';
+import { scrubEvent, scrubText, setSentryDsn, captureError, captureMessage, flushSentry } from './sentry.js';
 import { makeD1, makeKV } from './d1mock.mjs';
 
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
@@ -57,6 +57,15 @@ try {
   ok(!('request' in event) && !('user' in event) && !('extra' in event), 'no request, user or extra data in the envelope');
   ok(JSON.parse(sent[1].init.body.trim().split('\n')[2]).level === 'warning', 'handled sync problem is sent as a warning');
   ok(!sent[1].init.body.includes('654321'), 'the 6-digit code in a sync message is redacted');
+  ok(!!sent[0].init.signal, 'every send has a timeout signal');
+  await captureMessage('sync error: repeat me', 'warning', { where: 'sync' });
+  await captureMessage('sync error: repeat me', 'warning', { where: 'sync' });
+  ok(sent.length === 3, 'the same handled problem is sent at most once per 10 minutes (one send for two identical calls)');
+  let slowDone = false;
+  globalThis.fetch = async (url, init) => { sent.push({ url: String(url), init }); await new Promise(r => setTimeout(r, 50)); slowDone = true; return new Response('{}'); };
+  captureMessage('sync error: flush me', 'warning', { where: 'sync' });
+  await flushSentry();
+  ok(slowDone, 'flushSentry waits for a send that is still in flight');
 } finally {
   globalThis.fetch = realFetch;
   setSentryDsn('');

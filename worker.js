@@ -1,5 +1,5 @@
 import { translateItems, trHashes } from './tr.js';
-import { captureError, captureMessage, setSentryDsn } from './sentry.js';
+import { captureError, captureMessage, setSentryDsn, flushSentry } from './sentry.js';
 // ks-school-app (multi-user): Telegram Mini App + API for Kyungsung University students. Unofficial; not affiliated with the university.
 // Every student signs in with their OWN portal account. All private data is keyed by the Telegram user id verified from initData.
 import { portalLogout, portalLogin, scrapePortalJar, eclassStart, eclassSubmitOtp, canvasCourses, canvasAssignments, canvasInstructors, canvasAnnouncements, lmsHop, canvasAlive, Jar, LoginFailed, req as ksReq, portalReason, portalReasonCode } from './ks.js';
@@ -1218,6 +1218,12 @@ const handler = {
 };
 
 export default {
-  scheduled(ev, env, ctx) { setSentryDsn(env.SENTRY_DSN); return handler.scheduled(ev, env, ctx); },
-  fetch(req, env, ctx) { setSentryDsn(env.SENTRY_DSN); return handler.fetch(req, env, ctx); },
+  async scheduled(ev, env, ctx) {
+    setSentryDsn(env.SENTRY_DSN);
+    try { return await handler.scheduled(ev, env, ctx); } finally { ctx.waitUntil(flushSentry()); }
+  },
+  async fetch(req, env, ctx) {
+    setSentryDsn(env.SENTRY_DSN);
+    try { return await handler.fetch(req, env, ctx); } finally { ctx.waitUntil(flushSentry()); }
+  },
 };
