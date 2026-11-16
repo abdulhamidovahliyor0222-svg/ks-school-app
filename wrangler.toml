@@ -35,5 +35,5 @@ BOT_USERNAME_OLD = "kyungsung_updates_ali_bot"
 binding = "AI"
 
 # Secrets (names only; set with `npx wrangler secret put NAME`, never in this file):
-#   BOT_TOKEN (new bot), BOT_TOKEN_OLD (kyungsung_updates_ali_bot, transition), SESSION_SECRET, CRED_KEY (base64 32 bytes), EXAONE_API_KEY, PUSH_TOKEN, PRIVATE_PUSH_TOKEN, TG_WEBHOOK_SECRET
+#   SENTRY_DSN (error monitoring; leave unset to turn Sentry off), BOT_TOKEN (new bot), BOT_TOKEN_OLD (kyungsung_updates_ali_bot, transition), SESSION_SECRET, CRED_KEY (base64 32 bytes), EXAONE_API_KEY, PUSH_TOKEN, PRIVATE_PUSH_TOKEN, TG_WEBHOOK_SECRET
 # KS_PORTAL_ID / KS_PORTAL_PASSWORD / ALLOWED_USER_ID / ALI_CHAT_ID are no longer used; delete after migration.
