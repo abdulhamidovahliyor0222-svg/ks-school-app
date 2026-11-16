@@ -508,9 +508,9 @@ export async function findWeeklyTool(jar, courseId) {
   const tools = (Array.isArray(tabs) ? tabs : [])
     .map(t => ({ label: String((t && (t.label || t.title)) || ''), url: String((t && (t.html_url || t.url)) || '') }))
     .filter(t => /\/external_tools\/\d+/.test(t.url));
-  const named = tools.find(t => /weekly|주차|learning|강의/i.test(t.label));
+  const named = tools.find(t => /weekly|주차/i.test(t.label));
   if (named) return named.url;
-  for (const t of tools) { const x = await req(jar, new URL(t.url, home).href, { referer: home }).catch(() => null); if (x && /\/learningx\/lti\//i.test(x.text)) return t.url; }
+  for (const t of tools) { const x = await req(jar, new URL(t.url, home).href, { referer: home }).catch(() => null); if (x && /\/learningx\/lti\/modulebuilder/i.test(x.text)) return t.url; }
   return `/courses/${encodeURIComponent(courseId)}/external_tools/${LX_TOOL_ID}`;
 }
 // POST the tool's form with the course jar, following redirects inside canvas only. Returns true once the jar holds the token.
@@ -520,7 +520,8 @@ export async function learningxLaunch(jar, courseId) {
   const page = await req(jar, pageUrl, { referer: home });
   if (page.status >= 300 && page.status < 400) throw Object.assign(new Error('canvas session expired (' + page.status + ')'), { expired: true });
   const form = ltiForm(page.text, page.url);
-  if (!form || !onCanvas(form.action)) return false;
+  // only the Weekly Learning module list (modulebuilder) is ever launched; never an attendance or lecture tool
+  if (!form || !onCanvas(form.action) || !/\/learningx\/lti\/modulebuilder/i.test(form.action)) return false;
   let hop = { url: form.action, method: 'POST', body: new URLSearchParams(form.fields).toString() };
   let prev = pageUrl;
   for (let i = 0; i < 5 && hop; i++) {
