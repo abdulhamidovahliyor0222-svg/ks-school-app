@@ -963,3 +963,69 @@ html:has(#nav:not([style*="display: none"]):not([style*="display:none"])) .stack
 .sync-prog .sp-retry.btn{display:flex;margin:var(--space-3) var(--space-4) 0;width:calc(100% - var(--space-8))}
 .card.sync-prog{padding-bottom:var(--space-4)}
 .sp-dot .ico{width:var(--space-3);height:var(--space-3)}
+
+/* wide-screen layout 2026-11-16 */
+/* Every colour/space below is a public/tokens.css variable, so the light theme is readable too.
+   Nothing here changes the phone layout under 600px: the column widens at 600px and reflows at 1024px. */
+:root{--page-pad:16px}
+
+/* ---- 1. Sign-in / consent: the page scrolls, the card never does ---- */
+.login,.consent{
+  height:auto;max-height:none;min-height:100dvh;
+  justify-content:flex-start;align-items:center;
+  overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;
+  padding:calc(24px + var(--tg-safe-top,0px)) 16px calc(24px + var(--safe));
+  scrollbar-width:thin;
+}
+/* the scrollbar is back: the page, not the card, is the scroller now */
+.login::-webkit-scrollbar,.consent::-webkit-scrollbar{display:block;width:10px}
+.login::-webkit-scrollbar-thumb,.consent::-webkit-scrollbar-thumb{background:var(--color-line);border-radius:var(--radius-pill)}
+#app:has(.login),#app:has(.consent),#view:has(.login),#view:has(.consent){max-width:none}
+#app:has(.login),#app:has(.consent){padding-bottom:0}
+.login .lg-top,.consent .c-top{flex:none;width:100%;max-width:520px;margin:0 auto 12px;text-align:center}
+.login .lg-top p,.consent .c-top p{max-width:360px;margin:6px auto 0}
+.login .lg-card,.consent .lg-card{flex:none;max-width:520px;width:100%;min-height:0;overflow:visible}
+.login .lg-policy,.login .lg-foot,.consent .lg-foot{flex:none;max-width:520px;width:100%;margin:8px auto 0}
+.consent .c-cards,.consent .c-agree{flex:none;max-width:520px}
+.consent .c-cards{overflow:visible;min-height:0}
+
+/* ---- 2. Content column + side padding (600px / 1024px) ---- */
+@media (min-width:600px){
+  :root{--page-pad:24px}
+  #app{max-width:none}
+  #view{max-width:calc(1040px + var(--page-pad) * 2);margin-left:auto;margin-right:auto}
+  .wrap,.stack{padding-left:var(--page-pad);padding-right:var(--page-pad)}
+  .pagehead,.statrow{padding-left:var(--page-pad);padding-right:var(--page-pad)}
+}
+
+/* ---- 3. Home: 2 columns, full-bleed hero, calmer glow ---- */
+@media (min-width:1024px){
+  :root{--page-pad:32px}
+  #view:has(> .home-hero){display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,360px);column-gap:0;row-gap:24px;align-items:start}
+  #view:has(> .home-hero)>*{grid-column:1/1}
+  #view:has(> .home-hero)>.home-hero{grid-column:1/-1;width:100vw;margin-left:calc(50% - 50vw);margin-right:calc(50% - 50vw);min-height:220px}
+  #view:has(> .home-hero)>.home-stack{grid-column:1/-1}
+  #view:has(> .home-hero)>.statrow{grid-column:2/2;flex-direction:column;gap:12px}
+  #view:has(> .home-hero)>.statrow>.statc{flex:0 0 auto;width:100%}
+  /* the hero keeps its full-bleed gradient; only its content is capped */
+  .home-hero .hero-acts,.home-hero .hero-in{max-width:1040px;margin-left:auto;margin-right:auto}
+  .home-hero .next{max-width:1000px;margin-left:auto;margin-right:auto}
+  /* the orb/glow stays inside the hero and no longer washes the page */
+  .home-hero,.hero{overflow:hidden;contain:paint}
+  .home-hero .blob,.hero .orb{opacity:.35}
+}
+
+/* ---- 4. Bottom nav: 480px centred, scroll area clears it ---- */
+.bottom{width:min(calc(100% - 24px),480px)}
+html:has(#nav:not([style*="display: none"]):not([style*="display:none"])) #app{
+  padding-bottom:calc(var(--nav-bar) + 24px + var(--safe))}
+
+/* ---- 5. Timetable Day/Week segmented control (tokens resolve for both themes) ---- */
+.seg-tt{background:var(--color-surface-2);border-color:var(--color-line)}
+.seg-tt button{background:transparent;color:var(--color-text-2);box-shadow:none}
+.seg-tt button.on{background:var(--color-brand-tint);color:var(--color-brand-text);box-shadow:none}
+
+/* ---- 7. Reduced motion ---- */
+@media (prefers-reduced-motion:reduce){
+  .home-hero .blob,.home-hero .art,.hero .orb,.hero .art,.lg-orb{animation:none!important}
+}

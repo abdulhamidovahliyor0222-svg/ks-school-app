@@ -387,7 +387,8 @@ async function api(path, body, opts) {
   try {
     const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'x-init-data': initData, 'x-session': Sess.t || '', 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: ac && ac.signal });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) { const e = new Error(j.error || 'HTTP ' + r.status); e.why = j.why; e.status = r.status; e.body = j; if (r.status === 401 && j.error === 'auth' && path !== '/api/login') { Sess.clear(); setTimeout(() => showLogin(j.why), 0); } throw e; }
+    // quiet401: the caller handles a signed-out session itself (the startup feed prefetch must not clear the token or jump to sign-in).
+    if (!r.ok) { const e = new Error(j.error || 'HTTP ' + r.status); e.why = j.why; e.status = r.status; e.body = j; if (r.status === 401 && j.error === 'auth' && path !== '/api/login' && !(opts && opts.quiet401)) { Sess.clear(); setTimeout(() => showLogin(j.why), 0); } throw e; }
     return j;
   } catch (e) {
     if (e && (e.name === 'AbortError' || e.message === 'The user aborted a request.')) { const err = new Error('timeout'); err.timeout = true; throw err; }
@@ -765,13 +766,13 @@ const VIEWS = {
     const days = ['mon', 'tue', 'wed', 'thu', 'fri'].concat(d.tt.some(c => c.dk === 'sat') ? ['sat'] : []).concat(d.tt.some(c => c.dk === 'sun') ? ['sun'] : []);
     if (!S.ttDay) S.ttDay = days.includes(d.now.day) ? d.now.day : days[0];
     const credits = d.perf.rows.reduce((a, r) => a + (r.credits || 0), 0);
-    const h = pageHead({ title: tx('timetable.title'), sub: tx('timetable.coursesWeek', { courses: d.C.list.length ? new Set(d.tt.map(c => L.norm(c.name))).size : 0, sessions: d.tt.length }) + (credits ? tx('timetable.creditsSuffix', { n: credits }) : ''), extra: `<div style="margin-top:12px">${seg('tt', [['day', tx('timetable.day')], ['week', tx('timetable.week')]])}</div>` });
+    const h = pageHead({ title: tx('timetable.title'), sub: tx('timetable.coursesWeek', { courses: d.C.list.length ? new Set(d.tt.map(c => L.norm(c.name))).size : 0, sessions: d.tt.length }) + (credits ? tx('timetable.creditsSuffix', { n: credits }) : ''), extra: `<div style="margin-top:12px">${seg('tt', [['day', tx('timetable.day')], ['week', tx('timetable.week')]], 'seg-tt')}</div>` });
     if (S.loading && !S.data && !S.err) return h + `<div class="stack tab-clear">${skel(1, 420)}</div>`;
     if (!d.tt.length) return h + `<div class="stack tab-clear"><div class="card empty-card"><div class="h3">${esc(tx('timetable.noYet'))}</div><p>${esc(tx('timetable.noYetHint'))}</p><button class="btn btn-primary" data-act="refreshdata">${esc(tx('home.refresh'))}</button></div></div>`;
     if (mode === 'day') {
       const list = d.tt.filter(c => c.dk === S.ttDay).slice().sort((a, b) => (a.s ?? 0) - (b.s ?? 0)); const nx = d.next;
       const nowK = monthLong(kstParts(new Date()).m);
-      const head = pageHead({ title: nowK, sub: weekOfTerm().label === 'Fall' ? tx('timetable.fallTerm') : tx('timetable.springTerm'), extra: `<div class="daystrip" style="margin-top:12px">${days.map(k => { const dt = /* label is weekday name; number from today offset */ ''; return `<button data-day="${k}" class="${k === S.ttDay ? 'on' : ''}"><span>${esc(dowShort(k))}</span><b>${dayNum(k)}</b></button>`; }).join('')}</div><div style="margin-top:12px">${seg('tt', [['day', tx('timetable.day')], ['week', tx('timetable.week')]])}</div>` });
+      const head = pageHead({ title: nowK, sub: weekOfTerm().label === 'Fall' ? tx('timetable.fallTerm') : tx('timetable.springTerm'), extra: `<div class="daystrip" style="margin-top:12px">${days.map(k => { const dt = /* label is weekday name; number from today offset */ ''; return `<button data-day="${k}" class="${k === S.ttDay ? 'on' : ''}"><span>${esc(dowShort(k))}</span><b>${dayNum(k)}</b></button>`; }).join('')}</div><div style="margin-top:12px">${seg('tt', [['day', tx('timetable.day')], ['week', tx('timetable.week')]], 'seg-tt')}</div>` });
       let rows = '';
       for (let i = 0; i < list.length; i++) {
         const c = list[i], next = list[i + 1];
@@ -2249,7 +2250,7 @@ async function boot() {
   // x-session, get signedIn:false, then clear a still-valid Stay-signed-in token.
   if (!DEMO) { await Sess.load(); }
   // Start the feed while /api/me is in flight; load() reuses it instead of asking for the same data twice.
-  if (!DEMO && Sess.t) S.feedPre = api('/api/feed').catch(() => null);
+  if (!DEMO && Sess.t) S.feedPre = api('/api/feed', undefined, { quiet401: true }).catch(() => null);
   let me = null;
   try { me = await api('/api/me'); } catch (e) { if (e.status === 403) return gate(e.why); }
   S.me = me || {};
