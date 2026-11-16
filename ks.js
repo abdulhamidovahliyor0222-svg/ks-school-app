@@ -450,6 +450,30 @@ export async function canvasCourses(jar) {
     if (score) items.push({ source: 'eclass', type: 'grade', title: c.name, course: c.name, score, url: CANVAS + '/courses/' + c.id + '/grades', id: 'ecg|' + c.id }); }
   return { courses: courses.slice(0, 12).map(c => ({ id: c.id, name: c.name })), items };
 }
+// Course files. Files disabled by the teacher answers 401/403: that is an empty list, not a dead session.
+export async function canvasFiles(jar, courseId) {
+  const r = await req(jar, CANVAS + `/api/v1/courses/${encodeURIComponent(courseId)}/files?per_page=100`, { headers: { accept: 'application/json' } });
+  if (r.status === 401 || r.status === 403) return [];
+  if (r.status >= 300 && r.status < 400) throw Object.assign(new Error('canvas session expired (' + r.status + ')'), { expired: true });
+  if (r.status !== 200) throw new Error('canvas files ' + r.status);
+  try { const j = JSON.parse(r.text.replace(/^while\(1\);/, '')); return Array.isArray(j) ? j : []; } catch { return []; }
+}
+export async function canvasCourse(jar, courseId) {
+  const c = await capi(jar, `/api/v1/courses/${encodeURIComponent(courseId)}`);
+  return { id: (c && c.id) || courseId, name: String((c && c.name) || '') };
+}
+// LearningX weekly modules (used by courses that disable Files). Missing Bearer token -> one LTI hop to refresh the
+// session, then give up: source B is unavailable, never a thrown list. Item urls are returned, never fetched.
+export async function weeklyModules(jar, courseId) {
+  const path = `/learningx/api/v1/courses/${encodeURIComponent(courseId)}/modules`;
+  let tok = jar.get('xn_api_token', 'canvas.ks.ac.kr');
+  if (!tok) { try { await lmsHop(jar); } catch { } tok = jar.get('xn_api_token', 'canvas.ks.ac.kr'); }
+  if (!tok) return { unavailable: 'token' };
+  const r = await req(jar, CANVAS + path, { headers: { accept: 'application/json', authorization: 'Bearer ' + tok } });
+  if (r.status === 401 || r.status === 403) return { unavailable: 'token' };
+  if (r.status !== 200) return { unavailable: 'status ' + r.status };
+  try { const j = JSON.parse(r.text.replace(/^while\(1\);/, '')); return { weeks: Array.isArray(j) ? j : [] }; } catch { return { unavailable: 'json' }; }
+}
 export async function canvasAssignments(jar, c) {
   const items = []; const as = await capi(jar, `/api/v1/courses/${c.id}/assignments?include[]=submission&order_by=due_at&per_page=50`);
   for (const a of as) { const sub = a.submission || {}; const graded = sub.score != null;

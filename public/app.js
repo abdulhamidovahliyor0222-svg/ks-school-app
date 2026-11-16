@@ -15,7 +15,7 @@ const tabAlias = Q.get('tab') === 'grades' ? 'perf' : Q.get('tab');
 const S = { data: null, me: null, feedPre: null, acct: null, consent: null, connect: null, ppw: null, aLoading: 0, view: VIEWS_OK.includes(tabAlias) ? tabAlias : 'home', sub: Q.get('sub') || null, seg: {}, q: '', loading: true, err: null, sort: 'score', calSel: null, calMonth: null, celebrated: false, refresh: null, gradPlanOpen: false };
 if (Q.get('seg') === 'day' || Q.get('seg') === 'week') S.seg.tt = Q.get('seg');
 if (Q.get('seg')) S.seg.asg = Q.get('seg') === 'day' ? undefined : Q.get('seg');
-if (['deadlines', 'calendar', 'attendance', 'settings', 'sync', 'contacts', 'compose', 'assignments', 'assignment', 'submit', 'account', 'invite'].includes(Q.get('tab'))) { S.view = 'more'; S.sub = Q.get('tab'); }
+if (['deadlines', 'calendar', 'attendance', 'settings', 'sync', 'contacts', 'compose', 'assignments', 'assignment', 'submit', 'account', 'invite', 'materials'].includes(Q.get('tab'))) { S.view = 'more'; S.sub = Q.get('tab'); }
 if (Q.get('tab') === 'ai') { S.view = 'more'; S.sub = null; }
 if (Q.get('tab') === 'privacy') { S.view = 'more'; S.sub = 'account'; }
 if (Q.get('tab') === 'refresh') { S.view = Q.get('from') === 'more' ? 'more' : 'home'; if (!Q.get('open')) Q.set('open', 'refresh:' + (Q.get('rs') || 'busy')); }
@@ -423,7 +423,7 @@ function studentName(fallback) {
 }
 function roomText(raw) { return (L.formatRoom ? L.formatRoom(raw) : '') || raw || ''; }
 function clearClientCaches() {
-  S.data = null; S.invite = null; S.acct = null; S.contacts = null; S.asgId = null; S.err = null; S.feedPre = null; memo.key = null;
+  S.data = null; S.invite = null; S.acct = null; S.contacts = null; S.asgId = null; S.err = null; S.feedPre = null; S.mat = null; memo.key = null;
   if (S.me) { delete S.me.me; delete S.me.name; delete S.me.name_en; delete S.me.name_ko; delete S.me.first_name; }
   try {
     const keep = new Set(['ks_invite_prompted']);
@@ -868,6 +868,7 @@ const VIEWS = {
       </div>
       <div class="card tight more-list">
         ${row('assignments', 'doc', 'tint-brand', tx('more.assignments'), a.length ? tx('more.todoOverdue', { todo, over: a.filter(x => x.over).length }) : tx('more.fromEclass'))}
+        ${row('materials', 'book', 'tint-info', tx('materials.title'), tx('materials.moreHint'))}
         ${row('attendance', 'user', 'tint-mint', tx('more.attendance'), tx('more.overall', { pct: pct(d.perf.attAvg) }))}
         ${row('calendar', 'cal', 'tint-info', tx('more.calendar'), tx('more.monthView'))}
         ${row('deadlines', 'book', 'tint-warning', tx('more.deadlines'), tx('more.openCount', { n: d.dl.filter(x => x.l.ms > 0).length }))}
@@ -907,7 +908,88 @@ function calendar(events) {
 const kdate = d => new Date(d.getTime() + 9 * 36e5).toISOString().slice(0, 10);
 const subHero = (t, sub, art) => pageHead({ title: t, sub, back: 'More' }); // back label is retargeted in pageHead via tx in navback; title is already translated by callers when possible.
 let SUBS_EXTRA = {};
+
+// ---------- course materials ----------
+const matSeenKey = c => 'ks_mat_seen_' + c;
+function matSeenAt(c) { try { return Date.parse(localStorage.getItem(matSeenKey(c)) || '') || 0; } catch { return 0; } }
+function matMarkSeen(c) { try { localStorage.setItem(matSeenKey(c), new Date().toISOString()); } catch {} }
+function fmtSize(n) { n = Number(n) || 0; if (!n) return ''; if (n >= 1048576) { const v = n / 1048576; return (v >= 10 ? Math.round(v) : Math.round(v * 10) / 10) + ' MB'; } if (n >= 1024) return Math.round(n / 1024) + ' KB'; return n + ' B'; }
+function matErrBox(title, msg, act) {
+  return `<div class="card empty-card" style="margin:12px 16px"><div class="h3">${esc(title)}</div><p>${esc(msg || tx('common.error'))}</p><button class="btn full" data-act="${esc(act)}">${esc(tx('common.retry'))}</button></div>`;
+}
+function matItemRow(it, courseId, seen) {
+  const meta = [tx('materials.kind.' + it.kind), fmtSize(it.size), it.updated ? shortDate(it.updated) : '', it.due ? tx('materials.due', { when: shortDate(it.due) }) : ''].filter(Boolean).join(' · ');
+  const note = (it.kind === 'lecture' || it.kind === 'assignment') ? `<div class="s">${esc(tx('materials.attendanceNote'))}</div>` : '';
+  const isNew = it.kind === 'file' && it.updated && Date.parse(it.updated) > (seen || 0);
+  const actions = it.kind === 'file' && it.source === 'canvas'
+    ? `<div style="display:flex;gap:6px"><button class="btn ghost" style="padding:8px 12px" data-matopen="${esc(courseId + '::' + it.id)}">${esc(tx('materials.open'))}</button><button class="btn" style="padding:8px 12px" data-matsend="${esc(courseId + '::' + it.id)}">${esc(tx('materials.send'))}</button></div>`
+    : it.openUrl ? `<button class="btn ghost" style="padding:8px 12px" data-open="${esc(it.openUrl)}">${esc(tx(it.kind === 'file' ? 'materials.open' : 'materials.openEclass'))}</button>` : '';
+  return `<div class="row"><div class="ic">${it.ext === 'zip' ? I.clip : I.doc}</div><div class="bd"><div class="t">${esc(it.name)}${isNew ? ' <span class="badge tint-brand">' + esc(tx('common.new')) + '</span>' : ''}</div><div class="s">${esc(meta)}</div>${note}</div><div style="flex:none">${actions}</div></div>`;
+}
+async function loadMatCourses(force) {
+  S.mat = S.mat || {};
+  if (S.mat.courses && !force) return;
+  S.mat.loading = 1; S.mat.err = null; render();
+  try { const r = await api('/private/materials'); S.mat.courses = r.courses || []; S.mat.reconnect = false; }
+  catch (e) { S.mat.courses = null; S.mat.err = e.why || e.message; S.mat.reconnect = !!(e.body && e.body.reconnect); }
+  finally { S.mat.loading = 0; render(); }
+}
+async function loadMatCourse(course, force) {
+  S.mat = S.mat || {}; S.mat.sel = String(course); S.mat.oneLoading = 1; S.mat.oneErr = null; render();
+  try {
+    const r = await api('/private/materials?course=' + encodeURIComponent(course) + (force ? '&refresh=1' : ''));
+    S.mat.data = r; S.mat.oneErr = null; S.mat.reconnect = false;
+    S.mat.seen = matSeenAt(course); matMarkSeen(course);
+  } catch (e) { S.mat.data = null; S.mat.oneErr = e.why || e.message; S.mat.reconnect = !!(e.body && e.body.reconnect); }
+  finally { S.mat.oneLoading = 0; render(); }
+}
+function matOpenCourse(course) { S.mat = S.mat || {}; S.mat.sel = String(course); S.mat.data = null; loadMatCourse(course, false); }
+async function matByName(name) {
+  if (!S.mat || !S.mat.courses) await loadMatCourses(false);
+  const list = (S.mat && S.mat.courses) || []; const n = L.norm(name);
+  const hit = list.find(c => L.norm(c.name) === n) || list.find(c => n && L.norm(c.name).includes(n));
+  if (hit) { S.view = 'more'; S.sub = 'materials'; matOpenCourse(hit.id); }
+  else { hap('warning'); toast(tx('materials.notFoundCourse')); }
+}
+async function matOpenFile(course, id) {
+  const it = (((S.mat && S.mat.data && S.mat.data.weeks) || []).flatMap(w => w.items)).find(x => String(x.id) === String(id));
+  if (!it || !it.openUrl) { toast(tx('materials.notFound')); return; }
+  hap('medium');
+  if (tg && typeof tg.downloadFile === 'function') { try { tg.downloadFile({ url: it.openUrl, file_name: it.name }); return; } catch {} }
+  if (tg && tg.openLink) { try { tg.openLink(it.openUrl); return; } catch {} }
+  open(it.openUrl, '_blank', 'noopener');
+}
+async function matSend(course, id, btn) {
+  hap('medium'); if (btn) { btn.disabled = true; btn.textContent = tx('materials.sending'); }
+  try { await api('/private/file/send', { course, id }); hap('ok'); toast(tx('materials.sent')); }
+  catch (e) { hap('error'); const w = (e.body && e.body.error) || ''; toast(w === 'too_large' ? tx('materials.tooLarge') : w === 'rate_limited' ? tx('materials.rateLimited') : w === 'reconnect' || w === 'expired' || w === 'no_session' ? tx('materials.connect') : tx('materials.sendFailed')); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = tx('materials.send'); } }
+}
+
 const SUBS = {
+  materials() {
+    S.mat = S.mat || {}; const m = S.mat;
+    const head = subHero(tx('materials.title'), tx('materials.sub'), 'icon_eclass_256.svg');
+    if (!m.sel) {
+      if (!m.courses && !m.loading && !m.err) loadMatCourses(false);
+      if (m.loading && !m.courses) return head + `<div class="wrap tab-clear"><section class="sec">${skel(5, 64)}</section></div>`;
+      if (m.err) return head + matErrBox(tx('materials.error'), m.reconnect ? tx('materials.connect') : m.err, 'matretry');
+      const list = m.courses || [];
+      if (!list.length) return head + `<div class="wrap tab-clear"><section class="sec">${emptyBox(tx('materials.emptyCourses'), tx('materials.emptyCoursesHint'))}</section></div>`;
+      return head + `<div class="wrap tab-clear"><section class="sec"><div class="glass rows">${list.map(c => `<button class="row" data-matcourse2="${esc(c.id)}"><div class="ic">${I.doc}</div><div class="bd"><div class="t">${esc(c.name)}</div><div class="s">${esc(tx('materials.openCourse'))}</div></div><span class="chev">${ICO.chev}</span></button>`).join('')}</div></section></div>`;
+    }
+    const d = m.data; const name = (d && d.course && d.course.name) || ((m.courses || []).find(c => String(c.id) === String(m.sel)) || {}).name || '';
+    if (m.oneLoading && !d) return head + `<div class="wrap tab-clear"><section class="sec">${skel(7, 72)}</section></div>`;
+    if (m.oneErr) return head + matErrBox(tx('materials.error'), m.reconnect ? tx('materials.connect') : m.oneErr, 'matretryone');
+    if (!d) return head;
+    const weeks = d.weeks || []; const total = weeks.reduce((n, w) => n + (w.items || []).length, 0);
+    const src = `<p class="note" style="margin:0 4px 10px">${esc(tx('materials.updated', { when: ago(d.at) }))} · ${esc(tx('materials.source'))}</p>`;
+    return head + `<div class="wrap tab-clear">
+      <section class="sec"><div class="glass pad" style="display:flex;align-items:center;gap:10px"><div class="bd" style="flex:1"><b style="font-size:15px">${esc(name)}</b><div class="s" style="color:var(--color-text-3)">${esc(tx('materials.fileCount', { n: total }))}</div></div><button class="btn ghost" style="padding:8px 12px" data-act="matlist">${esc(tx('materials.allCourses'))}</button><button class="btn ghost" style="padding:8px 12px" data-act="matrefresh">${esc(tx('common.refresh'))}</button></div>${src}</section>
+      ${weeks.length ? weeks.map(w => `<section class="sec">${secH(esc(w.week == null ? tx('materials.courseFiles') : w.title) + (w.current ? ' <span class="badge tint-brand">' + esc(tx('materials.currentWeek')) + '</span>' : ''), w.items.length)}<div class="glass rows">${w.items.map(it => matItemRow(it, m.sel, m.seen)).join('')}</div></section>`).join('') : `<section class="sec">${emptyBox(tx('materials.empty'), tx('materials.emptyHint'), 'empty_state_800x600.svg')}</section>`}
+      ${(d.unavailable || []).length ? `<p class="note" style="margin:0 4px">${esc(tx('materials.partial'))}</p>` : ''}
+    </div>`;
+  },
   deadlines() {
     const d = D(); const ev = d.dl.map(x => ({ date: kdate(x.l.d), color: d.C.color(x.course), it: x }));
     const c = calendar(ev); const open = d.dl.filter(x => x.l.ms > 0);
@@ -1525,14 +1607,14 @@ function classSheet(id) {
   openSheet(`<div class="sh-hero" style="--c:${col}"><div class="k">${dowShort(c.dk)} · ${fmtMin(c.s)}–${fmtMin(c.e)}</div><h3>${esc(c.name)}</h3><p>${esc(roomText(c.room))}</p></div>
   ${r ? statTiles(r, col) : ''}
   <div class="kvs">${kv(tx('sheet.professor'), c.professor)}${kv(tx('sheet.credits'), c.credits)}${kv(tx('sheet.sessions'), sessions)}${kv(tx('sheet.nextDeadline'), nextDl ? nextDl.title + ' · ' + fmtLeft(nextDl.l) : '')}</div>
-  <div class="btnrow sheet-actions"><button class="btn" data-mail="${esc(c.name)}">${I.mail}${esc(tx('sheet.email'))}</button><button class="btn ghost" data-asgc="${esc(r ? r.key : L.norm(c.name))}">${I.doc}${esc(tx('sheet.assignments'))}</button>${r ? `<button class="btn ghost" data-course="${esc(r.key)}">${esc(tx('sheet.performance'))}</button>` : ''}</div>`);
+  <div class="btnrow sheet-actions"><button class="btn" data-mail="${esc(c.name)}">${I.mail}${esc(tx('sheet.email'))}</button><button class="btn ghost" data-asgc="${esc(r ? r.key : L.norm(c.name))}">${I.doc}${esc(tx('sheet.assignments'))}</button><button class="btn ghost" data-matcourse="${esc(c.name)}">${I.clip}${esc(tx('materials.title'))}</button>${r ? `<button class="btn ghost" data-course="${esc(r.key)}">${esc(tx('sheet.performance'))}</button>` : ''}</div>`);
 }
 function courseSheet(key) {
   const r = D().perf.rows.find(x => x.key === key); if (!r) return;
   openSheet(`<div class="sh-hero" style="--c:${r.color}"><div class="k">${esc(tx('sheet.coursePerformance'))}</div><h3>${esc(r.name)}</h3><p>${esc([r.professor, r.credits ? tx('grades.credits', { n: r.credits }) : ''].filter(Boolean).join(' · '))}</p></div>
   ${statTiles(r, r.color)}
   ${r.risk.length ? `<div class="flags" style="margin-top:12px">${r.risk.map(x => `<span class="flag r">⚠ ${esc(riskText(x))}</span>`).join('')}</div>` : ''}
-  <button class="btn full" style="margin-top:16px" data-mail="${esc(r.name)}">${esc(tx('sheet.emailProfessor'))}</button><div class="sec-h" style="margin-top:20px"><h2>${esc(tx('sheet.scores'))}</h2></div>${r.grades.length ? `<div class="glass rows">${r.grades.map(g => `<div class="row"><div class="bd"><div class="t">${esc(g.title)}</div>${g.sc && g.sc.pct != null ? `<div class="meter" style="--c:${r.color}"><i style="width:${g.sc.pct}%"></i></div>` : ''}</div><div class="grade" style="font-size:17px">${esc(g.score)}</div></div>`).join('')}</div>` : `<p class="muted">${esc(tx('sheet.noScores'))}</p>`}
+  <button class="btn full" style="margin-top:16px" data-mail="${esc(r.name)}">${esc(tx('sheet.emailProfessor'))}</button><button class="btn ghost full" style="margin-top:8px" data-matcourse="${esc(r.name)}">${I.clip}${esc(tx('materials.title'))}</button><div class="sec-h" style="margin-top:20px"><h2>${esc(tx('sheet.scores'))}</h2></div>${r.grades.length ? `<div class="glass rows">${r.grades.map(g => `<div class="row"><div class="bd"><div class="t">${esc(g.title)}</div>${g.sc && g.sc.pct != null ? `<div class="meter" style="--c:${r.color}"><i style="width:${g.sc.pct}%"></i></div>` : ''}</div><div class="grade" style="font-size:17px">${esc(g.score)}</div></div>`).join('')}</div>` : `<p class="muted">${esc(tx('sheet.noScores'))}</p>`}
   <div class="sec-h" style="margin-top:20px"><h2>${esc(tx('sheet.assignments'))}</h2></div>${r.asg.length ? `<div class="glass rows">${r.asg.map(a => `<div class="row"><div class="bd"><div class="t">${esc(a.title)}</div><div class="s">${esc(a.due || '')}</div></div><span class="badge ${a.sub ? 'ok' : a.missing ? 'over' : 'warm'}">${esc(a.sub ? tx('asg.submitted') : a.missing ? tx('sheet.missing') : tx('sheet.open'))}</span></div>`).join('')}</div>` : `<p class="muted">${esc(tx('sheet.noAssignments'))}</p>`}`);
 }
 function syncSheet() {
@@ -2362,6 +2444,10 @@ document.addEventListener('click', async e => {
   }
   if (t.dataset.cls) { classSheet(t.dataset.cls); return; }
   if (t.dataset.course) { courseSheet(t.dataset.course); return; }
+  if (t.dataset.matcourse) { hap('sel'); closeSheet(); matByName(t.dataset.matcourse); return; }
+  if (t.dataset.matcourse2) { hap('sel'); matOpenCourse(t.dataset.matcourse2); return; }
+  if (t.dataset.matopen) { const [mc, mid] = t.dataset.matopen.split('::'); matOpenFile(mc, mid); return; }
+  if (t.dataset.matsend) { const [sc, sid] = t.dataset.matsend.split('::'); matSend(sc, sid, t); return; }
   if (t.dataset.id) { const it = findItem(t.dataset.id); if (it) itemSheet(it); return; }
   if (t.dataset.open) { hap('medium'); tg && tg.openLink ? tg.openLink(t.dataset.open) : open(t.dataset.open, '_blank', 'noopener'); return; }
   if (t.dataset.alert) { const k = t.dataset.alert; const v = !(S.data.state.alerts[k] !== false); S.data.state.alerts[k] = v; render(); hap('light'); try { S.data.state = (await api('/api/state', { alerts: { [k]: v } })).state; } catch { toast(tx('contacts.saveFailed')); S.data.state.alerts[k] = !v; render(); } return; }
@@ -2381,6 +2467,10 @@ document.addEventListener('click', async e => {
   if (a === 'connectotp') { submitConnectOtp(); return; }
   if (a === 'connectskip') { connectSkip(); return; }
   if (a === 'connectdone') { connectDone(); return; }
+  if (a === 'matretry') { S.mat = S.mat || {}; S.mat.courses = null; loadMatCourses(true); return; }
+  if (a === 'matretryone') { loadMatCourse(S.mat && S.mat.sel, false); return; }
+  if (a === 'matrefresh') { hap('medium'); loadMatCourse(S.mat && S.mat.sel, true); return; }
+  if (a === 'matlist') { hap('sel'); if (S.mat) { S.mat.sel = null; S.mat.data = null; } render(); return; }
   if (a === 'retrycontacts') { if (S.cLoading) return; S.cLoading = 1; loadContacts().then(() => { S.cLoading = 0; render(); }); return; }
   if (a === 'retryaccount') { if (S.aLoading) return; S.aLoading = 1; loadAccount().then(() => { S.aLoading = 0; render(); }); return; }
   if (a === 'retryinvite') { S.inviteErr = null; loadInvite(true).then(() => { if (S.sub === 'invite') render(); }); return; }

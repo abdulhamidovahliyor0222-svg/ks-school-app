@@ -2,7 +2,7 @@ import { translateItems, trHashes } from './tr.js';
 import { captureError, captureMessage, setSentryDsn, flushSentry } from './sentry.js';
 // ks-school-app (multi-user): Telegram Mini App + API for Kyungsung University students. Unofficial; not affiliated with the university.
 // Every student signs in with their OWN portal account. All private data is keyed by the Telegram user id verified from initData.
-import { portalLogout, portalLogin, scrapePortalJar, eclassStart, eclassSubmitOtp, canvasCourses, canvasAssignments, canvasInstructors, canvasSyllabusEmails, canvasAnnouncements, lmsHop, canvasAlive, Jar, LoginFailed, req as ksReq, portalReason, portalReasonCode } from './ks.js';
+import { portalLogout, portalLogin, scrapePortalJar, eclassStart, eclassSubmitOtp, canvasCourses, canvasAssignments, canvasInstructors, canvasSyllabusEmails, canvasAnnouncements, canvasFiles, canvasCourse, weeklyModules, lmsHop, canvasAlive, Jar, LoginFailed, req as ksReq, portalReason, portalReasonCode } from './ks.js';
 import './public/faculty.js'; // name folding / Hangul romanization only (the public directory data is loaded by the client)
 import { UserStore, validUid, touchUser, getUser, uidForSid, bindSid, unbindSid, listUsers, listFlowUsers, listInactiveUsers, getGuard, setGuard, enqueueAll, takeOutbox, dropOutbox, purgeExpired, purgeTrHashes } from './store.js';
 import { ensureInvite, inviteSummary, claimReferral, markReferredSignedIn, handleBotStart, welcomeHtml, startWelcomeCaption, movedToNewBotHtml, startPayload, savePortalProfile, readDisplayProfile } from './referrals.js';
@@ -926,6 +926,144 @@ function allowTarget(allow, raw) {
   return ok ? { url: t } : { error: 'url not allowed' };
 }
 
+// ---------- course materials (per student, read-only) ----------
+// A material is either a Canvas file (proxied on demand) or a LearningX document (opened in the econtents viewer
+// by the student's own tap). Lecture/attendance items are listed as links and NEVER requested by the server.
+const MAT_TTL_MS = 30 * 60e3, MAT_TOKEN_MS = 5 * 60e3, MAT_SEND_MAX = 20 * 1024 * 1024, MAT_SEND_HOUR = 10;
+const DOC_EXT = new Set(['pdf', 'ppt', 'pptx', 'doc', 'docx', 'hwp', 'hwpx', 'xls', 'xlsx', 'zip', 'txt']);
+const WEEKLY_FILE_TYPES = new Set(['file', 'pdf']);
+const WEEKLY_LINK_TYPES = new Set(['video', 'movie', 'webvideo', 'youtube', 'embed', 'weblink']);
+const extOf = name => { const m = /\.([A-Za-z0-9]{1,8})$/.exec(String(name || '')); return m ? m[1].toLowerCase() : ''; };
+const httpsUrl = raw => { let s = String(raw || '').trim(); if (!s) return ''; if (!/^https?:\/\//i.test(s)) s = 'https://' + s; try { const u = new URL(s); return u.protocol === 'https:' && !u.username && !u.password ? u.href : ''; } catch { return ''; } };
+const matHostOk = host => { host = String(host || '').toLowerCase(); return host === 'canvas.ks.ac.kr' || host === 'kr.object.gov-ncloudstorage.com' || host === 'ncloudstorage.com' || host.endsWith('.ncloudstorage.com'); };
+export function materialsFromWeekly(weeks) {
+  const out = [];
+  for (const w of Array.isArray(weeks) ? weeks : []) {
+    const wpos = Number(w && w.position) || 0;
+    const title = clean(w && w.title, 40);
+    const items = [];
+    for (const mi of ((w && w.module_items) || [])) {
+      const cd = (mi && mi.content_data) || {};
+      const icd = cd.item_content_data || null;
+      const ct = String((icd && icd.content_type) || (mi && mi.content_type) || '').toLowerCase();
+      const fname = icd && icd.file_name ? clean(icd.file_name, 200) : '';
+      const id = clean(mi && (mi.module_item_id || mi.content_id), 40);
+      if (!id) continue;
+      const base = { week: Number(cd.week_position) || wpos, weekTitle: title, name: clean((mi && mi.title) || fname, 200), ext: '', size: 0, updated: clean((icd && (icd.updated_at || icd.created_at)) || cd.updated_at, 40), source: 'weekly', id: 'lx:' + id, due: clean(cd.due_at || (mi && mi.due_at), 40), lock: clean(cd.lock_at || (mi && mi.lock_at), 40) };
+      if (String(mi.content_type || '').toLowerCase() === 'assignment' || ct === 'assignment') {
+        items.push({ ...base, kind: 'assignment', canDownload: false, openUrl: httpsUrl(mi.url) });
+        continue;
+      }
+      const doc = !!icd && (WEEKLY_FILE_TYPES.has(ct) || (fname && DOC_EXT.has(extOf(fname))));
+      if (doc && !mi.use_attendance) { // a handout: the student's own tap opens the econtents viewer
+        const name = fname || base.name;
+        items.push({ ...base, kind: 'file', name, ext: extOf(name), size: Math.max(0, Number(icd.total_file_size) || 0), canDownload: false, openUrl: httpsUrl(icd.view_url) });
+        continue;
+      }
+      const lecture = !!mi.use_attendance || WEEKLY_LINK_TYPES.has(ct);
+      items.push({ ...base, kind: lecture ? 'lecture' : 'link', canDownload: false, openUrl: httpsUrl(mi.url) });
+    }
+    if (items.length) out.push({ week: wpos, title, items });
+  }
+  return out;
+}
+// Merge Canvas files (no week -> "Course files") with the weekly list; newest week first, current week marked.
+export function mergeMaterials(course, files, weekly) {
+  const groups = new Map();
+  const push = (week, title, it) => {
+    const k = week == null ? 'files' : 'w' + week;
+    if (!groups.has(k)) groups.set(k, { week: week == null ? null : Number(week), title: title || '', items: [] });
+    groups.get(k).items.push(it);
+  };
+  for (const f of Array.isArray(files) ? files : []) {
+    const id = clean(f && f.id, 40); if (!/^\d+$/.test(id)) continue;
+    const name = clean((f && (f.display_name || f.filename)) || '', 200); if (!name) continue;
+    push(null, 'Course files', { kind: 'file', name, ext: extOf(name), size: Math.max(0, Number(f.size) || 0), updated: clean(f.updated_at || f.modified_at, 40), source: 'canvas', id, canDownload: true, url: httpsUrl(f.url) || ('https://canvas.ks.ac.kr/files/' + id + '/download') });
+  }
+  for (const w of weekly || []) for (const it of w.items) push(it.week, w.title, it);
+  const weeks = [...groups.values()].sort((a, b) => (a.week == null ? -1 : b.week == null ? 1 : b.week - a.week));
+  const now = Date.now(); let cur = null, curAt = 0;
+  for (const w of weeks) {
+    if (w.week == null) continue;
+    const latest = Math.max(0, ...w.items.map(i => Date.parse(i.updated || i.due || i.lock || '')).filter(x => x && x <= now));
+    if (latest > curAt) { curAt = latest; cur = w; }
+  }
+  if (cur) cur.current = true;
+  // the student has already seen the course if nothing is dated; no dot then.
+  for (const w of weeks) w.items = w.items.filter(i => i && i.kind);
+  return { course, weeks, unavailable: [] };
+}
+async function buildMaterials(jar, courseId) {
+  const unavailable = [];
+  let name = '';
+  try { const c = await canvasCourse(jar, courseId); name = clean(c && c.name, 120); } catch (e) { if (e && e.expired) throw e; }
+  let files = [];
+  try { files = await canvasFiles(jar, courseId); } catch (e) { if (e && e.expired) throw e; unavailable.push('canvas'); }
+  let weekly = [];
+  try { const w = await weeklyModules(jar, courseId); if (w && Array.isArray(w.weeks)) weekly = materialsFromWeekly(w.weeks); else unavailable.push('weekly'); } catch (e) { if (e && e.expired) throw e; unavailable.push('weekly'); }
+  const data = mergeMaterials({ id: Number(courseId) || String(courseId), name }, files, weekly);
+  data.unavailable = unavailable; data.at = new Date().toISOString();
+  return data;
+}
+async function materialsFor(env, us, uid, courseId, { force = false } = {}) {
+  const key = 'materials:' + courseId;
+  if (!force) { const c = await us.get(key, 'json'); if (c && c.data && c.at && Date.now() - Date.parse(c.at) < MAT_TTL_MS) return { ok: true, cached: true, data: c.data }; }
+  const saved = await us.get('eclass:jar', 'json');
+  if (!saved) return { ok: false, error: 'no_session', reconnect: true };
+  const jar = new Jar(saved, 40);
+  try {
+    const data = await buildMaterials(jar, courseId);
+    await saveEclassJar(env, us, uid, jar);
+    await us.put(key, JSON.stringify({ at: data.at, data }), { expirationTtl: 1800 });
+    return { ok: true, data };
+  } catch (e) {
+    if (e && e.expired) {
+      await dropEclassJar(env, us, uid);
+      await setSync(us, { status: 'error', message: 'Your e-class connection ended. Tap "Reconnect e-class" and enter a new code.', eclass: { ok: false, error: 'expired', expired: true } });
+      return { ok: false, error: 'expired', reconnect: true };
+    }
+    return { ok: false, error: 'failed', detail: String(e && e.message || e).slice(0, 120) };
+  }
+}
+const matFile = (data, id) => { for (const w of (data && data.weeks) || []) for (const it of w.items || []) if (it.source === 'canvas' && String(it.id) === String(id)) return it; return null; };
+function publicMaterials(data) {
+  return { at: data.at, course: data.course, unavailable: data.unavailable || [], weeks: (data.weeks || []).map(w => ({ week: w.week, title: w.title, current: !!w.current, items: w.items.map(it => { const o = { kind: it.kind, name: it.name, ext: it.ext || '', size: it.size || 0, updated: it.updated || '', source: it.source, id: it.id, canDownload: !!it.canDownload }; if (it.openUrl) o.openUrl = it.openUrl; if (it.due) o.due = it.due; if (it.lock) o.lock = it.lock; return o; }) })) };
+}
+const matMsg = (uid, course, id, exp) => 'mat:v1|' + uid + '|' + course + '|' + id + '|' + exp;
+// The token travels inside tg.downloadFile / openLink, where no headers can be sent. It is short-lived and bound to uid+file.
+export async function signMaterialToken(env, uid, course, id, exp = Date.now() + MAT_TOKEN_MS) {
+  return exp + '.' + hex(await hmac(await sessionKey(env), matMsg(uid, course, id, exp)));
+}
+export async function verifyMaterialToken(env, uid, course, id, t, now = Date.now()) {
+  const m = /^(\d{1,16})\.([0-9a-f]{64})$/.exec(String(t || ''));
+  if (!m) return { ok: false, why: 'bad_token' };
+  const exp = +m[1];
+  if (!(exp > now)) return { ok: false, why: 'expired' };
+  const want = hex(await hmac(await sessionKey(env), matMsg(uid, course, id, exp)));
+  return safeEq(want, m[2]) ? { ok: true } : { ok: false, why: 'bad_token' };
+}
+function contentDisposition(name) {
+  const raw = String(name || 'file').replace(/[\r\n"]/g, '_').slice(0, 180);
+  const ascii = raw.replace(/[^\x20-\x7e]/g, '_');
+  const star = encodeURIComponent(raw).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${star}`;
+}
+// Follows up to 5 redirects server-side; only https on canvas / ncloud storage is ever contacted.
+async function fetchMaterialStream(jar, rawUrl) {
+  let url = rawUrl;
+  for (let hop = 0; hop < 5; hop++) {
+    let u; try { u = new URL(url); } catch { throw Object.assign(new Error('bad file url'), { blocked: true }); }
+    if (u.protocol !== 'https:' || !matHostOk(u.hostname)) throw Object.assign(new Error('host not allowed'), { blocked: true });
+    const headers = { accept: '*/*', 'user-agent': 'Mozilla/5.0 (ks-school-app)' };
+    const ck = jar.header(url); if (ck) headers.cookie = ck;
+    const r = await fetchT(url, { method: 'GET', headers, redirect: 'manual' }, 20000);
+    if (r.status >= 300 && r.status < 400) { const loc = r.headers.get('location'); if (!loc) throw new Error('redirect without location'); url = new URL(loc, url).href; continue; }
+    if (r.status !== 200) throw Object.assign(new Error('download ' + r.status), { status: r.status });
+    return r;
+  }
+  throw new Error('too many redirects');
+}
+
 // ---------- private sync (per user) ----------
 const SYNC_EVERY_MS = 30 * 60 * 1000;
 // In-isolate single-flight: two overlapping POST /api/sync calls must not both start a portal login.
@@ -1240,6 +1378,33 @@ const handler = {
         return json({ menu: menu.ok, commands: cmds.ok, webhook: hook.ok, bot: profile.username, photo: !!(profile.photo && profile.photo.ok), stickers: { ok: !!stickers.ok, name: stickers.name || '', url: stickers.ok ? STICKER_SET_URL : '', count: stickers.count || 0 }, legacy: legacy && legacy.ok, errs: [menu.description, cmds.description, hook.description, ...(legacy && legacy.description ? [legacy.description] : []), ...(stickers.ok ? [] : [stickers.description].filter(Boolean)), ...profileErrs].filter(Boolean) });
       }
 
+      // ---- signed material link: no initData/session headers (tg.downloadFile, openLink). The token binds uid+course+file.
+      if (p === '/private/file' && req.method === 'GET') {
+        const course = String(url.searchParams.get('course') || ''), id = String(url.searchParams.get('id') || '');
+        const u = String(url.searchParams.get('u') || ''), t = url.searchParams.get('t') || '';
+        if (!/^\d{1,20}$/.test(course) || !/^\d{1,20}$/.test(id) || !validUid(u)) return json({ error: 'forbidden' }, 403);
+        let vt; try { vt = await verifyMaterialToken(env, u, course, id, t); } catch { return json({ error: 'not_configured' }, 503); }
+        if (!vt.ok) return json({ error: 'forbidden', why: vt.why }, 403);
+        const us = new UserStore(env, u);
+        let m; try { m = await materialsFor(env, us, u, course, {}); } catch { return json({ error: 'not_configured' }, 503); }
+        if (!m.ok) return json({ ok: false, error: m.error, reconnect: !!m.reconnect }, 409);
+        const f = matFile(m.data, id);
+        if (!f) return json({ error: 'not_found' }, 404);
+        const saved = await us.get('eclass:jar', 'json');
+        if (!saved) return json({ ok: false, error: 'no_session', reconnect: true }, 409);
+        try {
+          const r = await fetchMaterialStream(new Jar(saved, 10), f.url);
+          const h = new Headers();
+          h.set('content-type', r.headers.get('content-type') || 'application/octet-stream');
+          h.set('content-disposition', contentDisposition(f.name));
+          h.set('cache-control', 'private, no-store');
+          h.set('x-content-type-options', 'nosniff');
+          return new Response(r.body, { status: 200, headers: h });
+        } catch (e) {
+          if (e && e.blocked) return json({ error: 'upstream_not_allowed' }, 400);
+          return json({ error: 'download_failed' }, 502);
+        }
+      }
       // ---- mini app API: Telegram initData identifies the user; nothing here can name another user ----
       if (p.startsWith('/api/') || p.startsWith('/private/')) {
         const v = await verifyInitDataEnv(req.headers.get('x-init-data'), env);
@@ -1403,6 +1568,65 @@ const handler = {
           const b = await req.json().catch(() => ({})); const code = String(b.code || '').replace(/\s/g, '');
           if (!/^\d{6}$/.test(code)) return json({ ok: false, error: 'code must be 6 digits' }, 400);
           return json(await submitOtp(env, us, uid, origin, code));
+        }
+        if (p === '/private/materials' && req.method === 'GET') {
+          const course = String(url.searchParams.get('course') || '').trim();
+          if (!course) { // no course -> the student's own course list with Canvas ids
+            const saved = await us.get('eclass:jar', 'json');
+            if (!saved) return json({ ok: false, error: 'no_session', reconnect: true }, 409);
+            try { const r = await canvasCourses(new Jar(saved, 10)); return json({ ok: true, courses: r.courses }); }
+            catch (e) {
+              if (e && e.expired) {
+                await dropEclassJar(env, us, uid);
+                await setSync(us, { status: 'error', message: 'Your e-class connection ended. Tap "Reconnect e-class" and enter a new code.', eclass: { ok: false, error: 'expired', expired: true } });
+                return json({ ok: false, error: 'expired', reconnect: true }, 409);
+              }
+              return json({ ok: false, error: 'failed' }, 502);
+            }
+          }
+          if (!/^\d{1,20}$/.test(course)) return json({ ok: false, error: 'bad_course' }, 400);
+          const m = await materialsFor(env, us, uid, course, { force: url.searchParams.get('refresh') === '1' });
+          if (!m.ok) return json({ ok: false, error: m.error, reconnect: !!m.reconnect }, m.error === 'failed' ? 502 : 409);
+          const out = publicMaterials(m.data); out.cached = !!m.cached;
+          for (const w of out.weeks) for (const it of w.items) if (it.source === 'canvas') it.openUrl = origin + '/private/file?course=' + course + '&id=' + encodeURIComponent(it.id) + '&u=' + uid + '&t=' + encodeURIComponent(await signMaterialToken(env, uid, course, it.id));
+          return json({ ok: true, ...out });
+        }
+        if (p === '/private/file/send' && req.method === 'POST') {
+          const b = await req.json().catch(() => ({}));
+          const course = String(b.course || ''), id = String(b.id || '');
+          if (!/^\d{1,20}$/.test(course) || !/^\d{1,20}$/.test(id)) return json({ ok: false, error: 'bad_request' }, 400);
+          if (!env.BOT_TOKEN) return json({ ok: false, error: 'not_configured' }, 503);
+          const rk = 'filesend:' + Math.floor(Date.now() / 3600e3);
+          const sent = +(await us.get(rk) || 0);
+          if (sent >= MAT_SEND_HOUR) return json({ ok: false, error: 'rate_limited' }, 429);
+          const m = await materialsFor(env, us, uid, course, {});
+          if (!m.ok) return json({ ok: false, error: m.error, reconnect: !!m.reconnect }, m.error === 'failed' ? 502 : 409);
+          const f = matFile(m.data, id);
+          if (!f) return json({ ok: false, error: 'not_found' }, 404);
+          if ((Number(f.size) || 0) > MAT_SEND_MAX) return json({ ok: false, error: 'too_large', max: MAT_SEND_MAX }, 413);
+          const saved = await us.get('eclass:jar', 'json');
+          if (!saved) return json({ ok: false, error: 'no_session', reconnect: true }, 409);
+          let r, buf;
+          try {
+            r = await fetchMaterialStream(new Jar(saved, 10), f.url);
+            const cl = Number(r.headers.get('content-length') || 0);
+            if (cl > MAT_SEND_MAX) { try { if (r.body && r.body.cancel) await r.body.cancel(); } catch { } return json({ ok: false, error: 'too_large', max: MAT_SEND_MAX }, 413); }
+            buf = await r.arrayBuffer();
+          } catch (e) {
+            if (e && e.blocked) return json({ ok: false, error: 'upstream_not_allowed' }, 400);
+            return json({ ok: false, error: 'download_failed' }, 502);
+          }
+          if (buf.byteLength > MAT_SEND_MAX) return json({ ok: false, error: 'too_large', max: MAT_SEND_MAX }, 413);
+          await us.put(rk, String(sent + 1), { expirationTtl: 3700 });
+          // The only chat this can ever reach is the requesting student's own id.
+          const cname = String((m.data.course && m.data.course.name) || '').trim();
+          const form = new FormData();
+          form.append('chat_id', String(uid));
+          form.append('caption', clean([cname, f.name].filter(Boolean).join(' · '), 1024));
+          form.append('document', new Blob([buf], { type: String(r.headers.get('content-type') || 'application/octet-stream').split(';')[0] || 'application/octet-stream' }), String(f.name || 'file').replace(/[\\/\r\n"]/g, '_').slice(0, 180));
+          const tgr = await tgForm(env, 'sendDocument', form);
+          if (!tgr.ok) return json({ ok: false, error: 'telegram', description: String(tgr.description || '').slice(0, 160) }, 502);
+          return json({ ok: true, sent: true, name: f.name });
         }
         if (p === '/private/eclass-submit' && req.method === 'POST') return json({ ok: false, error: 'not_ready', submitted: false, hint: 'Upload via the Canvas API is not connected yet. Open the assignment in e-class to submit.' }, 501);
         if (p === '/private/eclass-ai' && req.method === 'POST') {
