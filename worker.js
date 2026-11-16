@@ -1,4 +1,6 @@
 import { translateItems, trHashes } from './tr.js';
+import { withSentry, captureException, captureMessage } from '@sentry/cloudflare';
+import { sentryOptions } from './sentry.js';
 // ks-school-app (multi-user): Telegram Mini App + API for Kyungsung University students. Unofficial; not affiliated with the university.
 // Every student signs in with their OWN portal account. All private data is keyed by the Telegram user id verified from initData.
 import { portalLogout, portalLogin, scrapePortalJar, eclassStart, eclassSubmitOtp, canvasCourses, canvasAssignments, canvasInstructors, canvasAnnouncements, lmsHop, canvasAlive, Jar, LoginFailed, req as ksReq, portalReason, portalReasonCode } from './ks.js';
@@ -194,6 +196,10 @@ const putState = (us, s) => us.put('state', JSON.stringify(s));
 // update would silently drop the OTP expiry or the last-synced time.
 const stateQueues = new Map();
 async function setSync(us, patch) {
+  // Handled sync failures never throw, so report them here. Wrong-password stops are expected user errors: skip them.
+  if (patch && patch.status === 'error' && patch.message && !/password|locked|rejected/i.test(String(patch.message))) {
+    try { captureMessage('sync error: ' + String(patch.message), { level: 'warning', tags: { where: 'sync' } }); } catch {}
+  }
   const k = String(us.uid || '');
   const prev = stateQueues.get(k) || Promise.resolve();
   const run = prev.catch(() => { }).then(async () => {
@@ -955,11 +961,11 @@ export async function migrateOwner(env) {
   return { ok: true, disabled: true, already: true };
 }
 
-export default {
+const handler = {
   async scheduled(ev, env, ctx) {
     const origin = env.APP_ORIGIN || DEFAULT_ORIGIN;
     // waitUntil rejects are unhandled rejections in the isolate; catch every cron path and log one safe line.
-    const cronFailed = e => console.error('cron failed:', String(e && e.message || e).slice(0, 160));
+    const cronFailed = e => { console.error('cron failed:', String(e && e.message || e).slice(0, 160)); try { captureException(e, { tags: { where: 'cron', cron: String(ev.cron || '') } }); } catch {} };
     if (ev.cron === '*/5 * * * *') { ctx.waitUntil(cronTick(env, origin).catch(cronFailed)); return; }
     ctx.waitUntil((async () => { await checkBoards(env, origin); await purgeExpired(env); await retireInactive(env); })().catch(cronFailed));
   },
@@ -1206,7 +1212,10 @@ export default {
     } catch (e) {
       const detail = String(e && e.message || e).replace(/userPass=[^&\s]*/g, 'userPass=…').slice(0, 200);
       console.error('unhandled error:', detail); // server log only; students always get a generic body
+      try { captureException(e, { tags: { where: 'fetch', route: p.startsWith('/api/') ? p.split('/').slice(0, 3).join('/') : p.startsWith('/admin/') ? '/admin' : p.startsWith('/tg/') ? '/tg' : 'other' } }); } catch {}
       return json(bearer(req, env.PRIVATE_PUSH_TOKEN) ? { error: 'server error', detail } : { error: 'server error' }, 500);
     }
   },
 };
+
+export default withSentry(sentryOptions, handler);
