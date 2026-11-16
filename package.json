@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node scripts/check-i18n.mjs && node test-multi.mjs && node test-ks.mjs && node test-faculty.mjs && node test-otp-replay.mjs && node test-tr.mjs && node test-att.mjs && node test-e2e.mjs && node test-security.mjs && node test-login-lock.mjs && node test-applock.mjs && node test-universities.mjs && node test-audit.mjs && node test-live-ui.mjs && node test-metrics.mjs && node test-picker.mjs && node test-eclass-resume.mjs",
+    "test": "node scripts/check-i18n.mjs && node test-multi.mjs && node test-ks.mjs && node test-faculty.mjs && node test-otp-replay.mjs && node test-tr.mjs && node test-att.mjs && node test-e2e.mjs && node test-security.mjs && node test-login-lock.mjs && node test-applock.mjs && node test-universities.mjs && node test-audit.mjs && node test-live-ui.mjs && node test-metrics.mjs && node test-picker.mjs && node test-eclass-resume.mjs && node test-perf-reads.mjs",
     "test:ui": "node ui.test.mjs",
     "check:i18n": "node scripts/check-i18n.mjs",
     "build:locales": "node scripts/build-locales.mjs"

@@ -7,7 +7,7 @@ import { ensureInvite, inviteSummary, claimReferral, markReferredSignedIn, handl
 import { BOT_USERNAME as FALLBACK_BOT_USERNAME, BOT_USERNAME_OLD, inviteLinks, inviteShareText, parseRefCode, prettyInviteLink } from './names.js';
 import { t, i18n, telegramLang, detectLang, LANGS } from './i18n.js';
 import { recordCounts, readCounts } from './metrics.js';
-import { userUniversity, userLang, setUserLang, setUserUniversity, addWaitlist, userWaitlist, wipeWaitlist, waitlistCounts, isUniversityReady, catalog } from './waitlist.js';
+import { userUniversity, userLang, setUserLang, setUserUniversity, addWaitlist, userWaitlist, wipeWaitlist, waitlistCounts, isUniversityReady, catalog, langFromRow, universityFromRow } from './waitlist.js';
 import { ensureStickerSet, sendFlowSticker, STICKER_SET_URL } from './stickers.js';
 
 const TABS = ['news', 'scholar', 'jobs', 'eclass', 'portal'];
@@ -1033,6 +1033,11 @@ export default {
         // Anonymous screen counter: Telegram proof only gates abuse; the uid is deliberately never read here.
         if (p === '/api/metric' && req.method === 'POST') return json(await recordCounts(env, await req.json().catch(() => ({}))));
         const uid = String(v.user.id); const us = new UserStore(env, uid);
+        // One batched read of the rows this route needs, before the handler touches them one by one.
+        { const pf = ['bot:new_started', 'auth:epoch'];
+          if (p === '/api/me' && req.method === 'GET') pf.push('consent', 'profile', 'applock');
+          else if (p === '/api/feed' && req.method === 'GET') { pf.push('state', 'cred', 'eclass:jar', 'profile'); for (const t of TABS) if (storeFor(env, us, t) === us) pf.push('items:' + t); }
+          await us.prefetch(pf); }
         if (v.bot === 'new') try { await markNewBotStarted(us); } catch {}
         // endpoints that work before sign-in
         if (p === '/api/login/status' && req.method === 'GET') {
@@ -1042,12 +1047,13 @@ export default {
           return json({ busy: !!busyRaw, retryAt: until ? new Date(until).toISOString() : null, retryAfter: until ? Math.max(1, Math.ceil((until - Date.now()) / 1000)) : 0, signedIn: ss.ok });
         }
         if (p === '/api/me' && req.method === 'GET') {
-          const c = await us.get('consent', 'json'); const ss = await checkSession(env, us, req.headers.get('x-session'), uid);
-          const me = await readDisplayProfile(us, v.user.first_name);
-          let lang = await userLang(env, uid);
+          const [c, ss, me, row, waitlist] = await Promise.all([
+            us.get('consent', 'json'), checkSession(env, us, req.headers.get('x-session'), uid),
+            readDisplayProfile(us, v.user.first_name), getUser(env, uid), userWaitlist(env, uid),
+          ]);
+          let lang = langFromRow(row);
           if (!lang) { lang = telegramLang(v.user); try { await setUserLang(env, uid, lang); } catch {} }
-          const university = await userUniversity(env, uid);
-          const waitlist = await userWaitlist(env, uid);
+          const university = universityFromRow(row);
           const applock = ss.ok ? publicApplock(await us.get('applock', 'json')) : { enabled: false, bio: false };
           return json({ consent: !!(c && c.v === CONSENT_VERSION), consentVersion: CONSENT_VERSION, signedIn: ss.ok, configured: !!env.CRED_KEY, me, lang, university, waitlist, applock });
         }
@@ -1127,11 +1133,11 @@ export default {
         if (p === '/api/feed' && req.method === 'GET') {
           const [state, board, ...lists] = await Promise.all([getState(us), getBoard(env), ...TABS.map(t => getItems(storeFor(env, us, t), t))]);
           const items = {}; TABS.forEach((t, i) => (items[t] = lists[i]));
-          const c = (await us.get('cred', 'json')) || {}; const ps = state.privateSync;
+          const [cred, jar, prof, invite] = await Promise.all([us.get('cred', 'json'), us.get('eclass:jar'), readDisplayProfile(us, v.user.first_name), invitePayload(env, uid, origin)]);
+          const c = cred || {}; const ps = state.privateSync;
           const due = (!ps.userRunAt || Date.now() - Date.parse(ps.userRunAt) >= SYNC_EVERY_MS) && ps.status !== 'login_blocked';
-          const connected = !!(await us.get('eclass:jar'));
-          const me = { ...(await readDisplayProfile(us, v.user.first_name)), studentId: maskId(c.id) };
-          const invite = await invitePayload(env, uid, origin);
+          const connected = !!jar;
+          const me = { ...prof, studentId: maskId(c.id) };
           return json({ state: { ...state, lastCheck: board.lastCheck || null, lastNewAt: board.lastNewAt || null, lastError: board.lastError }, items, me, invite: { code: invite.code, link: invite.link, pretty: invite.pretty, startapp: invite.startapp, shareText: invite.shareText, preparedId: invite.preparedId || "", joined: invite.joined, signedIn: invite.signedIn, badge: invite.badge, badgeId: invite.badgeId, next: invite.next, earned: invite.earned }, n8n: !!env.N8N_CHECK_URL, sync: { due: !!due, everyMin: 30, passwordSet: !!c.pw && !us.broken.has('cred'), passwordSaved: !!c.pw && !us.broken.has('cred'), needsPassword: us.broken.has('cred') }, eclass: { connected, expired: !connected && !!((ps.eclass || {}).expired), aiConfigured: !!String(env.ECLASS_AI_PREFIXES || '').trim() } });
         }
         if (p === '/api/state' && req.method === 'POST') {

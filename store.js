@@ -41,6 +41,29 @@ export class UserStore {
     if (type === 'json') { try { return JSON.parse(raw); } catch { return null; } }
     return raw;
   }
+  // Reads several keys in ONE query and puts them in this.cache exactly as get() would (expiry check, unseal, null for
+  // missing). Best-effort: on any error the cache is left untouched, so later get() calls still work normally.
+  async prefetch(keys) {
+    if (!this.db) return;
+    const want = [...new Set((keys || []).filter(k => typeof k === 'string' && !this.cache.has(k)))];
+    if (!want.length) return;
+    try {
+      this.q++;
+      const ph = want.map((_, i) => '?' + (i + 2)).join(', ');
+      const r = await this.db.prepare('SELECT k, v, exp FROM user_kv WHERE uid = ?1 AND k IN (' + ph + ')').bind(this.uid, ...want).all();
+      const found = new Map(); for (const x of (r && r.results) || []) found.set(x.k, x);
+      const out = new Map();
+      for (const k of want) {
+        const row = found.get(k);
+        const live = row && rowIsLive(k, row.exp);
+        let raw = live ? row.v : null;
+        if (row && !live) { try { this.q++; await this.db.prepare('DELETE FROM user_kv WHERE uid = ?1 AND k = ?2').bind(this.uid, k).run(); } catch {} }
+        if (raw != null && SEALED.has(k)) raw = await this.unseal(k, raw);
+        out.set(k, raw == null ? null : raw);
+      }
+      for (const [k, v] of out) this.cache.set(k, v);
+    } catch { /* leave the cache as it was */ }
+  }
   // Opens one sealed row. A decrypt failure is logged (non-secret: key name, row name, masked uid) and the row is
   // reported through this.broken so the API can ask for the password again instead of pretending nothing is saved.
   async unseal(k, raw) {

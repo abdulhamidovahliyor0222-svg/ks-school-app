@@ -6,15 +6,22 @@ const pub = u => u ? { id: u.id, nameEn: u.nameEn, nameKo: u.nameKo, region: u.r
 
 export function catalog() { return { regions: REGION_ORDER, universities: universitiesPublic() }; }
 
-export async function userUniversity(env, uid) {
-  const row = await getUser(env, uid);
+// Derive the public university / lang from an already-read users row, so callers can share one read.
+export function universityFromRow(row) {
   return pub(getUniversity(row && row.university_id));
 }
 
-export async function userLang(env, uid) {
-  const row = await getUser(env, uid);
+export function langFromRow(row) {
   const lang = row && row.lang;
   return lang === 'uz' || lang === 'ru' || lang === 'en' ? lang : null;
+}
+
+export async function userUniversity(env, uid) {
+  return universityFromRow(await getUser(env, uid));
+}
+
+export async function userLang(env, uid) {
+  return langFromRow(await getUser(env, uid));
 }
 
 export async function setUserLang(env, uid, lang) {
