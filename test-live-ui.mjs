@@ -1,6 +1,7 @@
 // Live UI patch: tab clearance, contacts wrap, update titles, code ring, What's New.
 // Static checks are offline. The 390×844 layout check uses local Chrome when it is installed.
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import vm from 'node:vm';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
@@ -100,7 +101,8 @@ console.log('\n# what\'s new');
   ok(/\.wn-art\{[^}]*place-items:center/.test(css), 'the illustration is centered in the window');
   ok(/transition:transform 280ms var\(--ease-out\)/.test(css) && !/\.wn-track\{[^}]*ease-spring/.test(css), 'motion is a 280ms ease-out slide');
   ok(/\.home-due \.due-when\{[^}]*white-space:nowrap/.test(css) && /flex-wrap:wrap/.test(css), 'the due time wraps as a whole line instead of being clipped');
-  ok(/v=20261112f/.test(html) && !/v=20261112e/.test(html), 'the shell cache is v=20261112f');
+  const assetHash = f => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex').slice(0, 10);
+  ok(new RegExp('/app\\.css\\?v=' + assetHash('public/app.css')).test(html) && new RegExp('/app\\.js\\?v=' + assetHash('public/app.js')).test(html), 'the shell points at the current app.css and app.js content hashes');
 }
 
 const chromeBin = ['/usr/bin/google-chrome', '/usr/local/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(p => fs.existsSync(p));

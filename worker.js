@@ -434,7 +434,7 @@ async function inviteOgPage(env, origin, raw) {
 <meta name="twitter:description" content="${escOg(desc)}">
 <meta name="twitter:image" content="${escOg(img)}">
 <meta http-equiv="refresh" content="0;url=${escOg(start)}">
-<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/tokens.css?v=ee4aae642e">
 </head><body style="font-family:system-ui,sans-serif;padding:48px 24px;text-align:center;background:#0B0820;color:#fff">
 <p>Opening <b>Korean Universities</b> in Telegram…</p>
 <p><a href="${escOg(start)}" style="color:#9ad">${escOg(prettyInviteLink(start))}</a></p>

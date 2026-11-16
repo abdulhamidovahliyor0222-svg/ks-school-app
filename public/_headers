@@ -1,0 +1,18 @@
+/app.js
+  Cache-Control: public, max-age=31536000, immutable
+/app.css
+  Cache-Control: public, max-age=31536000, immutable
+/tokens.css
+  Cache-Control: public, max-age=31536000, immutable
+/locales.js
+  Cache-Control: public, max-age=31536000, immutable
+/i18n.js
+  Cache-Control: public, max-age=31536000, immutable
+/logic.js
+  Cache-Control: public, max-age=31536000, immutable
+/faculty.js
+  Cache-Control: public, max-age=31536000, immutable
+/faculty-data.js
+  Cache-Control: public, max-age=31536000, immutable
+/demo.js
+  Cache-Control: public, max-age=31536000, immutable

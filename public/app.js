@@ -12,7 +12,7 @@ const LABEL = { news: 'News', scholar: 'Scholarships', jobs: 'Jobs', eclass: 'E-
 const DNAME = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' };
 const VIEWS_OK = ['home', 'timetable', 'perf', 'updates', 'more', 'account'];
 const tabAlias = Q.get('tab') === 'grades' ? 'perf' : Q.get('tab');
-const S = { data: null, me: null, acct: null, consent: null, connect: null, ppw: null, aLoading: 0, view: VIEWS_OK.includes(tabAlias) ? tabAlias : 'home', sub: Q.get('sub') || null, seg: {}, q: '', loading: true, err: null, sort: 'score', calSel: null, calMonth: null, celebrated: false, refresh: null, gradPlanOpen: false };
+const S = { data: null, me: null, feedPre: null, acct: null, consent: null, connect: null, ppw: null, aLoading: 0, view: VIEWS_OK.includes(tabAlias) ? tabAlias : 'home', sub: Q.get('sub') || null, seg: {}, q: '', loading: true, err: null, sort: 'score', calSel: null, calMonth: null, celebrated: false, refresh: null, gradPlanOpen: false };
 if (Q.get('seg') === 'day' || Q.get('seg') === 'week') S.seg.tt = Q.get('seg');
 if (Q.get('seg')) S.seg.asg = Q.get('seg') === 'day' ? undefined : Q.get('seg');
 if (['deadlines', 'calendar', 'attendance', 'settings', 'sync', 'contacts', 'compose', 'assignments', 'assignment', 'submit', 'account', 'invite'].includes(Q.get('tab'))) { S.view = 'more'; S.sub = Q.get('tab'); }
@@ -422,7 +422,7 @@ function studentName(fallback) {
 }
 function roomText(raw) { return (L.formatRoom ? L.formatRoom(raw) : '') || raw || ''; }
 function clearClientCaches() {
-  S.data = null; S.invite = null; S.acct = null; S.contacts = null; S.asgId = null; S.err = null; memo.key = null;
+  S.data = null; S.invite = null; S.acct = null; S.contacts = null; S.asgId = null; S.err = null; S.feedPre = null; memo.key = null;
   if (S.me) { delete S.me.me; delete S.me.name; delete S.me.name_en; delete S.me.name_ko; delete S.me.first_name; }
   try {
     const keep = new Set(['ks_invite_prompted']);
@@ -1159,6 +1159,24 @@ const OFFICES = [
   { id: 'o4', nameKey: 'contacts.officeMain', roleKey: 'contacts.officeMainRole', email: '', office: 1 },
 ];
 function officeTx(c) { return { ...c, name: c.nameKey ? tx(c.nameKey) : c.name, role: c.roleKey ? tx(c.roleKey) : c.role }; }
+// The professor directory is ~100 KB of data that almost no screen needs on first paint. It is fetched once in idle
+// time (or when Contacts opens) and render() is called when it arrives so email matches appear without a reload.
+const FACULTY_SRC = '/faculty-data.js?v=7c60e32f2f';
+let facultyReq = null;
+function loadFacultyData() {
+  if (typeof KSFaculty !== 'undefined' || facultyReq) return;
+  facultyReq = new Promise(resolve => {
+    const s = document.createElement('script');
+    s.src = FACULTY_SRC; s.async = true;
+    s.onload = () => { facultyReq = null; resolve(); try { render(); } catch {} };
+    s.onerror = () => { facultyReq = null; resolve(); };
+    document.head.appendChild(s);
+  });
+}
+function loadFacultyIdle() {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(() => loadFacultyData(), { timeout: 2000 });
+  else setTimeout(loadFacultyData, 200);
+}
 function facultyApi() { return (typeof KSFaculty !== 'undefined' && KSFaculty) ? KSFaculty : { isPlausibleProfessorName: n => !!n, sameProfessorName: (a, b) => L.norm(a) === L.norm(b), matchProfessorEmail: () => null, officialEmail: e => e, tokens: n => String(n || '').trim().split(/\s+/) }; }
 function betterProfName(cur, next, nextType) {
   const F = facultyApi();
@@ -1272,6 +1290,7 @@ SUBS_EXTRA = {
     return h + `<div class="wrap"><section class="sec">${body}</section></div>`;
   },
   contacts() {
+    loadFacultyData();
     if (!S.contacts && !S.cLoading) { S.cLoading = 1; loadContacts().then(() => { S.cLoading = 0; render(); }); }
     const cs = contacts(); const d = D(); const profs = cs.filter(c => !c.office);
     const row = (c, i) => {
@@ -1585,7 +1604,10 @@ async function load(trigger) {
     if (trigger) {
       api('/api/check', { force: trigger === 'force' }).then(r => { if (r && !r.throttled && r.added) setTimeout(() => load(false), 6000); }).catch(() => {});
     }
-    const d = await api('/api/feed'); d._v = Date.now(); maybeSwitchStudent(d.me && d.me.studentId); S.data = d; if (d.invite) S.invite = { ...S.invite, ...d.invite }; S.err = DEMO && Q.has('fail') ? 'network timeout (fetch /api/feed took longer than 10 s)' : null;
+    let d;
+    if (S.feedPre) { const pre = S.feedPre; S.feedPre = null; d = await pre; if (!d) d = await api('/api/feed'); } // the startup prefetch failed: normal error handling applies
+    else d = await api('/api/feed');
+    d._v = Date.now(); maybeSwitchStudent(d.me && d.me.studentId); S.data = d; if (d.invite) S.invite = { ...S.invite, ...d.invite }; S.err = DEMO && Q.has('fail') ? 'network timeout (fetch /api/feed took longer than 10 s)' : null;
     const ps = d.state.privateSync || {}; const stale = !ps.lastSynced || Date.now() - new Date(ps.lastSynced) > 30 * 6e4;
     if (ps.status === 'eclass_loading' && !contRun) setTimeout(runContinue, 300);
     if (trigger && stale && !['requested', 'running', 'eclass_loading'].includes(ps.status)) api('/api/sync', {}).then(r => { if (r && r.privateSync) { S.data.state.privateSync = r.privateSync; render(); } }).catch(() => {});
@@ -1936,7 +1958,7 @@ async function doLogin() {
   }
 }
 const sessInfo = () => { const m = /^v1\.\d+\.(\d+)\./.exec(Sess.t || ''); return m ? tx('common.sessionEnds', { when: tdate(new Date(+m[1]), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) }) : tx('common.signedInDevice'); };
-async function signOut() { hap('medium'); try { await api('/api/logout', {}); } catch { } Sess.clear(); AppLock.clear(); clearClientCaches(); showLogin('signed out'); }
+async function signOut() { hap('medium'); try { await api('/api/logout', {}); } catch { } Sess.clear(); AppLock.clear(); S.feedPre = null; clearClientCaches(); showLogin('signed out'); }
 
 // ---- e-class one-time connect ----
 const expiryClock = ms => `${Math.floor(ms / 6e4)}:${String(Math.floor(ms % 6e4 / 1e3)).padStart(2, '0')}`;
@@ -2226,6 +2248,8 @@ async function boot() {
   // Load the stored token BEFORE /api/me. A cache-busting reload used to call /api/me with an empty
   // x-session, get signedIn:false, then clear a still-valid Stay-signed-in token.
   if (!DEMO) { await Sess.load(); }
+  // Start the feed while /api/me is in flight; load() reuses it instead of asking for the same data twice.
+  if (!DEMO && Sess.t) S.feedPre = api('/api/feed').catch(() => null);
   let me = null;
   try { me = await api('/api/me'); } catch (e) { if (e.status === 403) return gate(e.why); }
   S.me = me || {};
@@ -2245,6 +2269,7 @@ async function boot() {
   if (Q.get('connect') === 'eclass') showConnect();
   else if (Q.get('open') === 'invite') maybeInvitePrompt(false);
   else if (S.data && (S.data.state.privateSync || {}).lastSynced && S.sub !== 'invite' && Q.get('tab') !== 'invite') maybeInvitePrompt(false);
+  loadFacultyIdle(); // after the first screen is painted
 }
 
 // ---------- events ----------
