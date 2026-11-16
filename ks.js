@@ -479,8 +479,7 @@ export async function canvasCourse(jar, courseId) {
 // per page load, so the page is fetched and its form posted back unchanged and immediately. The launch only opens the
 // module list page — item urls, lecture_attendance/items/view and econtents are never requested here.
 const LX_TOOL_ID = 45;
-// TEMP diagnostics for the Weekly Learning launch: paths, statuses and cookie NAMES only (no values, no query strings).
-const lxlog = (...a) => { try { console.log('[lx]', ...a.map(x => typeof x === 'string' && /^https?:/.test(x) ? new URL(x).pathname : x)); } catch { } };
+const lxlog = () => {}; // diagnostics hook (off); turn on with console.log('[lx]', ...) when debugging the Weekly Learning launch
 const onCanvas = u => { try { const x = new URL(u, CANVAS); return x.hostname === 'canvas.ks.ac.kr' || x.hostname.endsWith('.canvas.ks.ac.kr'); } catch { return false; } };
 function formAttrs(s) {
   const o = {};
