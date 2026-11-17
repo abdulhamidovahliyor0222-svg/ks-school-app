@@ -14,7 +14,7 @@ import { ensureStickerSet, sendFlowSticker, STICKER_SET_URL } from './stickers.j
 
 const TABS = ['news', 'scholar', 'jobs', 'eclass', 'portal'];
 const PUBLIC_TABS = ['news', 'scholar', 'jobs'], PRIVATE_TABS = ['eclass', 'portal'];
-export const CONSENT_VERSION = '2026-11-09';
+export const CONSENT_VERSION = '2026-11-17';
 const DEFAULT_STATE = { paused: false, alerts: { news: true, scholar: true, jobs: true, eclass: true, portal: true }, mode: 'on-demand', tz: 'Asia/Seoul', privateSync: { status: 'idle', lastSynced: null, requestedAt: null, message: '', lastRunAt: null, portal: null, eclass: null, nextAllowedAt: null } };
 const CAP = 300;
 const TAB_META = { news: ['📢', 'News'], scholar: ['🎓', 'Scholarships'], jobs: ['💼', 'Jobs'], eclass: ['📚', 'E-class'], portal: ['🏫', 'Portal'] };
@@ -968,9 +968,10 @@ export function materialsFromWeekly(weeks) {
       }
       const doc = !!icd && (WEEKLY_FILE_TYPES.has(ct) || (fname && DOC_EXT.has(extOf(fname))));
       const att = !!(cd.use_attendance || mi.use_attendance); // LearningX keeps the flag in content_data
-      if (doc && !att) { // a handout: the student's own tap opens the econtents viewer
+      if (doc && !att) { // a handout: the student's own tap opens the viewer, and the document downloads directly
         const name = fname || base.name;
-        items.push({ ...base, kind: 'file', name, ext: extOf(name), size: Math.max(0, Number(icd.total_file_size) || 0), canDownload: false, openUrl: httpsUrl(icd.view_url) });
+        const cid = clean(icd.content_id, 40);
+        items.push({ ...base, id: 'lx:' + (cid || id), kind: 'file', name, ext: extOf(name), size: Math.max(0, Number(icd.total_file_size) || 0), canDownload: !!cid, contentId: cid, viewUrl: httpsUrl(icd.view_url) });
         continue;
       }
       const lecture = att || WEEKLY_LINK_TYPES.has(ct) || (String((mi && mi.content_type) || '').toLowerCase() === 'attendance_item' && !doc);
@@ -1038,9 +1039,8 @@ async function materialsFor(env, us, uid, courseId, { force = false } = {}) {
     return { ok: false, error: 'failed', detail: String(e && e.message || e).slice(0, 120) };
   }
 }
-const matFile = (data, id) => { for (const w of (data && data.weeks) || []) for (const it of w.items || []) if (it.source === 'canvas' && String(it.id) === String(id)) return it; return null; };
-function publicMaterials(data) {
-  return { at: data.at, course: data.course, unavailable: data.unavailable || [], weeks: (data.weeks || []).map(w => ({ week: w.week, title: w.title, current: !!w.current, items: w.items.map(it => { const o = { kind: it.kind, name: it.name, ext: it.ext || '', size: it.size || 0, updated: it.updated || '', source: it.source, id: it.id, canDownload: !!it.canDownload }; if (it.openUrl) o.openUrl = it.openUrl; if (it.due) o.due = it.due; if (it.lock) o.lock = it.lock; return o; }) })) };
+const matFile = (data, id) => { for (const w of (data && data.weeks) || []) for (const it of w.items || []) if (String(it.id) === String(id)) return it; return null; };
+function publicMaterials(data) {    return { at: data.at, course: data.course, unavailable: data.unavailable || [], weeks: (data.weeks || []).map(w => ({ week: w.week, title: w.title, current: !!w.current, items: w.items.map(it => { const o = { kind: it.kind, name: it.name, ext: it.ext || '', size: it.size || 0, updated: it.updated || '', source: it.source, id: it.id, canDownload: !!it.canDownload }; if (it.openUrl) o.openUrl = it.openUrl; if (it.viewUrl) o.viewUrl = it.viewUrl; if (it.due) o.due = it.due; if (it.lock) o.lock = it.lock; return o; }) })) };
 }
 const matMsg = (uid, course, id, exp) => 'mat:v1|' + uid + '|' + course + '|' + id + '|' + exp;
 // The token travels inside tg.downloadFile / openLink, where no headers can be sent. It is short-lived and bound to uid+file.
@@ -1075,6 +1075,80 @@ async function fetchMaterialStream(jar, rawUrl) {
     return r;
   }
   throw new Error('too many redirects');
+}
+
+// ---------- econtents documents (Weekly Learning) ----------
+// content.php is a public XML endpoint: it needs no cookies and returns the direct download URI of a document.
+// Only these two econtents paths are ever contacted, and only for a document the student tapped. The viewer /em/
+// page, lecture items, media_files and everything else are never requested.
+const ECONTENTS = 'https://econtents.ks.ac.kr';
+const ECONTENT_INFO_PATH = '/viewer/ssplayer/uniplayer_support/content.php';
+const ECONTENT_DL_PATH = '/index.php';
+const ECONTENT_DL_MODULE = 'xn_media_content2013', ECONTENT_DL_ACT = 'dispXn_media_content2013DownloadWebFile';
+const ECONTENT_TTL = 86400;
+const MAT_ID_RE = /^(?:\d{1,20}|lx:\d{1,40})$/;
+const entDecode = s => String(s || '').replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCharCode(parseInt(n, 16))).replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n)).replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+const xmlBlock = (xml, tag) => { const m = new RegExp('<' + tag + '\\b[^>]*>([\\s\\S]*?)</' + tag + '>', 'i').exec(String(xml || '')); return m ? m[1] : ''; };
+const xmlTag = (xml, tag) => entDecode(xmlBlock(xml, tag)).trim();
+// The one download URL shape econtents returns: /index.php?module=xn_media_content2013&act=dispXn_media_content2013DownloadWebFile&...
+function econtentsDocUrl(raw) {
+  let u; try { u = new URL(String(raw || ''), ECONTENTS + '/'); } catch { return ''; }
+  if (u.protocol !== 'https:' || u.hostname.toLowerCase() !== 'econtents.ks.ac.kr') return '';
+  if (u.pathname !== ECONTENT_DL_PATH) return '';
+  if (u.searchParams.get('module') !== ECONTENT_DL_MODULE || u.searchParams.get('act') !== ECONTENT_DL_ACT) return '';
+  if (!/^\d{1,40}$/.test(String(u.searchParams.get('content_id') || ''))) return '';
+  return u.href;
+}
+// One content.php lookup per content_id per user per day, so a download does not refetch it every time.
+async function econtentsDoc(env, us, uid, contentId) {
+  const id = String(contentId || '').replace(/\D/g, ''); if (!id) return null;
+  const key = 'ect:d:' + id;
+  const hit = await us.get(key, 'json'); if (hit && hit.url) return hit;
+  let r; try { r = await fetchT(ECONTENTS + ECONTENT_INFO_PATH + '?content_id=' + encodeURIComponent(id), { method: 'GET', headers: { accept: 'text/xml, application/xml, text/html, */*', 'user-agent': 'Mozilla/5.0 (ks-school-app)' }, redirect: 'manual' }, 15000); } catch { return null; }
+  if (r.status !== 200) return null;
+  const xml = await r.text();
+  const url = econtentsDocUrl(xmlTag(xml, 'content_download_uri')); if (!url) return null;
+  const author = xmlBlock(xml, 'author');
+  const info = { url, title: xmlTag(xml, 'title'), type: xmlTag(xml, 'content_type'), author: xmlTag(author, 'name'), email: xmlTag(author, 'email') };
+  await us.put(key, JSON.stringify(info), { expirationTtl: ECONTENT_TTL });
+  // Bonus: an @ks.ac.kr author address is the professor's university email. Same name-matched rule as the syllabus
+  // source, recorded only while this student's materials are in use — no separate job.
+  try {
+    if (info.author && /@ks\.ac\.kr$/i.test(info.email)) {
+      const row = await getUser(env, uid);
+      if (row && row.university_id) await saveProfEmail(env, row.university_id, info.author, info.email, 'econtents');
+    }
+  } catch { }
+  return info;
+}
+// Streams the document itself. No cookies of any kind are sent to econtents.
+async function fetchEcontentsFile(rawUrl) {
+  let href = econtentsDocUrl(rawUrl);
+  if (!href) throw Object.assign(new Error('econtents url not allowed'), { blocked: true });
+  for (let hop = 0; hop < 5; hop++) {
+    const r = await fetchT(href, { method: 'GET', headers: { accept: '*/*', 'user-agent': 'Mozilla/5.0 (ks-school-app)' }, redirect: 'manual' }, 30000);
+    if (r.status >= 300 && r.status < 400) {
+      const loc = r.headers.get('location'); if (!loc) throw new Error('redirect without location');
+      href = econtentsDocUrl(new URL(loc, href).href);
+      if (!href) throw Object.assign(new Error('econtents redirect not allowed'), { blocked: true });
+      continue;
+    }
+    if (r.status !== 200) throw Object.assign(new Error('download ' + r.status), { status: r.status });
+    return r;
+  }
+  throw new Error('too many redirects');
+}
+// Canvas files use the student's own session; a Weekly Learning document uses its public econtents download URI.
+async function openMaterial(env, us, uid, f) {
+  if (f.source === 'weekly') {
+    if (!f.canDownload) throw Object.assign(new Error('not downloadable'), { status: 404 });
+    const info = await econtentsDoc(env, us, uid, f.contentId);
+    if (!info) throw Object.assign(new Error('content lookup failed'), { status: 502 });
+    return fetchEcontentsFile(info.url);
+  }
+  const saved = await us.get('eclass:jar', 'json');
+  if (!saved) throw Object.assign(new Error('no eclass session'), { reconnect: true, status: 409 });
+  return fetchMaterialStream(new Jar(saved, 10), f.url);
 }
 
 // ---------- private sync (per user) ----------
@@ -1404,18 +1478,16 @@ const handler = {
       if (p === '/private/file' && req.method === 'GET') {
         const course = String(url.searchParams.get('course') || ''), id = String(url.searchParams.get('id') || '');
         const u = String(url.searchParams.get('u') || ''), t = url.searchParams.get('t') || '';
-        if (!/^\d{1,20}$/.test(course) || !/^\d{1,20}$/.test(id) || !validUid(u)) return json({ error: 'forbidden' }, 403);
+        if (!/^\d{1,20}$/.test(course) || !MAT_ID_RE.test(id) || !validUid(u)) return json({ error: 'forbidden' }, 403);
         let vt; try { vt = await verifyMaterialToken(env, u, course, id, t); } catch { return json({ error: 'not_configured' }, 503); }
         if (!vt.ok) return json({ error: 'forbidden', why: vt.why }, 403);
         const us = new UserStore(env, u);
         let m; try { m = await materialsFor(env, us, u, course, {}); } catch { return json({ error: 'not_configured' }, 503); }
         if (!m.ok) return json({ ok: false, error: m.error, reconnect: !!m.reconnect }, 409);
         const f = matFile(m.data, id);
-        if (!f) return json({ error: 'not_found' }, 404);
-        const saved = await us.get('eclass:jar', 'json');
-        if (!saved) return json({ ok: false, error: 'no_session', reconnect: true }, 409);
+        if (!f || !f.canDownload) return json({ error: 'not_found' }, 404); // lecture/attendance items never download
         try {
-          const r = await fetchMaterialStream(new Jar(saved, 10), f.url);
+          const r = await openMaterial(env, us, u, f);
           const h = new Headers();
           h.set('content-type', r.headers.get('content-type') || 'application/octet-stream');
           h.set('content-disposition', contentDisposition(f.name));
@@ -1424,6 +1496,7 @@ const handler = {
           return new Response(r.body, { status: 200, headers: h });
         } catch (e) {
           if (e && e.blocked) return json({ error: 'upstream_not_allowed' }, 400);
+          if (e && e.reconnect) return json({ ok: false, error: 'no_session', reconnect: true }, 409);
           return json({ error: 'download_failed' }, 502);
         }
       }
@@ -1618,13 +1691,13 @@ const handler = {
           const m = await materialsFor(env, us, uid, course, { force: url.searchParams.get('refresh') === '1' });
           if (!m.ok) return json({ ok: false, error: m.error, reconnect: !!m.reconnect }, m.error === 'failed' ? 502 : 409);
           const out = publicMaterials(m.data); out.cached = !!m.cached;
-          for (const w of out.weeks) for (const it of w.items) if (it.source === 'canvas') it.openUrl = origin + '/private/file?course=' + course + '&id=' + encodeURIComponent(it.id) + '&u=' + uid + '&t=' + encodeURIComponent(await signMaterialToken(env, uid, course, it.id));
+          for (const w of out.weeks) for (const it of w.items) if (it.canDownload) it.openUrl = origin + '/private/file?course=' + course + '&id=' + encodeURIComponent(it.id) + '&u=' + uid + '&t=' + encodeURIComponent(await signMaterialToken(env, uid, course, it.id));
           return json({ ok: true, ...out });
         }
         if (p === '/private/file/send' && req.method === 'POST') {
           const b = await req.json().catch(() => ({}));
           const course = String(b.course || ''), id = String(b.id || '');
-          if (!/^\d{1,20}$/.test(course) || !/^\d{1,20}$/.test(id)) return json({ ok: false, error: 'bad_request' }, 400);
+          if (!/^\d{1,20}$/.test(course) || !MAT_ID_RE.test(id)) return json({ ok: false, error: 'bad_request' }, 400);
           if (!env.BOT_TOKEN) return json({ ok: false, error: 'not_configured' }, 503);
           const rk = 'filesend:' + Math.floor(Date.now() / 3600e3);
           const sent = +(await us.get(rk) || 0);
@@ -1634,16 +1707,15 @@ const handler = {
           const f = matFile(m.data, id);
           if (!f) return json({ ok: false, error: 'not_found' }, 404);
           if ((Number(f.size) || 0) > MAT_SEND_MAX) return json({ ok: false, error: 'too_large', max: MAT_SEND_MAX }, 413);
-          const saved = await us.get('eclass:jar', 'json');
-          if (!saved) return json({ ok: false, error: 'no_session', reconnect: true }, 409);
           let r, buf;
           try {
-            r = await fetchMaterialStream(new Jar(saved, 10), f.url);
+            r = await openMaterial(env, us, uid, f);
             const cl = Number(r.headers.get('content-length') || 0);
             if (cl > MAT_SEND_MAX) { try { if (r.body && r.body.cancel) await r.body.cancel(); } catch { } return json({ ok: false, error: 'too_large', max: MAT_SEND_MAX }, 413); }
             buf = await r.arrayBuffer();
           } catch (e) {
             if (e && e.blocked) return json({ ok: false, error: 'upstream_not_allowed' }, 400);
+            if (e && e.reconnect) return json({ ok: false, error: 'no_session', reconnect: true }, 409);
             return json({ ok: false, error: 'download_failed' }, 502);
           }
           if (buf.byteLength > MAT_SEND_MAX) return json({ ok: false, error: 'too_large', max: MAT_SEND_MAX }, 413);

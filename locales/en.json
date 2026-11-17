@@ -162,7 +162,9 @@
     "privacyNotice": "privacy notice",
     "agePipa": "I am 14 or older (PIPA).",
     "saving": "Saving…",
-    "saveFailed": "Could not save consent. Try again."
+    "saveFailed": "Could not save consent. Try again.",
+    "keepBody": "If you do not open the app for 180 days, your account and every row stored for you are erased. Your saved password is deleted when you sign out, and the e-class session is removed when you disconnect e-class.",
+    "thirdBody": "Cloudflare hosts the app and its database; Telegram provides your sign-in identity and sends your notifications; Sentry receives error reports; LG EXAONE and Cloudflare Workers AI translate Korean notices into English. Nothing else receives your data, and it is never sold."
   },
   "privacy": {
     "title": "Privacy notice",
@@ -174,18 +176,20 @@
     "neverTitle": "What is never stored",
     "neverBody": "Authenticator (TOTP) seeds or SMS codes; your portal password, unless you turn on “Stay signed in”; anyone else’s data — this app cannot see another student’s grades or timetable.",
     "keepTitle": "How long we keep it",
-    "keepBody": "We keep your data while your account is active. You can delete your account and every stored row at any time from More → Account & privacy.",
+    "keepBody": "If you do not open the app for 180 days, your account and every row stored for you — including the saved password and the e-class session — are erased. The saved password is also deleted when you sign out, and the e-class session when you disconnect e-class.",
     "rightsTitle": "Your choices",
-    "rightsBody": "Sign out, disconnect e-class, or delete everything. Deleting is permanent. We don’t sell data and we don’t run ads.",
+    "rightsBody": "Ask for a copy of your data, ask us to correct it, or delete everything yourself. For access, correction or deletion by email, write to support@example.com.",
     "whatTitle": "What this app does with your data",
     "whyTitle": "Why",
     "whyBody": "To show your own school data in English and send alerts about your own courses and deadlines.",
     "whereTitle": "Where",
-    "whereBody": "Cloudflare (Workers and D1) stores the data. Course and notice text may be sent to the translation provider — never your student ID, password or cookies.",
+    "whereBody": "Cloudflare (Workers and D1) hosts the app and stores the data. Course and notice text may be sent to LG EXAONE or Cloudflare Workers AI for translation — never your student ID, password or cookies.",
     "controlsTitle": "Your controls",
     "controlsBody": "Sign out, forget your saved password, or delete everything from More → Account & privacy, or with /delete in the bot. Deletion removes every row the app keeps for you.",
     "contactTitle": "Contact",
-    "contactBody": "Ali, the student who made this app, through {handle}."
+    "contactBody": "Ali, the student who made this app: support@example.com, or through {handle}.",
+    "thirdTitle": "Who else processes data",
+    "thirdBody": "Cloudflare hosts the app and its database; Telegram provides your sign-in identity and sends your notifications; Sentry receives error reports; LG EXAONE and Cloudflare Workers AI translate Korean notices into English. Nothing else receives your data, and it is never sold."
   },
   "login": {
     "title": "Sign in with your",
@@ -193,7 +197,7 @@
     "studentId": "Student ID",
     "password": "Portal password",
     "stay": "Stay signed in",
-    "stayHint": "Keeps an encrypted copy for 30 days so you don’t retype it. You can turn this off anytime.",
+    "stayHint": "Optional. On saves your password, encrypted, until you sign out; off means you sign in again and portal sync only runs while the app is open.",
     "submit": "Sign in",
     "busy": "Signing in…",
     "pausedTitle": "Sign-in is paused to protect your {school} account",
@@ -214,15 +218,15 @@
     "signingIn": "Signing in…",
     "enterId": "Enter your student ID.",
     "enterPw": "Enter your password.",
-    "stayOn": "30 days. Your password is encrypted so sync can run for you.",
-    "stayOff": "12 hours. Each sync will ask for your password once.",
+    "stayOn": "Auto-sync on. Your password is saved encrypted and deleted when you sign out.",
+    "stayOff": "Optional — off means you sign in again and sync only runs while the app is open.",
     "stepConnecting": "Connecting",
     "stepSigning": "Signing in",
     "stepLoading": "Loading timetable & grades",
     "stepDone": "Done",
     "policy": "{school} locks an account after 5 wrong passwords. This app stops after 3, so guesses can never use up your official tries.",
     "resetLink": "Reset on {host}",
-    "foot": "Your password is sent only to the {school} portal. It is saved, encrypted, only when Stay signed in is on — never shown, logged or kept on this device.",
+    "foot": "Your password is sent over HTTPS to our server, which uses it only to sign in to the {school} portal for you. It is saved on our server, encrypted, only if “Stay signed in” is on, and deleted when you sign out. It is never shown, logged, shared or sent to AI.",
     "wrongLeft": "{n, plural, one {# attempt left} other {# attempts left}}",
     "showPw": "Show password",
     "hidePw": "Hide password",
@@ -540,7 +544,8 @@
     "notFoundCourse": "This course has no e-class materials.",
     "attendanceNote": "Opening it in e-class may count toward attendance",
     "due": "Due {when}",
-    "partial": "Some material sources couldn't be loaded. Refresh to try again."
+    "partial": "Some material sources couldn't be loaded. Refresh to try again.",
+    "viewEclass": "View in e-class"
   },
   "settings": {
     "title": "Settings",
@@ -642,8 +647,8 @@
     "passwordNeeded": "Password needed",
     "syncYourPortal": "Sync your portal",
     "passwordOnceHint": "You chose not to stay signed in, so the app needs your portal password for this one request. It is used once and not stored unless you switch Remember on.",
-    "rememberEncrypted": "Remember (encrypted)",
-    "pausedLater": "Sign-in is paused to protect your account. Try again later."
+    "pausedLater": "Sign-in is paused to protect your account. Try again later.",
+    "rememberEncrypted": "Remember (encrypted)"
   },
   "delete": {
     "title": "Delete my account & data",
@@ -808,7 +813,9 @@
     "stalled": "This is taking longer than usual.",
     "retry": "Retry",
     "updatingInline": "Updating from e-class…",
-    "lastUpdated": "Last updated {when}"
+    "lastUpdated": "Last updated {when}",
+    "upToDate": "Up to date",
+    "unreachable": "Couldn't reach e-class. Showing saved data."
   },
   "month": {
     "janShort": "Jan",
@@ -1020,7 +1027,7 @@
     "error": "Error: {message}",
     "usesLeft": "AI uses left today: {left} of {total}",
     "noUsesLeftTitle": "Daily AI limit reached",
-    "noUsesLeft": "AI uses reset at midnight KST ({time}).",
+    "noUsesLeft": "No AI uses left today. Resets at midnight KST ({time}).",
     "timeout": "The AI took too long to answer. Try again.",
     "retry": "Retry"
   },
@@ -1129,7 +1136,10 @@
   "data": {
     "updatedEclass": "From e-class · updated {when}",
     "updatedPortal": "From portal · updated {when}",
-    "updatedBoth": "From portal & e-class · updated {when}"
+    "updatedBoth": "From portal & e-class · updated {when}",
+    "lastEclass": "From e-class · last synced {when}",
+    "lastPortal": "From portal · last synced {when}",
+    "lastBoth": "From portal & e-class · last synced {when}"
   },
   "password": {
     "title": "How your password is handled",

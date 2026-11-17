@@ -162,7 +162,9 @@
     "privacyNotice": "maxfiylik bildirishnomasiga roziman",
     "agePipa": "Men 14 yoshdaman yoki undan kattaman (PIPA).",
     "saving": "Saqlanmoqda…",
-    "saveFailed": "Rozilik saqlanmadi. Qayta urinib koʻring."
+    "saveFailed": "Rozilik saqlanmadi. Qayta urinib koʻring.",
+    "keepBody": "Ilovani 180 kun ochmasangiz, akkauntingiz va siz uchun saqlangan barcha qatorlar oʻchiriladi. Saqlangan parol tizimdan chiqqaningizda, e-class sessiyasi esa e-classni uzganingizda oʻchiriladi.",
+    "thirdBody": "Cloudflare ilova va uning bazasini joylashtiradi; Telegram kirish identifikatoringizni beradi va bildirishnomalarni yuboradi; Sentry xato hisobotlarini oladi; LG EXAONE va Cloudflare Workers AI koreyscha eʼlonlarni ingliz tiliga tarjima qiladi. Boshqa hech kim maʼlumotlaringizni olmaydi va ular sotilmaydi."
   },
   "privacy": {
     "title": "Maxfiylik bildirishnomasi",
@@ -174,18 +176,20 @@
     "neverTitle": "Hech qachon saqlanmaydi",
     "neverBody": "Authenticator (TOTP) kalitlari yoki SMS-kodlar; «Tizimda qolish» ni yoqmaguningizcha portal parolingiz; boshqa birovning maʼlumotlari — ilova boshqa talabaning baholari yoki jadvalini koʻra olmaydi.",
     "keepTitle": "Qancha vaqt saqlaymiz",
-    "keepBody": "Maʼlumotlaringiz akkauntingiz faol ekan saqlanadi. Istalgan payt Yana → Akkaunt va maxfiylik boʻlimidan akkaunt va barcha yozuvlarni oʻchirib tashlashingiz mumkin.",
+    "keepBody": "Ilovani 180 kun ochmasangiz, akkaunt va ilova saqlagan barcha qatorlar — jumladan saqlangan parol va e-class sessiyasi — oʻchiriladi. Saqlangan parol tizimdan chiqqanda, e-class sessiyasi esa uzilganda ham oʻchiriladi.",
     "rightsTitle": "Sizning tanlovingiz",
-    "rightsBody": "Chiqish, e-classni uzish yoki hammasini oʻchirish. Oʻchirish qaytarilmaydi. Maʼlumot sotilmaydi, reklama ham yoʻq.",
+    "rightsBody": "Maʼlumotlaringiz nusxasini soʻrashingiz, xatoni tuzatishni soʻrashingiz yoki hammasini oʻzingiz oʻchirishingiz mumkin. Elektron pochta orqali kirish, tuzatish yoki oʻchirish uchun support@example.com manziliga yozing.",
     "whatTitle": "Ilova maʼlumotlaringiz bilan nima qiladi",
     "whyTitle": "Nega",
     "whyBody": "Maktab maʼlumotlaringizni ingliz tilida koʻrsatish va kurslaringiz haqida ogohlantirish uchun.",
     "whereTitle": "Qayerda",
-    "whereBody": "Maʼlumotlar Cloudflare (Workers va D1) da saqlanadi. Fan va eʼlon matnlari tarjima xizmatiga yuborilishi mumkin — talaba ID, parol yoki cookie-lar hech qachon yuborilmaydi.",
+    "whereBody": "Cloudflare (Workers va D1) ilovani joylashtiradi va maʼlumotlarni saqlaydi. Fan va eʼlon matnlari tarjima uchun LG EXAONE yoki Cloudflare Workers AI ga yuborilishi mumkin — talaba ID, parol yoki cookie hech qachon.",
     "controlsTitle": "Sizning boshqaruvingiz",
     "controlsBody": "Chiqish, saqlangan parolni unutish yoki Yana → Akkaunt va maxfiylik orqali, yoxud botdagi /delete bilan hammasini oʻchirish. Oʻchirish ilova saqlagan barcha yozuvlarni olib tashlaydi.",
     "contactTitle": "Aloqa",
-    "contactBody": "Ilovani yaratgan talaba Ali, {handle} orqali."
+    "contactBody": "Ilovani yaratgan talaba Ali: support@example.com yoki {handle} orqali.",
+    "thirdTitle": "Yana kimlar maʼlumotni qayta ishlaydi",
+    "thirdBody": "Cloudflare ilova va uning bazasini joylashtiradi; Telegram kirish identifikatoringizni beradi va bildirishnomalarni yuboradi; Sentry xato hisobotlarini oladi; LG EXAONE va Cloudflare Workers AI koreyscha eʼlonlarni ingliz tiliga tarjima qiladi. Boshqa hech kim maʼlumotlaringizni olmaydi va ular sotilmaydi."
   },
   "login": {
     "title": "Kirish",
@@ -193,7 +197,7 @@
     "studentId": "Talaba ID",
     "password": "Portal paroli",
     "stay": "Tizimda qolish",
-    "stayHint": "30 kun davomida shifrlangan nusxasi saqlanadi — qayta yozishingiz shart emas. Istalgan payt oʻchirib qoʻyishingiz mumkin.",
+    "stayHint": "Ixtiyoriy. Yoqilganda parol shifrlangan holda tizimdan chiqquningizcha saqlanadi; oʻchirilsa, qaytadan kirasiz va sinxronlash faqat ilova ochiq boʻlganda ishlaydi.",
     "submit": "Kirish",
     "busy": "Kirilmoqda…",
     "pausedTitle": "{school} akkauntingizni himoya qilish uchun kirish vaqtincha toʻxtatildi",
@@ -214,15 +218,15 @@
     "signingIn": "Kirilmoqda…",
     "enterId": "Talaba ID-ni kiriting.",
     "enterPw": "Parolni kiriting.",
-    "stayOn": "30 kun. Parol shifrlanadi, sinxronlash oʻzi ishlashi uchun.",
-    "stayOff": "12 soat. Har bir sinxronlashda parol soʻraladi.",
+    "stayOn": "Avtomatik sinxronlash yoqilgan. Parol shifrlangan holda saqlanadi va tizimdan chiqqanda oʻchiriladi.",
+    "stayOff": "Ixtiyoriy — oʻchirilsa, qaytadan kirasiz va sinxronlash faqat ilova ochiq boʻlganda ishlaydi.",
     "stepConnecting": "Ulanmoqda",
     "stepSigning": "Kirilmoqda",
     "stepLoading": "Jadval va baholar yuklanmoqda",
     "stepDone": "Tayyor",
     "policy": "{school} 5 marta notoʻgʻri paroldan soʻng akkauntni qulflaydi. Bu ilova 3 urinishdan soʻng toʻxtaydi — taxminlar rasmiy urinishlaringizni tugatmaydi.",
     "resetLink": "{host} orqali tiklash",
-    "foot": "Parol faqat {school} portaliga yuboriladi. «Tizimda qolish» yoqilganda shifrlangan holda saqlanadi — qurilmada koʻrsatilmaydi va logga yozilmaydi.",
+    "foot": "Parolingiz HTTPS orqali bizning serverga yuboriladi; server undan faqat siz uchun {school} portaliga kirishda foydalanadi. U bizning serverimizda shifrlangan holda saqlanadi — faqat «Tizimda qolish» yoqilganda — va tizimdan chiqqaningizda oʻchiriladi. U hech qachon koʻrsatilmaydi, logga yozilmaydi, boshqalarga berilmaydi va AI ga yuborilmaydi.",
     "wrongLeft": "{n, plural, one {# ta urinish qoldi} other {# ta urinish qoldi}}",
     "showPw": "Parolni koʻrsatish",
     "hidePw": "Parolni yashirish",
@@ -540,7 +544,8 @@
     "notFoundCourse": "Bu kursda e-class materiallari yoʻq.",
     "attendanceNote": "Uni e-classda ochish davomatga hisoblanishi mumkin",
     "due": "Muddat {when}",
-    "partial": "Baʼzi manbalar yuklanmadi. Qayta yangilang."
+    "partial": "Baʼzi manbalar yuklanmadi. Qayta yangilang.",
+    "viewEclass": "E-classda koʻrish"
   },
   "settings": {
     "title": "Sozlamalar",
@@ -642,8 +647,8 @@
     "passwordNeeded": "Parol kerak",
     "syncYourPortal": "Portalni sinxronlang",
     "passwordOnceHint": "Siz tizimda qolmaslikni tanladingiz, shuning uchun bu soʻrov uchun portal paroli kerak. U bir marta ishlatiladi va Eslab qolishni yoqmasangiz saqlanmaydi.",
-    "rememberEncrypted": "Eslab qolish (shifrlangan)",
-    "pausedLater": "Hisobingizni himoya qilish uchun kirish toʻxtatildi. Keyinroq urinib koʻring."
+    "pausedLater": "Hisobingizni himoya qilish uchun kirish toʻxtatildi. Keyinroq urinib koʻring.",
+    "rememberEncrypted": "Eslab qolish (shifrlangan)"
   },
   "delete": {
     "title": "Akkaunt va maʼlumotlarni oʻchirish",
@@ -808,7 +813,9 @@
     "stalled": "Odatdagidan uzoqroq davom etmoqda.",
     "retry": "Qayta urinish",
     "updatingInline": "E-classdan yangilanmoqda…",
-    "lastUpdated": "Oxirgi yangilanish: {when}"
+    "lastUpdated": "Oxirgi yangilanish: {when}",
+    "upToDate": "Yangilandi",
+    "unreachable": "e-class bilan bogʻlanib boʻlmadi. Saqlangan maʼlumotlar koʻrsatilmoqda."
   },
   "month": {
     "janShort": "yan",
@@ -1020,7 +1027,7 @@
     "error": "Xato: {message}",
     "usesLeft": "Bugun qolgan AI urinishlari: {total} dan {left}",
     "noUsesLeftTitle": "Kunlik AI limiti tugadi",
-    "noUsesLeft": "AI urinishlari KST yarim kechada (soat {time}) yangilanadi.",
+    "noUsesLeft": "Bugun AI limiti tugadi. KST yarim kechasi ({time}) yangilanadi.",
     "timeout": "AI javob berishga ulgurmadi. Qayta urinib koʻring.",
     "retry": "Qayta urinish"
   },
@@ -1129,7 +1136,10 @@
   "data": {
     "updatedEclass": "E-classdan · {when} yangilandi",
     "updatedPortal": "Portaldan · {when} yangilandi",
-    "updatedBoth": "Portal va e-classdan · {when} yangilandi"
+    "updatedBoth": "Portal va e-classdan · {when} yangilandi",
+    "lastEclass": "e-classʼdan · oxirgi sinxronlash {when}",
+    "lastPortal": "Portaldan · oxirgi sinxronlash {when}",
+    "lastBoth": "Portal va e-classʼdan · oxirgi sinxronlash {when}"
   },
   "password": {
     "title": "Parolingiz qanday saqlanadi",

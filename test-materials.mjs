@@ -17,7 +17,7 @@ const daysAgo = n => new Date(Date.now() - n * 864e5).toISOString();
 
 // ---- mock upstream ----
 let mode = 'ok'; let launchMode = 'ok'; let launchSeq = 0; let tabsHits = 0; let formHits = 0;
-const reqs = []; const tgCalls = []; const launchPosts = []; const modulesAuth = []; let moduleHits = 0; let authSeen = '';
+const reqs = []; const ecReqs = []; const tgCalls = []; const launchPosts = []; const modulesAuth = []; let moduleHits = 0; let authSeen = '';
 const H = (b, s = 200, h = {}) => new Response(b, { status: s, headers: { 'content-type': 'text/html; charset=utf-8', ...h } });
 const J = (v, s = 200) => new Response(JSON.stringify(v), { status: s, headers: { 'content-type': 'application/json' } });
 const canvasList = [
@@ -27,7 +27,7 @@ const canvasList = [
 ];
 const weeks = [
   { position: 2, title: '2주차', module_items: [
-    { content_type: 'attendance_item', title: 'Week 2 handout', url: 'canvas.ks.ac.kr/learningx/lti/lecture_attendance/items/view/2', module_item_id: 101, content_data: { week_position: 2, item_content_data: { content_type: 'pdf', file_name: 'Week 2 handout.pdf', total_file_size: 1200000, updated_at: daysAgo(2), view_url: 'econtents.ks.ac.kr/em/11' } } },
+    { content_type: 'attendance_item', title: 'Week 2 handout', url: 'canvas.ks.ac.kr/learningx/lti/lecture_attendance/items/view/2', module_item_id: 101, content_data: { week_position: 2, item_content_data: { content_id: 501, content_type: 'pdf', file_name: 'Week 2 handout.pdf', total_file_size: 1200000, updated_at: daysAgo(2), view_url: 'econtents.ks.ac.kr/em/11' } } },
     { content_type: 'attendance_item', title: 'Week 2 video lecture', url: 'canvas.ks.ac.kr/learningx/lti/lecture_attendance/items/view/3', module_item_id: 102, content_data: { week_position: 2, use_attendance: true, item_content_data: { content_type: 'video', view_url: 'econtents.ks.ac.kr/em/12' } } },
     { content_type: 'attendance_item', title: 'Week 2 everlec lecture', url: 'canvas.ks.ac.kr/learningx/lti/lecture_attendance/items/view/6', module_item_id: 104, content_data: { week_position: 2, use_attendance: true, item_content_data: { content_type: 'everlec', view_url: 'econtents.ks.ac.kr/em/15' } } },
     { content_type: 'attendance_item', title: 'Week 2 attended slides', url: 'canvas.ks.ac.kr/learningx/lti/lecture_attendance/items/view/7', module_item_id: 105, content_data: { week_position: 2, use_attendance: true, item_content_data: { content_type: 'pdf', file_name: 'Attended slides.pdf', total_file_size: 1000, view_url: 'econtents.ks.ac.kr/em/16' } } },
@@ -35,11 +35,11 @@ const weeks = [
   ] },
   { position: 3, title: '3주차', module_items: [
     { content_type: 'assignment', title: 'Week 3 homework', url: null, module_item_id: 201, content_data: { week_position: 3, due_at: daysAgo(-4), lock_at: daysAgo(-4) } },
-    { content_type: 'attendance_item', title: 'Week 3 handout', url: 'canvas.ks.ac.kr/learningx/lti/lecture_attendance/items/view/5', module_item_id: 202, content_data: { week_position: 3, item_content_data: { content_type: 'file', file_name: 'Week 3 handout.pptx', total_file_size: 4096, updated_at: daysAgo(1), view_url: 'econtents.ks.ac.kr/em/14' } } },
+    { content_type: 'attendance_item', title: 'Week 3 handout', url: 'canvas.ks.ac.kr/learningx/lti/lecture_attendance/items/view/5', module_item_id: 202, content_data: { week_position: 3, item_content_data: { content_id: 502, content_type: 'file', file_name: 'Week 3 handout.pptx', total_file_size: 4096, updated_at: daysAgo(1), view_url: 'econtents.ks.ac.kr/em/14' } } },
   ] },
 ];
 const lxWeeks = [{ position: 1, title: '1주차', module_items: [
-  { content_type: 'attendance_item', title: 'Week 1 handout', url: 'canvas.ks.ac.kr/learningx/lti/lecture_attendance/items/view/8', module_item_id: 301, content_data: { week_position: 1, item_content_data: { content_type: 'pdf', file_name: 'Week 1 note.pdf', total_file_size: 100, updated_at: daysAgo(1), view_url: 'econtents.ks.ac.kr/em/21' } } },
+  { content_type: 'attendance_item', title: 'Week 1 handout', url: 'canvas.ks.ac.kr/learningx/lti/lecture_attendance/items/view/8', module_item_id: 301, content_data: { week_position: 1, item_content_data: { content_id: 601, content_type: 'pdf', file_name: '1주차 강의자료.pdf', total_file_size: 100, updated_at: daysAgo(1), view_url: 'econtents.ks.ac.kr/em/21' } } },
   { content_type: 'assignment', title: 'Week 1 homework', url: null, module_item_id: 302, content_data: { week_position: 1, due_at: daysAgo(-3) } },
 ] }];
 const ltiPage = '<html><body><form id="tool_form" method="post" action="https://canvas.ks.ac.kr/learningx/lti/modulebuilder">' +
@@ -54,7 +54,19 @@ globalThis.fetch = async (u, o = {}) => {
     return new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), { status: 200, headers: { 'content-type': 'application/json' } });
   }
   const host = (() => { try { return new URL(s).hostname; } catch { return ''; } })();
-  if (host === 'econtents.ks.ac.kr') return H('no', 500);
+  if (host === 'econtents.ks.ac.kr') {
+    ecReqs.push({ url: s, cookie: String((o.headers && (o.headers.cookie || o.headers.Cookie)) || '') });
+    if (s.includes('/uniplayer_support/content.php')) {
+      const cid = new URL(s).searchParams.get('content_id');
+      if (mode === 'econtents-bad') return H('<content><content_download_uri>/em/9</content_download_uri></content>');
+      const email = cid === '502' ? 'someone@example.com' : 'prof.kim@ks.ac.kr';
+      return H('<content><title>주차자료</title><content_type>sharedocs</content_type><content_uri>/em/11</content_uri>' +
+        '<content_download_uri>/index.php?module=xn_media_content2013&amp;act=dispXn_media_content2013DownloadWebFile&amp;site_id=1&amp;content_id=' + cid + '&amp;web_storage_id=2&amp;file_subpath=contents%5Cweb_files%5Coriginal.pdf</content_download_uri>' +
+        '<author><name>Kim Min Su</name><email>' + email + '</email></author></content>');
+    }
+    if (s.includes('/index.php?') && s.includes('module=xn_media_content2013') && s.includes('act=dispXn_media_content2013DownloadWebFile')) return new Response('ECDOC', { status: 200, headers: { 'content-type': 'application/pdf', 'content-length': '5' } });
+    return H('no', 500);
+  }
   if (host === 'evil.example') return H('no', 500);
   if (s.includes('/api/v1/users/self/courses')) return J([{ id: 777, name: 'Synthetic Course' }, { id: 888, name: 'No Files Course' }]);
   if (s.includes('/api/v1/courses/777/files')) return mode === 'nofiles' ? J({ errors: [{ message: 'forbidden' }] }, 401) : J(canvasList);
@@ -138,8 +150,8 @@ let listing;
   ok(r.body.weeks[0].week === null && r.body.weeks.map(w => w.title).join('|') === 'Course files|3주차|2주차', 'course files first, then weeks newest first');
   const w2 = r.body.weeks.find(w => w.week === 2), w3 = r.body.weeks.find(w => w.week === 3);
   const handout = w2.items.find(i => i.name === 'Week 2 handout.pdf');
-  ok(handout && handout.kind === 'file' && handout.source === 'weekly' && /^https:\/\/econtents\.ks\.ac\.kr\/em\/11$/.test(handout.openUrl), 'weekly file/pdf -> file item with the viewer URL');
-  ok(handout && handout.canDownload === false, 'weekly documents are not proxied');
+  ok(handout && handout.kind === 'file' && handout.source === 'weekly' && /^https:\/\/econtents\.ks\.ac\.kr\/em\/11$/.test(handout.viewUrl), 'weekly file/pdf -> file item, viewer URL kept as the secondary action');
+  ok(handout && handout.canDownload === true && /^https:\/\/x\.dev\/private\/file\?course=777&id=lx%3A501&/.test(handout.openUrl), 'weekly documents get a signed direct-download link (id lx:<content_id>)');
   { const ev = w2.items.find(i => i.name === 'Week 2 everlec lecture'); ok(ev && ev.kind === 'lecture', 'attendance flag inside content_data -> lecture (everlec)');
     const as = w2.items.find(i => /attended slides/i.test(i.name)); ok(as && as.kind === 'lecture' && !as.canDownload, 'a document that counts toward attendance is link-only, never a file'); }
   const video = w2.items.find(i => i.name === 'Week 2 video lecture');
@@ -151,7 +163,7 @@ let listing;
   ok(asg && asg.kind === 'assignment' && !asg.openUrl && asg.canDownload === false, 'assignment is link-only and never downloaded');
   ok(w3.current === true, 'current week is marked');
   const ppt = w3.items.find(i => i.name === 'Week 3 handout.pptx');
-  ok(ppt && ppt.kind === 'file' && ppt.ext === 'pptx', 'document extension in file_name is enough for a file item');
+  ok(ppt && ppt.kind === 'file' && ppt.ext === 'pptx' && ppt.canDownload === true, 'document extension in file_name is enough for a downloadable file item');
   const syl = r.body.weeks[0].items.find(i => i.name === 'Synthetic Syllabus.pdf');
   ok(syl && syl.source === 'canvas' && syl.canDownload === true && /^https:\/\/x\.dev\/private\/file\?/.test(syl.openUrl), 'Canvas file gets a short-lived signed URL');
   ok(!reqs.some(u => u.includes('econtents.ks.ac.kr')), 'NO request is ever made to econtents.ks.ac.kr');
@@ -212,6 +224,54 @@ console.log('\n# redirect host allowlist');
   mode = 'ok';
 }
 
+console.log('\n# Weekly Learning documents download directly (content.php -> index.php)');
+let lxDoc, lxPpt;
+{
+  env.DB.raw.prepare("INSERT INTO users (uid, created_at, last_seen_at, university_id) VALUES (?1, ?2, ?2, 'ks') ON CONFLICT(uid) DO UPDATE SET university_id = 'ks'").run(A, Date.now());
+  const r = await call('/private/materials?course=777&refresh=1', { token: tokA });
+  const w2 = (r.body.weeks || []).find(w => w.week === 2), w3 = (r.body.weeks || []).find(w => w.week === 3);
+  lxDoc = w2.items.find(i => i.name === 'Week 2 handout.pdf');
+  lxPpt = w3.items.find(i => i.name === 'Week 3 handout.pptx');
+  ok(lxDoc && lxDoc.canDownload === true && lxDoc.source === 'weekly', 'a document-only item is downloadable');
+  ok(!ecReqs.length, 'listing the materials still contacts no econtents page');
+  const res = await w.fetch(new Request(lxDoc.openUrl), env, { waitUntil() { } });
+  ok(res.status === 200 && (await res.text()) === 'ECDOC', 'the document streams through the app');
+  ok(/filename\*=UTF-8''Week%202%20handout\.pdf/.test(res.headers.get('content-disposition') || ''), 'Content-Disposition keeps the real file_name and extension');
+  ok(ecReqs.length === 2 && /content\.php\?content_id=501/.test(ecReqs[0].url) && ecReqs[1].url.startsWith('https://econtents.ks.ac.kr/index.php?') && /module=xn_media_content2013/.test(ecReqs[1].url) && /act=dispXn_media_content2013DownloadWebFile/.test(ecReqs[1].url), 'content.php, then the one allowed index.php download path (entities decoded)');
+  ok(ecReqs.every(x => x.cookie === ''), 'no cookies are ever sent to econtents');
+  const before = ecReqs.length;
+  const again = await w.fetch(new Request(lxDoc.openUrl), env, { waitUntil() { } });
+  ok(again.status === 200 && ecReqs.length === before + 1 && !/content\.php/.test(ecReqs[ecReqs.length - 1].url), 'content.php is cached per content_id for a day');
+  const row = env.DB.raw.prepare("SELECT source FROM prof_emails WHERE email = 'prof.kim@ks.ac.kr'").get();
+  ok(!!row && row.source === 'econtents', 'an @ks.ac.kr author email lands in the shared professor directory');
+  const sent = await call('/private/file/send', { m: 'POST', token: tokA, b: { course: '777', id: 'lx:501' } });
+  ok(sent.status === 200 && sent.body.ok, 'a Weekly Learning document can be sent to Telegram');
+  const form = tgCalls[tgCalls.length - 1].body;
+  ok(form && /Week 2 handout\.pdf/.test(form.get('document').name || ''), 'the sent document keeps the real file name');
+  ok(ecReqs.length === before + 2 && !/content\.php/.test(ecReqs[ecReqs.length - 1].url), 'send reuses the cached content.php result');
+}
+{
+  mode = 'econtents-bad';
+  const t = await signMaterialToken(env, A, '777', 'lx:502');
+  const before = ecReqs.length;
+  const r = await w.fetch(new Request('https://x.dev/private/file?course=777&id=' + encodeURIComponent('lx:502') + '&u=' + A + '&t=' + encodeURIComponent(t)), env, { waitUntil() { } });
+  ok(r.status === 502, 'a download URI outside the allowed econtents path is refused');
+  ok(ecReqs.length === before + 1 && !ecReqs.some(x => x.url.includes('/em/')), 'the viewer /em/ page is never requested');
+  mode = 'ok';
+}
+{
+  const res = await w.fetch(new Request(lxPpt.openUrl), env, { waitUntil() { } });
+  ok(res.status === 200, 'a second document downloads too');
+  ok(!env.DB.raw.prepare("SELECT email FROM prof_emails WHERE email = 'someone@example.com'").get(), 'an author address outside @ks.ac.kr is never recorded');
+}
+{
+  const before = ecReqs.length;
+  const t = await signMaterialToken(env, A, '777', 'lx:101');
+  const r = await w.fetch(new Request('https://x.dev/private/file?course=777&id=' + encodeURIComponent('lx:101') + '&u=' + A + '&t=' + encodeURIComponent(t)), env, { waitUntil() { } });
+  ok(r.status === 404, 'a lecture/attendance item is never downloadable');
+  ok(ecReqs.length === before, 'and it never triggers an econtents request');
+}
+
 console.log('\n# send to Telegram');
 {
   const before = tgCalls.length;
@@ -248,6 +308,7 @@ console.log('\n# expired session');
 }
 
 const noToken = JSON.stringify([{ n: '_normandy_session', v: 'SESS', d: 'canvas.ks.ac.kr', p: '/' }]);
+const ecBeforeLaunch = ecReqs.length;
 console.log('\n# Weekly Learning: no token -> the LTI launch mints xn_api_token');
 {
   launchMode = 'ok'; launchSeq = 0; tabsHits = 0; formHits = 0; launchPosts.length = 0; modulesAuth.length = 0;
@@ -261,7 +322,7 @@ console.log('\n# Weekly Learning: no token -> the LTI launch mints xn_api_token'
   ok(form.get('user_id') === '42' && form.get('custom_course') === '555' && form.get('lis_person_name_full') === 'Kim & Lee', 'every other hidden field is forwarded too');
   ok(/external_tools\/45$/.test(post.referer), 'the launch is posted with the tool page as referer');
   ok(modulesAuth[0] === 'Bearer LX1', 'modules are asked with the freshly minted Bearer token');
-  ok((r.body.weeks || []).some(x => x.week === 1 && x.items.some(i => i.name === 'Week 1 note.pdf')), 'weekly items appear in the material list');
+  ok((r.body.weeks || []).some(x => x.week === 1 && x.items.some(i => i.name === '1주차 강의자료.pdf')), 'weekly items appear in the material list');
   ok(r.body.weeks[0].week === null && r.body.weeks[0].items.some(i => i.source === 'canvas'), 'Canvas files are still listed first');
   const saved = JSON.parse((await new UserStore(env, A).get('eclass:jar')) || '[]');
   ok(saved.some(c => c.n === 'xn_api_token' && c.v === 'LX1'), 'the session cookie is kept in the saved jar, so the next load reuses it');
@@ -301,7 +362,7 @@ console.log('\n# the launch never leaves canvas.ks.ac.kr');
 
 console.log('\n# launch safety');
 {
-  ok(!reqs.some(u => u.includes('econtents.ks.ac.kr')), 'NO request ever reaches econtents.ks.ac.kr');
+  ok(ecReqs.length === ecBeforeLaunch, 'the Weekly Learning launch never contacts econtents (only document downloads do)');
   ok(!reqs.some(u => /lecture_attendance\/items\/view/.test(u)), 'NO request is made to lecture/attendance item urls');
   ok(!reqs.some(u => /evil\.example/.test(u)), 'NO request is made to a foreign host');
 }

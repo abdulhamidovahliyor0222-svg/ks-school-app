@@ -130,7 +130,7 @@ function botUsername() {
 function botHandle() { return '@' + botUsername(); }
 const hap = (k = 'light') => { try { const H = tg.HapticFeedback; k === 'ok' ? H.notificationOccurred('success') : k === 'error' || k === 'warning' ? H.notificationOccurred(k) : k === 'sel' ? H.selectionChanged() : H.impactOccurred(k); } catch {} };
 const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('show'); const sr = $('#sr'); if (sr) sr.textContent = m; clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2200); };
-const ago = iso => { if (!iso) return tx('common.never'); const d = typeof iso === 'number' ? new Date(iso) : (L.parseDate(iso) || new Date(iso)); if (isNaN(d)) return String(iso); const m = Math.round((Date.now() - d) / 6e4); if (m < 1) return tx('common.justNow'); if (m < 60) return tx('common.minutesAgo', { n: m }); const h = Math.round(m / 60); if (h < 24) return tx('common.hoursAgo', { n: h }); return tx('common.daysAgo', { n: Math.round(h / 24) }); };
+const ago = iso => { if (!iso) return tx('common.never'); const d = typeof iso === 'number' ? new Date(iso) : (L.parseDate(iso) || new Date(iso)); if (isNaN(d)) return String(iso); const m = Math.floor((Date.now() - d) / 6e4); if (m < 1) return tx('common.justNow'); if (m < 60) return tx('common.minutesAgo', { n: m }); const h = Math.round(m / 60); if (h < 24) return tx('common.hoursAgo', { n: h }); return tx('common.daysAgo', { n: Math.round(h / 24) }); };
 const fmtMin = m => m == null ? '' : String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
 const fmtDue = d => tdate(d, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' });
 const shortDate = v => { const d = v && /^\d{4}-\d{2}-\d{2}/.test(v) ? new Date(v.slice(0, 10) + 'T00:00:00Z') : null; if (!d || isNaN(d)) return v || ''; const y = d.getUTCFullYear() !== new Date().getUTCFullYear(); return tdate(d, { day: 'numeric', month: 'short', year: y ? 'numeric' : undefined, timeZone: 'UTC' }); };
@@ -444,8 +444,12 @@ const isNew = it => Date.now() - (it.ts || 0) < 2 * 864e5;
 // Source + freshness line for a section: both are known from the sync state, so nothing extra is requested.
 function dataSrc(src) {
   const ps = (S.data && S.data.state.privateSync) || {};
-  const key = src === 'portal' ? 'data.updatedPortal' : src === 'both' ? 'data.updatedBoth' : 'data.updatedEclass';
-  return `<p class="note src-line" style="margin:6px 4px 10px">${esc(tx(key, { when: ago(ps.lastSynced) }))}</p>`;
+  const t = ps.lastSynced ? (L.parseDate(ps.lastSynced) || new Date(ps.lastSynced)) : null;
+  const at = t && !isNaN(t) ? t.getTime() : 0;
+  const old = at > 0 && Date.now() - at > 864e5; // older than a day: say so, and warn
+  const base = src === 'portal' ? 'Portal' : src === 'both' ? 'Both' : 'Eclass';
+  const key = (old ? 'data.last' : 'data.updated') + base;
+  return `<p class="src-line${old ? ' warn' : ''}">${esc(tx(key, { when: at ? ago(at) : tx('common.never') }))}</p>`;
 }
 function notices() {
   const a = all(); const p = priv().filter(i => ['notice', 'announcement'].includes(i.type));
@@ -502,10 +506,31 @@ function syncProgressHtml(s = syncState(), force) {
     <span class="sp-eta">${esc(eta)}</span>
     ${m.stalled ? `<button type="button" class="btn full sp-retry" data-act="sync">${esc(tx('sync.retry'))}</button>` : ''}</div>`;
 }
-// Slim, non-blocking status for a background sync on app open. It disappears when the steps finish.
+// Slim, non-blocking status pill under the Home header: no scrim and no layer above the nav.
+// Running -> "Up to date" for two seconds -> gone; a failure stays visible until the next sync.
+function syncPillHtml(kind, text) {
+  return `<div class="sync-pill ${kind}" role="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span>${esc(text)}</span></div>`;
+}
 function syncInlineHtml(s = syncState()) {
-  if (!s.steps || S.userSync) return '';
-  return `<div class="sync-inline" role="status" aria-live="polite"><span class="spin2"></span><span>${esc(tx('sync.updatingInline'))}</span></div>`;
+  if (S.userSync) return '';
+  if (s.steps) return syncPillHtml('busy', tx('sync.updatingInline'));
+  const p = S.syncPill;
+  if (!p) return '';
+  if (p.kind === 'done') return Date.now() < p.until ? syncPillHtml('done', tx('sync.upToDate')) : '';
+  if (p.kind === 'error') return syncPillHtml('bad', tx('sync.unreachable'));
+  return '';
+}
+function trackSyncPill(ps) {
+  ps = ps || {};
+  if (S.userSync) { S.syncPill = null; return; }
+  if (['requested', 'running', 'eclass_loading', 'otp_needed'].includes(ps.status)) { S.syncPill = { kind: 'busy' }; return; }
+  if (ps.status === 'error' || ps.status === 'login_blocked') { S.syncPill = { kind: 'error' }; return; }
+  if (S.syncPill && S.syncPill.kind === 'busy') {
+    const until = Date.now() + 2000;
+    S.syncPill = { kind: 'done', until };
+    clearTimeout(trackSyncPill.h);
+    trackSyncPill.h = setTimeout(() => { if (S.syncPill && S.syncPill.kind === 'done' && Date.now() >= until) { S.syncPill = null; render(); } }, 2100);
+  }
 }
 // Once a second, move the bar and the estimate in place (no re-render); past the 60s limit re-render once to show Retry.
 function armSyncTick() {
@@ -932,8 +957,10 @@ function matErrBox(title, msg, act) {
 function matItemRow(it, courseId, seen) {
   const meta = [tx('materials.kind.' + it.kind), fmtSize(it.size), it.updated ? shortDate(it.updated) : '', it.due ? tx('materials.due', { when: shortDate(it.due) }) : ''].filter(Boolean).join(' · ');    const note = it.kind === 'lecture' ? `<div class="s">${esc(tx('materials.attendanceNote'))}</div>` : '';
   const isNew = it.kind === 'file' && it.updated && Date.parse(it.updated) > (seen || 0);
-  const actions = it.kind === 'file' && it.source === 'canvas'
-    ? `<div style="display:flex;gap:6px"><button class="btn ghost" style="padding:8px 12px" data-matopen="${esc(courseId + '::' + it.id)}">${esc(tx('materials.open'))}</button><button class="btn" style="padding:8px 12px" data-matsend="${esc(courseId + '::' + it.id)}">${esc(tx('materials.send'))}</button></div>`
+  // Canvas files and Weekly Learning documents download directly; the e-class viewer stays a secondary action.
+  const viewBtn = it.viewUrl ? `<button class="btn ghost" style="padding:8px 12px" data-open="${esc(it.viewUrl)}">${esc(tx('materials.viewEclass'))}</button>` : '';
+  const actions = it.canDownload
+    ? `<div style="display:flex;gap:6px">${viewBtn}<button class="btn ghost" style="padding:8px 12px" data-matopen="${esc(courseId + '::' + it.id)}">${esc(tx('materials.open'))}</button><button class="btn" style="padding:8px 12px" data-matsend="${esc(courseId + '::' + it.id)}">${esc(tx('materials.send'))}</button></div>`
     : it.openUrl ? `<button class="btn ghost" style="padding:8px 12px" data-open="${esc(it.openUrl)}">${esc(tx(it.kind === 'file' ? 'materials.open' : 'materials.openEclass'))}</button>` : '';
   return `<div class="row"><div class="ic">${it.ext === 'zip' ? I.clip : I.doc}</div><div class="bd"><div class="t">${esc(it.name)}${isNew ? ' <span class="badge tint-brand">' + esc(tx('common.new')) + '</span>' : ''}</div><div class="s">${esc(meta)}</div>${note}</div><div style="flex:none">${actions}</div></div>`;
 }
@@ -1408,7 +1435,7 @@ const avatar = (n, col) => `<span class="av" style="--c:${col}">${esc((String(n)
 // the eclass:jar row, and the sign-out / disconnect / forget-password / delete paths.
 function passwordFactsHtml() {
   const h = (t, b) => `<h4>${esc(t)}</h4><p>${esc(b)}</p>`;
-  return `<div class="pn" style="padding:4px 2px">
+  return `<div class="pn">
     ${h(tx('password.sentTitle'), tx('password.sentBody'))}
     ${h(tx('password.savedTitle'), tx('password.savedBody'))}
     ${h(tx('password.eclassTitle'), tx('password.eclassBody'))}
@@ -1418,7 +1445,7 @@ function passwordFactsHtml() {
 }
 SUBS_EXTRA = {
   password() {
-    return subHero(tx('password.title'), tx('password.sub'), 'icon_settings_256.svg') + `<div class="wrap tab-clear"><section class="sec"><div class="glass pad" style="color:var(--tx2);line-height:20px">${passwordFactsHtml()}</div></section></div>`;
+    return `<div class="pw-screen">` + subHero(tx('password.title'), tx('password.sub'), 'icon_settings_256.svg') + `<div class="wrap tab-clear"><section class="sec"><div class="pw-card">${passwordFactsHtml()}<p class="pw-link"><button type="button" class="link" data-act="privacyopen">${esc(tx('privacy.title'))}</button></p></div></section></div></div>`;
   },
   ai() {
     const ec = (S.data && S.data.eclass) || {}; const msgs = S.ai || [];
@@ -1430,8 +1457,10 @@ SUBS_EXTRA = {
       const aist = ec.ai || {};
       const exhausted = !!(aist.limit && aist.left <= 0);
       const meter = aist.limit ? `<p class="note" style="margin:0 4px 10px">${esc(tx('ai.usesLeft', { left: aist.left, total: aist.limit }))}</p>` : '';
-      body = `${meter}<div class="glass rows">${msgs.length ? msgs.map(m => `<div class="row in"><div class="bd"><div class="s">${esc(m.me ? tx('ai.you') : tx('ai.bot'))}</div><div class="t" style="white-space:pre-wrap;font-weight:${m.me ? 700 : 500}">${esc(m.t)}</div>${m.err ? `<div style="margin-top:8px"><button class="act" data-act="airetry">${esc(tx('ai.retry'))}</button></div>` : ''}</div></div>`).join('') : `<div class="row"><div class="bd"><div class="s">${esc(tx('ai.askAnything'))}</div></div></div>`}</div>
-      ${exhausted ? `<div class="glass caught" style="margin-top:12px"><span class="em">⏳</span><div><b>${esc(tx('ai.noUsesLeftTitle'))}</b><p>${esc(tx('ai.noUsesLeft', { time: kclock(aist.resetAt) }))}</p></div></div>` : `<div style="display:flex;gap:8px;margin-top:12px"><label class="search" style="flex:1"><input id="aiq" placeholder="${esc(tx('ai.placeholder'))}" aria-label="${esc(tx('ai.questionAria'))}"></label><button class="act" data-act="aisend" ${S.aiBusy ? 'disabled' : ''}>${S.aiBusy ? '…' : esc(tx('ai.send'))}</button></div>`}`;
+      const left = aist.limit ? Math.max(0, aist.left) : 0;
+      const meter = aist.limit ? `<div class="ai-meter${exhausted ? ' empty' : ''}" role="status"><div class="ai-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${aist.limit}" aria-valuenow="${left}"><i style="transform:scaleX(${exhausted ? 0 : left / aist.limit})"></i></div><p>${esc(exhausted ? tx('ai.noUsesLeft', { time: kclock(aist.resetAt) }) : tx('ai.usesLeft', { left, total: aist.limit }))}</p></div>` : '';
+      body = `<div class="glass rows">${msgs.length ? msgs.map(m => `<div class="row in"><div class="bd"><div class="s">${esc(m.me ? tx('ai.you') : tx('ai.bot'))}</div><div class="t" style="white-space:pre-wrap;font-weight:${m.me ? 700 : 500}">${esc(m.t)}</div>${m.err ? `<div style="margin-top:8px"><button class="act" data-act="airetry">${esc(tx('ai.retry'))}</button></div>` : ''}</div></div>`).join('') : `<div class="row"><div class="bd"><div class="s">${esc(tx('ai.askAnything'))}</div></div></div>`}</div>
+      ${meter}<div style="display:flex;gap:8px;margin-top:12px"><label class="search" style="flex:1"><input id="aiq" placeholder="${esc(tx('ai.placeholder'))}" aria-label="${esc(tx('ai.questionAria'))}"></label><button class="act" data-act="aisend" ${S.aiBusy ? 'disabled' : ''}>${S.aiBusy ? '…' : esc(tx('ai.send'))}</button></div>`;
     }
     return h + `<div class="wrap"><section class="sec">${body}</section></div>`;
   },
@@ -1762,8 +1791,9 @@ async function load(trigger) {
     else d = await api('/api/feed');
     d._v = Date.now(); maybeSwitchStudent(d.me && d.me.studentId); S.data = d; if (d.invite) S.invite = { ...S.invite, ...d.invite }; S.err = DEMO && Q.has('fail') ? 'network timeout (fetch /api/feed took longer than 10 s)' : null;
     const ps = d.state.privateSync || {}; const stale = !ps.lastSynced || Date.now() - new Date(ps.lastSynced) > 30 * 6e4;
+    trackSyncPill(ps);
     if (ps.status === 'eclass_loading' && !contRun) setTimeout(runContinue, 300);
-    if (trigger && stale && !['requested', 'running', 'eclass_loading'].includes(ps.status)) api('/api/sync', {}).then(r => { if (r && r.privateSync) { S.data.state.privateSync = r.privateSync; render(); } }).catch(() => {});
+    if (trigger && stale && !['requested', 'running', 'eclass_loading'].includes(ps.status)) api('/api/sync', {}).then(r => { if (r && r.privateSync) { S.data.state.privateSync = r.privateSync; trackSyncPill(r.privateSync); render(); } }).catch(() => {});
     if (trigger === 'force') hap('ok');
   } catch (e) {
     if (e.status === 403) { gate(e.why); return; }
@@ -1778,7 +1808,7 @@ async function load(trigger) {
 }
 // ---------- sign-in, consent, e-class connect, account ----------
 const EYE = '<svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>', EYE_OFF = '<svg viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.2M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
-const CONSENT_V = '2026-11-09';
+const CONSENT_V = '2026-11-17';
 const kclock = iso => { const d = Date.parse(iso || ''); return isNaN(d) ? '' : tdate(d, { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }); };
 const kday = iso => { const d = Date.parse(iso || ''); return isNaN(d) ? '' : tdate(d, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }); };
 
@@ -1791,7 +1821,8 @@ function privacyHtml() {
     <p>${esc(tx('privacy.p2'))}</p>
     <h4>${esc(tx('privacy.storeTitle'))}</h4><p>${esc(tx('privacy.storeBody'))}</p>
     <h4>${esc(tx('privacy.neverTitle'))}</h4><p>${esc(tx('privacy.neverBody'))}</p>
-    <h4>${esc(tx('privacy.keepTitle'))}</h4><p>${esc(tx('privacy.keepBody'))}</p>
+    <h4>${esc(tx('privacy.keepTitle'))}</h4><p class="strong">${esc(tx('privacy.keepBody'))}</p>
+    <h4>${esc(tx('privacy.thirdTitle'))}</h4><p class="strong">${esc(tx('privacy.thirdBody'))}</p>
     <h4>${esc(tx('privacy.whyTitle'))}</h4><p>${esc(tx('privacy.whyBody'))}</p>
     <h4>${esc(tx('privacy.whereTitle'))}</h4><p>${esc(tx('privacy.whereBody'))}</p>
     <h4>${esc(tx('privacy.controlsTitle'))}</h4><p>${esc(tx('privacy.controlsBody'))}</p>
@@ -1911,6 +1942,8 @@ function showConsent(note) {
       ${card(ico('sparkle', 22), esc(tx('consent.whyTitle')), esc(tx('consent.whyBody')))}
       ${card(ico('shield', 22), esc(tx('consent.safeTitle')), esc(tx('consent.safeBody')))}
       ${card(ico('sliders', 22), esc(tx('consent.controlsTitle')), esc(tx('consent.controlsBody')))}
+      <p class="c-strong">${esc(tx('consent.keepBody'))}</p>
+      <p class="c-strong">${esc(tx('consent.thirdBody'))}</p>
     </div>
     <div class="glass c-agree">
       ${note ? `<div class="lg-note">${esc(note)}</div>` : ''}
@@ -1979,11 +2012,11 @@ async function acceptConsent() {
 // ---- sign-in ----
 function showLogin(why, msg) {
   track('login');
-  S.login = S.login || { keep: true };
+  S.login = S.login || { keep: false }; // opt-in: the password is never saved unless the student turns it on
   if (Q.get('lock')) S.login.lockUntil = Date.now() + (+Q.get('lock') || 900) * 1000;
   $('#nav').style.display = 'none'; closeSheet(); if (tg && tg.BackButton) tg.BackButton.hide();
   const note = msg || (why === 'session expired' ? tx('login.sessionEnded') : why === 'signed out' ? tx('login.signedOut') : why === 'login_blocked' ? tx('login.blocked', { school: schoolName() }) : '');
-  const keep = S.login.keep !== false;
+  const keep = !!S.login.keep;
   view.innerHTML = `<div class="login in"><div class="lg-orb a"></div><div class="lg-orb b"></div>
     <div class="lg-top"><span class="badge-un">${esc(tx('login.unofficialBadge'))}</span>${brandMark()}
       <h1>${esc(tx('login.title'))}<br><span class="grad">${esc(tx('login.withPortal', { school: schoolName() }))}</span> ${esc(tx('login.accountWord'))}</h1>
@@ -1992,12 +2025,12 @@ function showLogin(why, msg) {
       ${note ? `<div class="lg-note">${esc(note)}</div>` : ''}
       <div class="lg-f"><label for="lgId">${esc(tx('login.studentId'))}</label><div class="lg-in"><input id="lgId" name="username" inputmode="text" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="a20xxxxxxx" value="${esc(S.login.id || '')}" required></div></div>
       <div class="lg-f"><label for="lgPw">${esc(tx('login.password'))}</label><div class="lg-in"><input id="lgPw" name="password" type="password" autocomplete="current-password" placeholder="${esc(tx('login.placeholderPw'))}" required><button type="button" class="lg-eye" data-act="pweye" aria-label="${esc(tx('login.showPw'))}" aria-pressed="false">${EYE}</button></div></div>
+      <button type="button" class="lg-how" data-act="passwordhow">${esc(tx('login.passwordHow'))}</button>
       <button type="button" class="lg-switch" data-act="keeptoggle" role="switch" aria-checked="${keep}"><span class="sw ${keep ? 'on' : ''}"></span><span class="lks"><b>${esc(tx('login.stay'))}</b><small>${esc(keep ? tx('login.stayOn') : tx('login.stayOff'))}</small></span></button>
       <div class="lg-steps" id="lgSteps" aria-live="polite">${[tx('login.stepConnecting'), tx('login.stepSigning'), tx('login.stepLoading'), tx('login.stepDone')].map((s, i) => `<div class="lgs" data-step="${i}"><i></i><span>${s}</span></div>`).join('')}</div>
       <div class="lg-err" id="lgErr" role="alert" aria-live="assertive"></div>
       <button class="btn full lg-go" id="lgGo" type="submit">${esc(tx('login.submit'))}</button>
     </form>
-    <p class="lg-policy" style="margin-top:10px;text-align:center"><button type="button" class="link" data-act="passwordhow">${esc(tx('login.passwordHow'))}</button></p>
     <p class="lg-policy">${esc(tx('login.policy', { school: schoolName() }))} <button type="button" class="link" data-open="https://portal.ks.ac.kr/user/login.do">${esc(tx('login.resetLink', { host: 'portal.ks.ac.kr' }))} ↗</button></p>
     <p class="lg-foot">${ico('lock-key', 20)}<span>${esc(tx('login.foot', { school: schoolName() }))}</span></p></div>`;
   const f = $('#lgForm'); f.addEventListener('submit', e => { e.preventDefault(); doLogin(); });
@@ -2055,7 +2088,7 @@ function lockTick() {
   t(); lockTick.h = setInterval(t, 1000);
 }
 async function doLogin() {
-  const id = ($('#lgId').value || '').trim(), pwEl = $('#lgPw'), pw = pwEl.value, keep = S.login.keep !== false, er = $('#lgErr'), b = $('#lgGo');
+  const id = ($('#lgId').value || '').trim(), pwEl = $('#lgPw'), pw = pwEl.value, keep = !!S.login.keep, er = $('#lgErr'), b = $('#lgGo');
   S.login.id = id;
   S.userSync = true; // first sign-in may show the full step overlay
   er.textContent = '';
@@ -2550,7 +2583,8 @@ document.addEventListener('click', async e => {
   if (a === 'consentagree') { acceptConsent(); return; }
   if (a === 'consentnotice') { openSheet(privacyHtml()); return; }
   if (a === 'passwordhow') { openSheet(`<div class="sh-hero" style="--c:#7B3FE4"><div class="k">${esc(tx('login.unofficialBadge'))}</div><h3>${esc(tx('password.title'))}</h3><p>${esc(tx('password.sub'))}</p></div>${passwordFactsHtml()}`); return; }
-  if (a === 'keeptoggle') { S.login.keep = !(S.login.keep !== false); t.setAttribute('aria-checked', S.login.keep); const sw = t.querySelector('.sw'); if (sw) sw.classList.toggle('on', S.login.keep); const sm = t.querySelector('.lks small'); if (sm) sm.textContent = S.login.keep ? tx('login.stayOn') : tx('login.stayOff'); hap('sel'); return; }
+  if (a === 'privacyopen') { openSheet(privacyHtml()); return; }
+  if (a === 'keeptoggle') { S.login.keep = !S.login.keep; t.setAttribute('aria-checked', S.login.keep); const sw = t.querySelector('.sw'); if (sw) sw.classList.toggle('on', S.login.keep); const sm = t.querySelector('.lks small'); if (sm) sm.textContent = S.login.keep ? tx('login.stayOn') : tx('login.stayOff'); hap('sel'); return; }
   if (a === 'inviteshare') { shareInvite(); return; }
   if (a === 'invitecopy') { copyInvite(false); return; }
   if (a === 'invitecopytext') { copyInvite(true); return; }
