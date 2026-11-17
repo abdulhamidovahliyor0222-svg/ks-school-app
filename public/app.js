@@ -1457,7 +1457,6 @@ SUBS_EXTRA = {
     else {
       const aist = ec.ai || {};
       const exhausted = !!(aist.limit && aist.left <= 0);
-      const meter = aist.limit ? `<p class="note" style="margin:0 4px 10px">${esc(tx('ai.usesLeft', { left: aist.left, total: aist.limit }))}</p>` : '';
       const left = aist.limit ? Math.max(0, aist.left) : 0;
       const meter = aist.limit ? `<div class="ai-meter${exhausted ? ' empty' : ''}" role="status"><div class="ai-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${aist.limit}" aria-valuenow="${left}"><i style="transform:scaleX(${exhausted ? 0 : left / aist.limit})"></i></div><p>${esc(exhausted ? tx('ai.noUsesLeft', { time: kclock(aist.resetAt) }) : tx('ai.usesLeft', { left, total: aist.limit }))}</p></div>` : '';
       body = `<div class="glass rows">${msgs.length ? msgs.map(m => `<div class="row in"><div class="bd"><div class="s">${esc(m.me ? tx('ai.you') : tx('ai.bot'))}</div><div class="t" style="white-space:pre-wrap;font-weight:${m.me ? 700 : 500}">${esc(m.t)}</div>${m.err ? `<div style="margin-top:8px"><button class="act" data-act="airetry">${esc(tx('ai.retry'))}</button></div>` : ''}</div></div>`).join('') : `<div class="row"><div class="bd"><div class="s">${esc(tx('ai.askAnything'))}</div></div></div>`}</div>
