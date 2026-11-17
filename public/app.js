@@ -12,10 +12,10 @@ const LABEL = { news: 'News', scholar: 'Scholarships', jobs: 'Jobs', eclass: 'E-
 const DNAME = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' };
 const VIEWS_OK = ['home', 'timetable', 'perf', 'updates', 'more', 'account'];
 const tabAlias = Q.get('tab') === 'grades' ? 'perf' : Q.get('tab');
-const S = { data: null, me: null, acct: null, consent: null, connect: null, ppw: null, aLoading: 0, view: VIEWS_OK.includes(tabAlias) ? tabAlias : 'home', sub: Q.get('sub') || null, seg: {}, q: '', loading: true, err: null, sort: 'score', calSel: null, calMonth: null, celebrated: false, refresh: null, gradPlanOpen: false };
+const S = { data: null, me: null, feedPre: null, acct: null, consent: null, connect: null, ppw: null, aLoading: 0, view: VIEWS_OK.includes(tabAlias) ? tabAlias : 'home', sub: Q.get('sub') || null, seg: {}, q: '', loading: true, err: null, sort: 'score', calSel: null, calMonth: null, celebrated: false, refresh: null, gradPlanOpen: false, userSync: false };
 if (Q.get('seg') === 'day' || Q.get('seg') === 'week') S.seg.tt = Q.get('seg');
 if (Q.get('seg')) S.seg.asg = Q.get('seg') === 'day' ? undefined : Q.get('seg');
-if (['deadlines', 'calendar', 'attendance', 'settings', 'sync', 'contacts', 'compose', 'assignments', 'assignment', 'submit', 'account', 'invite'].includes(Q.get('tab'))) { S.view = 'more'; S.sub = Q.get('tab'); }
+if (['deadlines', 'calendar', 'attendance', 'settings', 'sync', 'contacts', 'compose', 'assignments', 'assignment', 'submit', 'account', 'invite', 'materials'].includes(Q.get('tab'))) { S.view = 'more'; S.sub = Q.get('tab'); }
 if (Q.get('tab') === 'ai') { S.view = 'more'; S.sub = null; }
 if (Q.get('tab') === 'privacy') { S.view = 'more'; S.sub = 'account'; }
 if (Q.get('tab') === 'refresh') { S.view = Q.get('from') === 'more' ? 'more' : 'home'; if (!Q.get('open')) Q.set('open', 'refresh:' + (Q.get('rs') || 'busy')); }
@@ -130,7 +130,7 @@ function botUsername() {
 function botHandle() { return '@' + botUsername(); }
 const hap = (k = 'light') => { try { const H = tg.HapticFeedback; k === 'ok' ? H.notificationOccurred('success') : k === 'error' || k === 'warning' ? H.notificationOccurred(k) : k === 'sel' ? H.selectionChanged() : H.impactOccurred(k); } catch {} };
 const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('show'); const sr = $('#sr'); if (sr) sr.textContent = m; clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2200); };
-const ago = iso => { if (!iso) return tx('common.never'); const d = typeof iso === 'number' ? new Date(iso) : (L.parseDate(iso) || new Date(iso)); if (isNaN(d)) return String(iso); const m = Math.round((Date.now() - d) / 6e4); if (m < 1) return tx('common.justNow'); if (m < 60) return tx('common.minutesAgo', { n: m }); const h = Math.round(m / 60); if (h < 24) return tx('common.hoursAgo', { n: h }); return tx('common.daysAgo', { n: Math.round(h / 24) }); };
+const ago = iso => { if (!iso) return tx('common.never'); const d = typeof iso === 'number' ? new Date(iso) : (L.parseDate(iso) || new Date(iso)); if (isNaN(d)) return String(iso); const m = Math.floor((Date.now() - d) / 6e4); if (m < 1) return tx('common.justNow'); if (m < 60) return tx('common.minutesAgo', { n: m }); const h = Math.round(m / 60); if (h < 24) return tx('common.hoursAgo', { n: h }); return tx('common.daysAgo', { n: Math.round(h / 24) }); };
 const fmtMin = m => m == null ? '' : String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
 const fmtDue = d => tdate(d, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' });
 const shortDate = v => { const d = v && /^\d{4}-\d{2}-\d{2}/.test(v) ? new Date(v.slice(0, 10) + 'T00:00:00Z') : null; if (!d || isNaN(d)) return v || ''; const y = d.getUTCFullYear() !== new Date().getUTCFullYear(); return tdate(d, { day: 'numeric', month: 'short', year: y ? 'numeric' : undefined, timeZone: 'UTC' }); };
@@ -377,7 +377,7 @@ async function applockEnableBio(on) {
 // successful syncs and then showed a timeout error while the server kept working.
 // Portal login often takes longer than a short fetch abort. Never use a short cap on /api/login:
 // aborting leaves the server lock held, and a retry becomes a 409 "already running".
-const API_TIMEOUTS = { '/api/sync': 60000, '/api/sync/continue': 35000, '/api/eclass/connect': 30000, '/api/login': 90000, '/api/feed': 20000 };
+const API_TIMEOUTS = { '/api/sync': 60000, '/api/sync/continue': 35000, '/api/eclass/connect': 30000, '/api/login': 90000, '/api/feed': 20000, '/private/eclass-ai': 25000 };
 async function api(path, body, opts) {
   if (DEMO) return window.demoApi(path, body);
   const pth = String(path).split('?')[0];
@@ -387,7 +387,8 @@ async function api(path, body, opts) {
   try {
     const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'x-init-data': initData, 'x-session': Sess.t || '', 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: ac && ac.signal });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) { const e = new Error(j.error || 'HTTP ' + r.status); e.why = j.why; e.status = r.status; e.body = j; if (r.status === 401 && j.error === 'auth' && path !== '/api/login') { Sess.clear(); setTimeout(() => showLogin(j.why), 0); } throw e; }
+    // quiet401: the caller handles a signed-out session itself (the startup feed prefetch must not clear the token or jump to sign-in).
+    if (!r.ok) { const e = new Error(j.error || 'HTTP ' + r.status); e.why = j.why; e.status = r.status; e.body = j; if (r.status === 401 && j.error === 'auth' && path !== '/api/login' && !(opts && opts.quiet401)) { Sess.clear(); setTimeout(() => showLogin(j.why), 0); } throw e; }
     return j;
   } catch (e) {
     if (e && (e.name === 'AbortError' || e.message === 'The user aborted a request.')) { const err = new Error('timeout'); err.timeout = true; throw err; }
@@ -415,14 +416,14 @@ function D() {
 function portalMe() { return (S.data && S.data.me) || (S.me && S.me.me) || S.me || {}; }
 function studentName(fallback) {
   const me = portalMe();
-  const n = L.displayName ? L.displayName(me, '') : (me.name || '');
+  const n = L.displayName ? L.displayName(me, '', currentLang()) : (me.name || '');
   const tg = me.telegram_first_name || '';
   if (n && n !== tg) return n;
   return fallback || tx('app.student') || 'Student';
 }
 function roomText(raw) { return (L.formatRoom ? L.formatRoom(raw) : '') || raw || ''; }
 function clearClientCaches() {
-  S.data = null; S.invite = null; S.acct = null; S.contacts = null; S.asgId = null; S.err = null; memo.key = null;
+  S.data = null; S.invite = null; S.acct = null; S.contacts = null; S.asgId = null; S.err = null; S.feedPre = null; S.mat = null; memo.key = null;
   if (S.me) { delete S.me.me; delete S.me.name; delete S.me.name_en; delete S.me.name_ko; delete S.me.first_name; }
   try {
     const keep = new Set(['ks_invite_prompted']);
@@ -440,6 +441,16 @@ function maybeSwitchStudent(sid) {
   rememberSid(sid);
 }
 const isNew = it => Date.now() - (it.ts || 0) < 2 * 864e5;
+// Source + freshness line for a section: both are known from the sync state, so nothing extra is requested.
+function dataSrc(src) {
+  const ps = (S.data && S.data.state.privateSync) || {};
+  const t = ps.lastSynced ? (L.parseDate(ps.lastSynced) || new Date(ps.lastSynced)) : null;
+  const at = t && !isNaN(t) ? t.getTime() : 0;
+  const old = at > 0 && Date.now() - at > 864e5; // older than a day: say so, and warn
+  const base = src === 'portal' ? 'Portal' : src === 'both' ? 'Both' : 'Eclass';
+  const key = (old ? 'data.last' : 'data.updated') + base;
+  return `<p class="src-line${old ? ' warn' : ''}">${esc(tx(key, { when: at ? ago(at) : tx('common.never') }))}</p>`;
+}
 function notices() {
   const a = all(); const p = priv().filter(i => ['notice', 'announcement'].includes(i.type));
   return p.concat(a.news, a.scholar, a.jobs).sort((x, y) => (L.parseDate(y.date) || new Date(y.ts || 0)) - (L.parseDate(x.date) || new Date(x.ts || 0)) || (y.ts || 0) - (x.ts || 0));
@@ -478,8 +489,9 @@ function syncState() {
 }
 const SYNC_STEP_KEYS = [['sync.stepLogin', 'sync.stepLoginHint'], ['sync.stepCourses', 'sync.stepCoursesHint'], ['sync.stepEclass', 'sync.stepEclassHint']];
 // Visible sync steps (logging in -> courses -> e-class), one short line each saying what the app will show. Doubles as onboarding.
-function syncProgressHtml(s = syncState()) {
-  if (!s.steps) { S.syncTracked = false; S.syncStart = null; S.syncPct = 0; return ''; }
+function syncProgressHtml(s = syncState(), force) {
+  if (!s.steps) { S.syncTracked = false; S.syncStart = null; S.syncPct = 0; S.userSync = false; return ''; }
+  if (!force && !S.userSync) return ''; // background sync on app open stays non-blocking
   if (!S.syncTracked) { S.syncTracked = true; track('sync_progress', { force: true }); }
   if (!S.syncStart) { S.syncStart = Date.now(); S.syncPct = 0; }
   const prevPct = S.syncPct, onScreen = !!document.querySelector('.sync-prog');
@@ -493,6 +505,32 @@ function syncProgressHtml(s = syncState()) {
     <div class="sp-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${m.pct}"><i style="transform:scaleX(${(onScreen ? prevPct : m.pct) / 100})"></i></div>
     <span class="sp-eta">${esc(eta)}</span>
     ${m.stalled ? `<button type="button" class="btn full sp-retry" data-act="sync">${esc(tx('sync.retry'))}</button>` : ''}</div>`;
+}
+// Slim, non-blocking status pill under the Home header: no scrim and no layer above the nav.
+// Running -> "Up to date" for two seconds -> gone; a failure stays visible until the next sync.
+function syncPillHtml(kind, text) {
+  return `<div class="sync-pill ${kind}" role="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span>${esc(text)}</span></div>`;
+}
+function syncInlineHtml(s = syncState()) {
+  if (S.userSync) return '';
+  if (s.steps) return syncPillHtml('busy', tx('sync.updatingInline'));
+  const p = S.syncPill;
+  if (!p) return '';
+  if (p.kind === 'done') return Date.now() < p.until ? syncPillHtml('done', tx('sync.upToDate')) : '';
+  if (p.kind === 'error') return syncPillHtml('bad', tx('sync.unreachable'));
+  return '';
+}
+function trackSyncPill(ps) {
+  ps = ps || {};
+  if (S.userSync) { S.syncPill = null; return; }
+  if (['requested', 'running', 'eclass_loading', 'otp_needed'].includes(ps.status)) { S.syncPill = { kind: 'busy' }; return; }
+  if (ps.status === 'error' || ps.status === 'login_blocked') { S.syncPill = { kind: 'error' }; return; }
+  if (S.syncPill && S.syncPill.kind === 'busy') {
+    const until = Date.now() + 2000;
+    S.syncPill = { kind: 'done', until };
+    clearTimeout(trackSyncPill.h);
+    trackSyncPill.h = setTimeout(() => { if (S.syncPill && S.syncPill.kind === 'done' && Date.now() >= until) { S.syncPill = null; render(); } }, 2100);
+  }
 }
 // Once a second, move the bar and the estimate in place (no re-render); past the 60s limit re-render once to show Retry.
 function armSyncTick() {
@@ -757,7 +795,7 @@ const VIEWS = {
     const allN = nn.length ? nn : notices().slice(0, 3);
     const newCard = `<div class="card tight"><div class="card-h"><span class="title">${esc(tx('home.newForYou'))}</span>${nn.length ? `<span class="badge tint-brand">${esc(tx('home.nNew', { n: nn.length }))}</span>` : `<button class="link" data-go="updates">${esc(tx('home.seeAll'))}</button>`}</div>
       ${S.loading && !S.data && !S.err ? `<div class="wrap" style="padding:8px 16px 16px">${skel(2, 56)}</div>` : allN.length ? allN.map(it => `<button class="lrow" data-id="${esc(it.tab)}::${esc(it.id)}">${tileIcon('bell', 'tint-info')}<div class="main"><div class="t">${esc(it.title)}</div><div class="s">${esc([it.course || it.label || tabLabel(it.tab), isTranslated(it) ? tx('home.translated') : '', shortDate(it.date)].filter(Boolean).join(' · '))}</div></div><span class="chev">${ICO.chev}</span></button>`).join('') : `<div class="empty-card"><p>${esc(tx('home.noticesLand'))}</p></div>`}</div>`;
-    return hero + `<div class="stack home-top">${syncProgressHtml()}${dueCard}</div>` + stats + `<div class="stack tab-clear home-stack">${banners()}${whatsNewStrip()}${newCard}<button class="btn ghost full" data-act="refreshdata" style="color:var(--color-brand-text)">${esc(tx('home.refresh'))}</button></div>`;
+    return hero + `<div class="stack home-top">${syncInlineHtml()}${syncProgressHtml()}${dueCard}</div>` + stats + `<div class="stack tab-clear home-stack">${banners()}${whatsNewStrip()}${newCard}<button class="btn ghost full" data-act="refreshdata" style="color:var(--color-brand-text)">${esc(tx('home.refresh'))}</button></div>`;
   },
 
   timetable() {
@@ -765,13 +803,13 @@ const VIEWS = {
     const days = ['mon', 'tue', 'wed', 'thu', 'fri'].concat(d.tt.some(c => c.dk === 'sat') ? ['sat'] : []).concat(d.tt.some(c => c.dk === 'sun') ? ['sun'] : []);
     if (!S.ttDay) S.ttDay = days.includes(d.now.day) ? d.now.day : days[0];
     const credits = d.perf.rows.reduce((a, r) => a + (r.credits || 0), 0);
-    const h = pageHead({ title: tx('timetable.title'), sub: tx('timetable.coursesWeek', { courses: d.C.list.length ? new Set(d.tt.map(c => L.norm(c.name))).size : 0, sessions: d.tt.length }) + (credits ? tx('timetable.creditsSuffix', { n: credits }) : ''), extra: `<div style="margin-top:12px">${seg('tt', [['day', tx('timetable.day')], ['week', tx('timetable.week')]])}</div>` });
+    const h = pageHead({ title: tx('timetable.title'), sub: tx('timetable.coursesWeek', { courses: d.C.list.length ? new Set(d.tt.map(c => L.norm(c.name))).size : 0, sessions: d.tt.length }) + (credits ? tx('timetable.creditsSuffix', { n: credits }) : ''), extra: `<div style="margin-top:12px">${seg('tt', [['day', tx('timetable.day')], ['week', tx('timetable.week')]], 'seg-tt')}</div>` });
     if (S.loading && !S.data && !S.err) return h + `<div class="stack tab-clear">${skel(1, 420)}</div>`;
     if (!d.tt.length) return h + `<div class="stack tab-clear"><div class="card empty-card"><div class="h3">${esc(tx('timetable.noYet'))}</div><p>${esc(tx('timetable.noYetHint'))}</p><button class="btn btn-primary" data-act="refreshdata">${esc(tx('home.refresh'))}</button></div></div>`;
     if (mode === 'day') {
       const list = d.tt.filter(c => c.dk === S.ttDay).slice().sort((a, b) => (a.s ?? 0) - (b.s ?? 0)); const nx = d.next;
       const nowK = monthLong(kstParts(new Date()).m);
-      const head = pageHead({ title: nowK, sub: weekOfTerm().label === 'Fall' ? tx('timetable.fallTerm') : tx('timetable.springTerm'), extra: `<div class="daystrip" style="margin-top:12px">${days.map(k => { const dt = /* label is weekday name; number from today offset */ ''; return `<button data-day="${k}" class="${k === S.ttDay ? 'on' : ''}"><span>${esc(dowShort(k))}</span><b>${dayNum(k)}</b></button>`; }).join('')}</div><div style="margin-top:12px">${seg('tt', [['day', tx('timetable.day')], ['week', tx('timetable.week')]])}</div>` });
+      const head = pageHead({ title: nowK, sub: weekOfTerm().label === 'Fall' ? tx('timetable.fallTerm') : tx('timetable.springTerm'), extra: `<div class="daystrip" style="margin-top:12px">${days.map(k => { const dt = /* label is weekday name; number from today offset */ ''; return `<button data-day="${k}" class="${k === S.ttDay ? 'on' : ''}"><span>${esc(dowShort(k))}</span><b>${dayNum(k)}</b></button>`; }).join('')}</div><div style="margin-top:12px">${seg('tt', [['day', tx('timetable.day')], ['week', tx('timetable.week')]], 'seg-tt')}</div>` });
       let rows = '';
       for (let i = 0; i < list.length; i++) {
         const c = list[i], next = list[i + 1];
@@ -831,7 +869,7 @@ const VIEWS = {
     if (P.best) flags.push(`<button class="flag g" data-course="${esc(P.best.key)}"><span class="fi">${ico('trend-up', 18)}</span><span class="ft">${esc(tx('grades.bestRow', { name: P.best.name, score: Math.round(P.best.pct) }))}</span></button>`);
     if (P.weakest && P.weakest !== P.best) flags.push(`<button class="flag b" data-course="${esc(P.weakest.key)}"><span class="fi">${ico('trend-down', 18)}</span><span class="ft">${esc(tx('grades.weakestRow', { name: P.weakest.name, score: Math.round(P.weakest.pct) }))}</span></button>`);
     P.atRisk.forEach(r => flags.push(`<button class="flag r" data-course="${esc(r.key)}"><span class="fi">${ico('warning', 18)}</span><span class="ft">${esc(r.name)} · ${esc((r.risk || []).map(riskText).join(', '))}</span></button>`));
-    return head + `<div class="stack stack-grades tab-clear">${hero}${gradCard(P)}${flags.length ? `<div class="flags">${flags.join('')}</div>` : ''}${list}${history(P)}</div>`;
+    return head + `<div class="stack stack-grades tab-clear">${hero}${gradCard(P)}${flags.length ? `<div class="flags">${flags.join('')}</div>` : ''}${dataSrc('portal')}${list}${history(P)}</div>`;
   },
 
   updates() {
@@ -847,7 +885,7 @@ const VIEWS = {
     } else if (S.loading && !S.data && !S.err) body = skel(6);
     else if (!items.length) body = `<div class="card empty-card"><div class="h3">${q ? esc(tx('updates.noMatches')) : esc(tx('updates.nothingYet'))}</div><p>${q ? esc(tx('updates.tryWord')) : esc(tx('updates.appearAuto'))}</p></div>`;
     else body = `<div class="card tight upd-list">${items.slice(0, 80).map(it => `<button class="lrow" data-id="${esc(it.tab)}::${esc(it.id)}">${tileIcon('bell', isNew(it) ? 'tint-brand' : 'tint-info')}<div class="main"><div class="t">${esc(it.title)}</div><div class="s">${esc([it.course || it.label || tabLabel(it.tab), isTranslated(it) ? tx('updates.translated') : '', shortDate(it.date)].filter(Boolean).join(' · '))}</div></div>${isNew(it) ? '<span class="badge tint-brand">' + esc(tx('updates.new')) + '</span>' : `<span class="chev">${ICO.chev}</span>`}</button>`).join('')}</div>`;
-    return head + `<div class="stack tab-clear">${newN && t === 'all' && !q ? `<div class="sm" style="padding:0 4px">${esc(tx('updates.newIn48', { n: newN }))}</div>` : ''}${body}</div>`;
+    return head + `<div class="stack tab-clear">${newN && t === 'all' && !q ? `<div class="sm" style="padding:0 4px">${esc(tx('updates.newIn48', { n: newN }))}</div>` : ''}${dataSrc(t === 'portal' ? 'portal' : t === 'eclass' ? 'eclass' : 'both')}${body}</div>`;
   },
 
   more() {
@@ -863,10 +901,11 @@ const VIEWS = {
     return head + banners() + `<div class="stack tab-clear">
       <div class="card tight more-list">
         ${row('act:eclassconnect', 'link', connected ? 'tint-success' : 'tint-warning', connected ? tx('more.reconnect') : tx('home.connectEclass'), connected ? tx('more.reconnectHint') : tx('more.connectOnceHint'), connected ? '<span class="badge tint-success">' + esc(tx('common.on')) + '</span>' : '<span class="badge tint-warning">' + esc(tx('common.off')) + '</span>')}
-        ${row('act:refreshdata', 'refresh', 'tint-brand', tx('more.refresh'), s.txt || tx('more.refresh'))}
+        ${row('act:refreshdata', 'refresh', 'tint-brand', tx('more.refresh'), (s.steps && S.userSync) ? s.txt : tx('sync.lastUpdated', { when: ago(((S.data && S.data.state.privateSync) || {}).lastSynced) }))}
       </div>
       <div class="card tight more-list">
         ${row('assignments', 'doc', 'tint-brand', tx('more.assignments'), a.length ? tx('more.todoOverdue', { todo, over: a.filter(x => x.over).length }) : tx('more.fromEclass'))}
+        ${row('materials', 'book', 'tint-info', tx('materials.title'), tx('materials.moreHint'))}
         ${row('attendance', 'user', 'tint-mint', tx('more.attendance'), tx('more.overall', { pct: pct(d.perf.attAvg) }))}
         ${row('calendar', 'cal', 'tint-info', tx('more.calendar'), tx('more.monthView'))}
         ${row('deadlines', 'book', 'tint-warning', tx('more.deadlines'), tx('more.openCount', { n: d.dl.filter(x => x.l.ms > 0).length }))}
@@ -906,12 +945,95 @@ function calendar(events) {
 const kdate = d => new Date(d.getTime() + 9 * 36e5).toISOString().slice(0, 10);
 const subHero = (t, sub, art) => pageHead({ title: t, sub, back: 'More' }); // back label is retargeted in pageHead via tx in navback; title is already translated by callers when possible.
 let SUBS_EXTRA = {};
+
+// ---------- course materials ----------
+const matSeenKey = c => 'ks_mat_seen_' + c;
+function matSeenAt(c) { try { return Date.parse(localStorage.getItem(matSeenKey(c)) || '') || 0; } catch { return 0; } }
+function matMarkSeen(c) { try { localStorage.setItem(matSeenKey(c), new Date().toISOString()); } catch {} }
+function fmtSize(n) { n = Number(n) || 0; if (!n) return ''; if (n >= 1048576) { const v = n / 1048576; return (v >= 10 ? Math.round(v) : Math.round(v * 10) / 10) + ' MB'; } if (n >= 1024) return Math.round(n / 1024) + ' KB'; return n + ' B'; }
+function matErrBox(title, msg, act) {
+  return `<div class="card empty-card" style="margin:12px 16px"><div class="h3">${esc(title)}</div><p>${esc(msg || tx('common.error'))}</p><button class="btn full" data-act="${esc(act)}">${esc(tx('common.retry'))}</button></div>`;
+}
+function matItemRow(it, courseId, seen) {
+  const meta = [tx('materials.kind.' + it.kind), fmtSize(it.size), it.updated ? shortDate(it.updated) : '', it.due ? tx('materials.due', { when: shortDate(it.due) }) : ''].filter(Boolean).join(' · ');    const note = it.kind === 'lecture' ? `<div class="s">${esc(tx('materials.attendanceNote'))}</div>` : '';
+  const isNew = it.kind === 'file' && it.updated && Date.parse(it.updated) > (seen || 0);
+  // Canvas files and Weekly Learning documents download directly; the e-class viewer stays a secondary action.
+  const viewBtn = it.viewUrl ? `<button class="btn ghost" style="padding:8px 12px" data-open="${esc(it.viewUrl)}">${esc(tx('materials.viewEclass'))}</button>` : '';
+  const actions = it.canDownload
+    ? `<div style="display:flex;gap:6px">${viewBtn}<button class="btn ghost" style="padding:8px 12px" data-matopen="${esc(courseId + '::' + it.id)}">${esc(tx('materials.open'))}</button><button class="btn" style="padding:8px 12px" data-matsend="${esc(courseId + '::' + it.id)}">${esc(tx('materials.send'))}</button></div>`
+    : it.openUrl ? `<button class="btn ghost" style="padding:8px 12px" data-open="${esc(it.openUrl)}">${esc(tx(it.kind === 'file' ? 'materials.open' : 'materials.openEclass'))}</button>` : '';
+  return `<div class="row"><div class="ic">${it.ext === 'zip' ? I.clip : I.doc}</div><div class="bd"><div class="t">${esc(it.name)}${isNew ? ' <span class="badge tint-brand">' + esc(tx('common.new')) + '</span>' : ''}</div><div class="s">${esc(meta)}</div>${note}</div><div style="flex:none">${actions}</div></div>`;
+}
+async function loadMatCourses(force) {
+  S.mat = S.mat || {};
+  if (S.mat.courses && !force) return;
+  S.mat.loading = 1; S.mat.err = null; render();
+  try { const r = await api('/private/materials'); S.mat.courses = r.courses || []; S.mat.reconnect = false; }
+  catch (e) { S.mat.courses = null; S.mat.err = e.why || e.message; S.mat.reconnect = !!(e.body && e.body.reconnect); }
+  finally { S.mat.loading = 0; render(); }
+}
+async function loadMatCourse(course, force) {
+  S.mat = S.mat || {}; S.mat.sel = String(course); S.mat.oneLoading = 1; S.mat.oneErr = null; render();
+  try {
+    const r = await api('/private/materials?course=' + encodeURIComponent(course) + (force ? '&refresh=1' : ''));
+    S.mat.data = r; S.mat.got = Date.now(); S.mat.oneErr = null; S.mat.reconnect = false;
+    S.mat.seen = matSeenAt(course); matMarkSeen(course);
+  } catch (e) { S.mat.data = null; S.mat.oneErr = e.why || e.message; S.mat.reconnect = !!(e.body && e.body.reconnect); }
+  finally { S.mat.oneLoading = 0; render(); }
+}
+function matOpenCourse(course) { S.mat = S.mat || {}; S.mat.sel = String(course); S.mat.data = null; loadMatCourse(course, false); }
+async function matByName(name) {
+  if (!S.mat || !S.mat.courses) await loadMatCourses(false);
+  const list = (S.mat && S.mat.courses) || []; const n = L.norm(name);
+  const hit = list.find(c => L.norm(c.name) === n) || list.find(c => n && L.norm(c.name).includes(n));
+  if (hit) { S.view = 'more'; S.sub = 'materials'; matOpenCourse(hit.id); }
+  else { hap('warning'); toast(tx('materials.notFoundCourse')); }
+}
+async function matOpenFile(course, id) {
+  if (S.mat && S.mat.got && Date.now() - S.mat.got > 4 * 60e3) await loadMatCourse(course, false); // download links are signed for 5 min
+  const it = (((S.mat && S.mat.data && S.mat.data.weeks) || []).flatMap(w => w.items)).find(x => String(x.id) === String(id));
+  if (!it || !it.openUrl) { toast(tx('materials.notFound')); return; }
+  hap('medium');
+  if (tg && typeof tg.downloadFile === 'function') { try { tg.downloadFile({ url: it.openUrl, file_name: it.name }); return; } catch {} }
+  if (tg && tg.openLink) { try { tg.openLink(it.openUrl); return; } catch {} }
+  open(it.openUrl, '_blank', 'noopener');
+}
+async function matSend(course, id, btn) {
+  hap('medium'); if (btn) { btn.disabled = true; btn.textContent = tx('materials.sending'); }
+  try { await api('/private/file/send', { course, id }); hap('ok'); toast(tx('materials.sent')); }
+  catch (e) { hap('error'); const w = (e.body && e.body.error) || ''; toast(w === 'too_large' ? tx('materials.tooLarge') : w === 'rate_limited' ? tx('materials.rateLimited') : w === 'reconnect' || w === 'expired' || w === 'no_session' ? tx('materials.connect') : tx('materials.sendFailed')); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = tx('materials.send'); } }
+}
+
 const SUBS = {
+  materials() {
+    S.mat = S.mat || {}; const m = S.mat;
+    const head = subHero(tx('materials.title'), tx('materials.sub'), 'icon_eclass_256.svg');
+    if (!m.sel) {
+      if (!m.courses && !m.loading && !m.err) loadMatCourses(false);
+      if (m.loading && !m.courses) return head + `<div class="wrap tab-clear"><section class="sec">${skel(5, 64)}</section></div>`;
+      if (m.err) return head + matErrBox(tx('materials.error'), m.reconnect ? tx('materials.connect') : m.err, 'matretry');
+      const list = m.courses || [];
+      if (!list.length) return head + `<div class="wrap tab-clear"><section class="sec">${emptyBox(tx('materials.emptyCourses'), tx('materials.emptyCoursesHint'))}</section></div>`;
+      return head + `<div class="wrap tab-clear"><section class="sec"><div class="glass rows">${list.map(c => `<button class="row" data-matcourse2="${esc(c.id)}"><div class="ic">${I.doc}</div><div class="bd"><div class="t">${esc(c.name)}</div><div class="s">${esc(tx('materials.openCourse'))}</div></div><span class="chev">${ICO.chev}</span></button>`).join('')}</div></section></div>`;
+    }
+    const d = m.data; const name = (d && d.course && d.course.name) || ((m.courses || []).find(c => String(c.id) === String(m.sel)) || {}).name || '';
+    if (m.oneLoading && !d) return head + `<div class="wrap tab-clear"><section class="sec">${skel(7, 72)}</section></div>`;
+    if (m.oneErr) return head + matErrBox(tx('materials.error'), m.reconnect ? tx('materials.connect') : m.oneErr, 'matretryone');
+    if (!d) return head;
+    const weeks = d.weeks || []; const total = weeks.reduce((n, w) => n + (w.items || []).length, 0);
+    const src = `<p class="note" style="margin:0 4px 10px">${esc(tx('materials.updated', { when: ago(d.at) }))} · ${esc(tx('materials.source'))}</p>`;
+    return head + `<div class="wrap tab-clear">
+      <section class="sec"><div class="glass pad" style="display:flex;align-items:center;gap:10px"><div class="bd" style="flex:1"><b style="font-size:15px">${esc(name)}</b><div class="s" style="color:var(--color-text-3)">${esc(tx('materials.fileCount', { n: total }))}</div></div><button class="btn ghost" style="padding:8px 12px" data-act="matlist">${esc(tx('materials.allCourses'))}</button><button class="btn ghost" style="padding:8px 12px" data-act="matrefresh">${esc(tx('common.refresh'))}</button></div>${src}</section>
+      ${weeks.length ? weeks.map(w => `<section class="sec">${secH(esc(w.week == null ? tx('materials.courseFiles') : w.title) + (w.current ? ' <span class="badge tint-brand">' + esc(tx('materials.currentWeek')) + '</span>' : ''), w.items.length)}<div class="glass rows">${w.items.map(it => matItemRow(it, m.sel, m.seen)).join('')}</div></section>`).join('') : `<section class="sec">${emptyBox(tx('materials.empty'), tx('materials.emptyHint'), 'empty_state_800x600.svg')}</section>`}
+      ${(d.unavailable || []).length ? `<p class="note" style="margin:0 4px">${esc(tx('materials.partial'))}</p>` : ''}
+    </div>`;
+  },
   deadlines() {
     const d = D(); const ev = d.dl.map(x => ({ date: kdate(x.l.d), color: d.C.color(x.course), it: x }));
     const c = calendar(ev); const open = d.dl.filter(x => x.l.ms > 0);
     const dayList = c.list.map(e => e.it);
-    return subHero(tx('more.deadlines'), tx('cal.openOverdue', { open: open.length, over: d.dl.filter(x => x.l.ms < 0).length }), 'icon_eclass_256.svg') + `<div class="wrap tab-clear"><section class="sec">${c.html}</section>
+    return subHero(tx('more.deadlines'), tx('cal.openOverdue', { open: open.length, over: d.dl.filter(x => x.l.ms < 0).length }), 'icon_eclass_256.svg') + `<div class="wrap tab-clear">${dataSrc('eclass')}<section class="sec">${c.html}</section>
       <section class="sec">${secH(c.sel === kdate(new Date()) ? tx('cal.dueToday') : tx('cal.dueOn', { date: shortDate(c.sel) }), dayList.length)}${dayList.length ? `<div class="glass rows">${dayList.map(dlRow).join('')}</div>` : `<div class="glass caught"><span class="em">☕</span><div><b>${esc(tx('cal.nothingDueDay'))}</b><p>${esc(tx('cal.nothingDueDayHint'))}</p></div></div>`}</section>
       <section class="sec">${secH(tx('cal.allUpcoming'), open.length)}${open.length ? `<div class="glass rows">${open.map(dlRow).join('')}</div>` : `<div class="glass caught" data-confetti="1"><span class="em">🎉</span><div><b>${esc(tx('cal.caughtUp'))}</b><p>${esc(tx('cal.caughtUpHint'))}</p></div></div>`}</section></div>`;
   },
@@ -956,7 +1078,7 @@ const SUBS = {
     const until = ec.until ? new Date(ec.until).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }) : '';
     return subHero(tx('account.title'), tx('account.yourControls'), 'icon_settings_256.svg') + (S.acctErr ? `<div class="banner danger in"><div class="bt2"><b>${esc(tx('home.refreshFailed'))}</b><span>${esc(S.acctErr)}</span></div><button class="btn btn-primary banner-cta" data-act="retryaccount">${esc(tx('common.retry'))}</button></div>` : '') + `<div class="wrap acct tab-clear">
       <section class="sec"><div class="glass pad in">
-        <div class="kv"><span>${esc(tx('account.name'))}</span><b>${esc(a.name || studentName('—'))}</b></div>
+        <div class="kv"><span>${esc(tx('account.name'))}</span><b class="acct-name">${esc(a.name || studentName('—'))}</b></div>
         <div class="kv"><span>${esc(tx('account.studentId'))}</span><b>${esc(a.studentId || tx('account.notSignedIn'))}</b></div>
         <div class="kv"><span>${esc(tx('account.session'))}</span><b>${esc(a.sessionExp ? tx('account.sessionUntil', { when: kday(a.sessionExp) }) : sessInfo())}</b></div>
         <div class="kv"><span>${esc(tx('account.consentGiven'))}</span><b>${a.consentAt ? esc(shortDate(String(a.consentAt).slice(0, 10))) : '—'}</b></div>
@@ -965,10 +1087,11 @@ const SUBS = {
         ${row('forgetpw', I.user, tx('account.savedPassword'), a.savedPassword ? tx('account.savedHint') : tx('account.notSavedHint'), a.savedPassword ? '<span class="badge ok">' + esc(tx('account.saved')) + '</span>' : '<span class="badge">' + esc(tx('account.notSaved')) + '</span>')}
       </div><p class="note" style="margin:8px 4px 0">${esc(tx('account.forgetNote'))}</p></section>
       <section class="sec">${secH(tx('account.eclassSection'), null)}<div class="glass rows">
-        ${row('eclassreconnect', I.alarm, ec.connected ? tx('more.reconnect') : tx('home.connectEclass'), ec.connected ? (until ? tx('account.sessionUntilEclass', { when: until }) : tx('account.connected')) : tx('account.connectHint'), `<span class="badge ${ec.connected ? 'ok' : 'cool'}">${esc(ec.connected ? tx('common.on') : tx('common.off'))}</span>`)}
+        ${row('eclassreconnect', I.alarm, ec.connected ? tx('account.eclassTitle') : tx('more.reconnect'), ec.connected ? (until ? tx('account.sessionUntilEclass', { when: until }) : tx('account.connected')) : tx('account.connectHint'), `<span class="badge ${ec.connected ? 'ok' : 'cool'}">${esc(ec.connected ? tx('common.on') : tx('common.off'))}</span>`)}
         ${ec.connected ? row('eclassdisconnect', I.warn, tx('account.disconnect'), tx('account.disconnectHint')) : ''}
       </div></section>
       <section class="sec">${secH(tx('account.privacySection'), null)}<div class="glass rows">
+        <button class="row" data-sub="password"><div class="ic">${ico('lock-key', 20)}</div><div class="bd"><div class="t">${esc(tx('password.title'))}</div><div class="s">${esc(tx('password.hint'))}</div></div><span class="chev">${ICO.chev}</span></button>
         ${row('consentnotice', I.flag, tx('account.privacyNotice'), tx('account.privacyHint'))}
         ${row('unofficial', I.flag, tx('login.unofficialBadge'), unofficial())}
       </div></section>
@@ -1130,19 +1253,35 @@ async function qrSheet() {
     <p class="qr-link">${esc(prettyInvite(v) || v.link)}</p>
     <div class="btnrow"><button class="btn" data-act="invitecopy">${ICO.copy}${esc(tx('invite.copyLink'))}</button><button class="btn ghost" data-act="inviteshare">${ICO.share}${esc(tx('common.share'))}</button></div>`);
 }
+function invitePromptedHere() { try { return !!localStorage.getItem('ks_invite_prompted'); } catch { return false; } }
+function invitePromptedCloud() {
+  if (!(tg && tg.CloudStorage)) return Promise.resolve(false);
+  return new Promise(res => { try { tg.CloudStorage.getItem('ks_invite_prompted', (e, v) => res(!e && !!v)); setTimeout(() => res(false), 1200); } catch { res(false); } });
+}
+// Remembered in all three places because Telegram's WebView can wipe localStorage between opens.
+function markInvitePrompted() {
+  const at = String(Date.now());
+  try { localStorage.setItem('ks_invite_prompted', at); } catch {}
+  try { tg && tg.CloudStorage && tg.CloudStorage.setItem('ks_invite_prompted', at); } catch {}
+  try { api('/api/invite/prompted', {}).catch(() => {}); } catch {}
+}
 function maybeInvitePrompt(afterSignIn) {
-  try { if (localStorage.getItem('ks_invite_prompted')) return; } catch {}
+  // Only right after the first successful sign-in. A plain reopen never shows this sheet.
+  if (!afterSignIn) return;
+  if (invData() && invData().prompted) return;
+  if (invitePromptedHere()) return;
   if (Q.has('shot') && !Q.has('prompt')) return;
   setTimeout(async () => {
     const v = await loadInvite(false);
-    if (!v || !v.link) return;
-    try { localStorage.setItem('ks_invite_prompted', String(Date.now())); } catch {}
+    if (!v || !v.link || v.prompted) return;
+    if (await invitePromptedCloud()) return;
+    markInvitePrompted();
     openSheet(`<div class="sh-hero invite-hero"><div class="k">${esc(afterSignIn ? tx('invite.allSet') : tx('invite.shareApp'))}</div><h3 id="sheetTitle">${esc(tx('invite.bringClassmates'))}</h3><p>${esc(tx('invite.promptBody'))}</p></div>
       <div class="inv-msg"><b>EN</b> Kyungsung timetable, grades, deadlines and campus news in English.<br><b>KO</b> 경성대 시간표·성적·과제 마감·캠퍼스 소식을 영어로.</div>
       <button class="btn full" data-act="inviteshare">${ICO.share}${esc(tx('invite.shareTelegram'))}</button>
       <div class="btnrow" style="margin-top:10px"><button class="btn ghost" data-act="invitecopytext">${ICO.copy}${esc(tx('invite.copyMessage'))}</button><button class="btn ghost" data-act="inviteqr">${ICO.qr}${esc(tx('invite.qr'))}</button></div>
       <button class="link" style="margin:14px auto 0;display:block" data-act="closesheet">${esc(tx('invite.maybeLater'))}</button>`);
-  }, afterSignIn ? 900 : 300);
+  }, 900);
 }
 function claimStartRef() {
   let raw = '';
@@ -1159,6 +1298,24 @@ const OFFICES = [
   { id: 'o4', nameKey: 'contacts.officeMain', roleKey: 'contacts.officeMainRole', email: '', office: 1 },
 ];
 function officeTx(c) { return { ...c, name: c.nameKey ? tx(c.nameKey) : c.name, role: c.roleKey ? tx(c.roleKey) : c.role }; }
+// The professor directory is ~100 KB of data that almost no screen needs on first paint. It is fetched once in idle
+// time (or when Contacts opens) and render() is called when it arrives so email matches appear without a reload.
+const FACULTY_SRC = '/faculty-data.js?v=7c60e32f2f';
+let facultyReq = null;
+function loadFacultyData() {
+  if (typeof KSFaculty !== 'undefined' || facultyReq) return;
+  facultyReq = new Promise(resolve => {
+    const s = document.createElement('script');
+    s.src = FACULTY_SRC; s.async = true;
+    s.onload = () => { facultyReq = null; resolve(); try { render(); } catch {} };
+    s.onerror = () => { facultyReq = null; resolve(); };
+    document.head.appendChild(s);
+  });
+}
+function loadFacultyIdle() {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(() => loadFacultyData(), { timeout: 2000 });
+  else setTimeout(loadFacultyData, 200);
+}
 function facultyApi() { return (typeof KSFaculty !== 'undefined' && KSFaculty) ? KSFaculty : { isPlausibleProfessorName: n => !!n, sameProfessorName: (a, b) => L.norm(a) === L.norm(b), matchProfessorEmail: () => null, officialEmail: e => e, tokens: n => String(n || '').trim().split(/\s+/) }; }
 function betterProfName(cur, next, nextType) {
   const F = facultyApi();
@@ -1188,9 +1345,9 @@ function contacts() {
       if (hit) {
         const pick = betterProfName({ name: hit.name, type: hit.type }, i.professor, i.type);
         hit.name = pick.name; hit.type = pick.type;
-        if (i.email && !hit.email) hit.email = i.email;
+        if (i.email && !hit.email) { hit.email = i.email; hit.emailSource = i.emailSource || ''; }
         hit.course = hit.course || L.courseName(i);
-      } else clusters.push({ name: i.professor, type: i.type, email: i.email || '', course: L.courseName(i) });
+      } else clusters.push({ name: i.professor, type: i.type, email: i.email || '', emailSource: i.emailSource || '', course: L.courseName(i) });
     }
     for (const cl of clusters) {
       const ck = (d.C.find(cl.course) || { k: L.norm(cl.course) }).k;
@@ -1199,19 +1356,33 @@ function contacts() {
       const ov = savedForProfessor(cl.name, cl.course, saved);
       if (ov) usedSaved.add(ov.id);
       const dir = F.matchProfessorEmail(cl.name);
-      const email = (ov && F.officialEmail(ov.email)) || F.officialEmail(cl.email) || (dir && dir.email) || '';
-      out.push({ id: 'p' + key.slice(0, 30), _key: key, name: cl.name, email, role: cl.course, course: cl.course, synced: 1, savedEmail: !!(ov && ov.email), overrideId: ov && ov.id });
+      const ownEmail = F.officialEmail(cl.email);
+      const email = (ov && F.officialEmail(ov.email)) || ownEmail || (dir && dir.email) || '';
+      const emailSource = (ov && F.officialEmail(ov.email)) ? '' : (ownEmail ? (cl.emailSource || '') : '');
+      out.push({ id: 'p' + key.slice(0, 30), _key: key, name: cl.name, email, emailSource, role: cl.course, course: cl.course, synced: 1, savedEmail: !!(ov && ov.email), overrideId: ov && ov.id });
     }
   }
   const manuals = saved.filter(c => c && c.name && !usedSaved.has(c.id) && !out.some(p => F.sameProfessorName(p.name, c.name) && (!c.course || (d.C.find(c.course) && d.C.find(p.course) === d.C.find(c.course))))).map(c => ({ ...c, manual: 1 }));
   return out.concat(manuals, OFFICES.map(officeTx));
 }
 setInterval(() => { const el = document.getElementById('otpcd'); if (!el || !el.dataset.exp) return; const ms = Date.parse(el.dataset.exp) - Date.now(); if (ms <= 0) { if (!el.dataset.done) { el.dataset.done = 1; render(); } return; } el.textContent = tx('connect.expiresIn', { time: Math.floor(ms / 6e4) + ':' + String(Math.floor(ms % 6e4 / 1e3)).padStart(2, '0') }); }, 1000);
-async function aiSend() {
-  const q = (($('#aiq') || {}).value || '').trim(); if (!q || S.aiBusy) return;
+async function aiSend(text) {
+  const q = (text || (($('#aiq') || {}).value || '')).trim(); if (!q || S.aiBusy) return;
+  S.aiLastQ = q;
+  const before = ((S.data && S.data.eclass) || {}).ai || {};
+  if (before.limit && before.left <= 0) { S.ai = (S.ai || []).concat({ t: tx('ai.noUsesLeft', { time: kclock(before.resetAt) }) }); render(); return; }
   S.ai = (S.ai || []).concat({ me: 1, t: q }); S.aiBusy = 1; render();
-  try { const r = await api('/private/eclass-ai', { url: '', method: 'POST', body: { message: q } }); let t = r.body || ''; try { const j = JSON.parse(t); t = j.answer || j.message || j.content || j.text || t; } catch {} S.ai.push({ t: String(t).slice(0, 4000) || tx('ai.emptyReply') }); }
-  catch (e) { S.ai.push({ t: e.message === 'no_session' || e.message === 'session_expired' ? tx('ai.sessionEnded') : e.message === 'not_configured' ? tx('ai.notLinked') : tx('ai.error', { message: e.message }) }); }
+  try {
+    const r = await api('/private/eclass-ai', { url: '', method: 'POST', body: { message: q } }); let t = r.body || ''; try { const j = JSON.parse(t); t = j.answer || j.message || j.content || j.text || t; } catch {}
+    S.ai.push({ t: String(t).slice(0, 4000) || tx('ai.emptyReply') });
+    if (r && r.ai && S.data && S.data.eclass) S.data.eclass.ai = r.ai;
+  } catch (e) {
+    const j = e.body || {};
+    if (j.ai && S.data && S.data.eclass) S.data.eclass.ai = j.ai;
+    else if (before.limit && S.data && S.data.eclass) S.data.eclass.ai = { ...before, used: (before.used || 0) + 1, left: Math.max(0, (before.left || 0) - 1) };
+    const t = e.timeout ? tx('ai.timeout') : j.error === 'rate_limited' ? tx('ai.noUsesLeft', { time: kclock((j.ai || {}).resetAt) }) : e.message === 'no_session' || e.message === 'session_expired' ? tx('ai.sessionEnded') : e.message === 'not_configured' ? tx('ai.notLinked') : tx('ai.error', { message: e.message });
+    S.ai.push({ t, err: 1 });
+  }
   S.aiBusy = 0; render();
 }
 async function loadContacts() { try { S.contacts = (await api('/api/contacts')).contacts || []; S.contactsErr = null; } catch (e) { S.contacts = S.contacts || []; S.contactsErr = e.message || tx('common.error'); } }
@@ -1260,18 +1431,42 @@ function addContactSheet(existing) {
   openSheet(`<div class="sh-hero" style="--c:#FF5FA2"><div class="k">${esc(editing ? tx('contacts.editEmail') : tx('contacts.sheetKicker'))}</div><h3>${esc(editing ? tx('contacts.editTitle') : tx('contacts.sheetTitle'))}</h3><p>${esc(editing ? tx('contacts.editHint') : tx('contacts.sheetHint'))}</p></div><div class="gap12" style="margin-top:16px">${f('name', tx('contacts.fieldName'), tx('contacts.phName'), 'text', e.name || '')}${f('email', tx('contacts.fieldEmail'), tx('contacts.phEmail'), 'email', e.email || '')}${f('course', tx('contacts.fieldCourse'), tx('contacts.phCourse'), 'text', e.course || '')}${e.synced ? '' : f('role', tx('contacts.fieldRole'), tx('contacts.phRole'), 'text', e.role || '')}<input type="hidden" id="c_id" value="${esc(e.overrideId || (e.manual ? e.id : '') || '')}"></div><button class="btn full" style="margin-top:20px" data-act="savecontact">${esc(editing ? tx('contacts.saveEmail') : tx('contacts.save'))}</button>`);
 }
 const avatar = (n, col) => `<span class="av" style="--c:${col}">${esc((String(n).replace(/^prof(essor)?\.?\s*/i, '')[0] || '?').toUpperCase())}</span>`;
+// Written only from what the code does: worker.js handleLogin/guardedLogin, store.js SEALED rows, vault.js AES-256-GCM,
+// the eclass:jar row, and the sign-out / disconnect / forget-password / delete paths.
+function passwordFactsHtml() {
+  const h = (t, b) => `<h4>${esc(t)}</h4><p>${esc(b)}</p>`;
+  return `<div class="pn">
+    ${h(tx('password.sentTitle'), tx('password.sentBody'))}
+    ${h(tx('password.savedTitle'), tx('password.savedBody'))}
+    ${h(tx('password.fpTitle'), tx('password.fpBody'))}
+    ${h(tx('password.eclassTitle'), tx('password.eclassBody'))}
+    ${h(tx('password.neverTitle'), tx('password.neverBody'))}
+    ${h(tx('password.removeTitle'), tx('password.removeBody'))}
+  </div>`;
+}
 SUBS_EXTRA = {
+  password() {
+    return `<div class="pw-screen">` + subHero(tx('password.title'), tx('password.sub'), 'icon_settings_256.svg') + `<div class="wrap tab-clear"><section class="sec"><div class="pw-card">${passwordFactsHtml()}<p class="pw-link"><button type="button" class="link" data-act="privacyopen">${esc(tx('privacy.title'))}</button></p></div></section></div></div>`;
+  },
   ai() {
     const ec = (S.data && S.data.eclass) || {}; const msgs = S.ai || [];
     const h = subHero(tx('ai.title'), tx('ai.sub'), 'icon_eclass_256.svg');
     let body;
     if (!ec.connected) body = `<div class="glass caught"><span class="em">🔐</span><div><b>${esc(tx('ai.connectFirst'))}</b><p>${esc(tx('ai.connectHint'))}</p></div></div><div style="margin-top:12px"><button class="act" data-sub="sync">${esc(tx('ai.goSync'))}</button></div>`;
     else if (!ec.aiConfigured) body = `<div class="glass caught"><span class="em">🛠️</span><div><b>${esc(tx('ai.notLinked'))}</b><p>${esc(tx('ai.notLinkedHint'))}</p></div></div>`;
-    else body = `<div class="glass rows">${msgs.length ? msgs.map(m => `<div class="row in"><div class="bd"><div class="s">${esc(m.me ? tx('ai.you') : tx('ai.bot'))}</div><div class="t" style="white-space:pre-wrap;font-weight:${m.me ? 700 : 500}">${esc(m.t)}</div></div></div>`).join('') : `<div class="row"><div class="bd"><div class="s">${esc(tx('ai.askAnything'))}</div></div></div>`}</div>
-      <div style="display:flex;gap:8px;margin-top:12px"><label class="search" style="flex:1"><input id="aiq" placeholder="${esc(tx('ai.placeholder'))}" aria-label="${esc(tx('ai.questionAria'))}"></label><button class="act" data-act="aisend" ${S.aiBusy ? 'disabled' : ''}>${S.aiBusy ? '…' : esc(tx('ai.send'))}</button></div>`;
+    else {
+      const aist = ec.ai || {};
+      const exhausted = !!(aist.limit && aist.left <= 0);
+      const meter = aist.limit ? `<p class="note" style="margin:0 4px 10px">${esc(tx('ai.usesLeft', { left: aist.left, total: aist.limit }))}</p>` : '';
+      const left = aist.limit ? Math.max(0, aist.left) : 0;
+      const meter = aist.limit ? `<div class="ai-meter${exhausted ? ' empty' : ''}" role="status"><div class="ai-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${aist.limit}" aria-valuenow="${left}"><i style="transform:scaleX(${exhausted ? 0 : left / aist.limit})"></i></div><p>${esc(exhausted ? tx('ai.noUsesLeft', { time: kclock(aist.resetAt) }) : tx('ai.usesLeft', { left, total: aist.limit }))}</p></div>` : '';
+      body = `<div class="glass rows">${msgs.length ? msgs.map(m => `<div class="row in"><div class="bd"><div class="s">${esc(m.me ? tx('ai.you') : tx('ai.bot'))}</div><div class="t" style="white-space:pre-wrap;font-weight:${m.me ? 700 : 500}">${esc(m.t)}</div>${m.err ? `<div style="margin-top:8px"><button class="act" data-act="airetry">${esc(tx('ai.retry'))}</button></div>` : ''}</div></div>`).join('') : `<div class="row"><div class="bd"><div class="s">${esc(tx('ai.askAnything'))}</div></div></div>`}</div>
+      ${meter}<div style="display:flex;gap:8px;margin-top:12px"><label class="search" style="flex:1"><input id="aiq" placeholder="${esc(tx('ai.placeholder'))}" aria-label="${esc(tx('ai.questionAria'))}"></label><button class="act" data-act="aisend" ${S.aiBusy ? 'disabled' : ''}>${S.aiBusy ? '…' : esc(tx('ai.send'))}</button></div>`;
+    }
     return h + `<div class="wrap"><section class="sec">${body}</section></div>`;
   },
   contacts() {
+    loadFacultyData();
     if (!S.contacts && !S.cLoading) { S.cLoading = 1; loadContacts().then(() => { S.cLoading = 0; render(); }); }
     const cs = contacts(); const d = D(); const profs = cs.filter(c => !c.office);
     const row = (c, i) => {
@@ -1279,9 +1474,15 @@ SUBS_EXTRA = {
       const sub = [c.role || c.course].filter(Boolean).join(' · ');
       const edit = c.office ? '' : `<button class="mailbtn" data-cedit="${esc(c.id)}" aria-label="${esc(tx('contacts.editAria', { name: c.name }))}">${I.gear}</button>`;
       const missing = !c.email && !c.office;
-      const mailLine = c.email ? `<div class="s">${esc(c.email)}</div>` : (missing ? `<div class="s mail-missing">${esc(mailLbl)}</div>` : '');
+      // No address on file: the shadowed "Add email" opens the same paste-email sheet as the gear.
+      const mailAct = missing
+        ? `<button class="act ghosty" data-cedit="${esc(c.id)}" aria-label="${esc(tx('contacts.addEmail'))}">${I.mail}<span>${esc(tx('contacts.addEmail'))}</span></button>`
+        : `<button class="act" data-cct="${esc(c.id)}">${I.mail}<span>${esc(tx('contacts.email'))}</span></button>`;
+      const srcKey = { syllabus: 'contacts.fromSyllabus', 'eclass-profile': 'contacts.fromEclassProfile', announcement: 'contacts.fromAnnouncement', directory: 'contacts.fromDirectory' }[c.emailSource];
+      const srcLine = c.email && srcKey ? `<div class="s" style="font-size:11px;opacity:.62;margin-top:2px">${esc(tx(srcKey))}</div>` : '';
+      const mailLine = c.email ? `<div class="s">${esc(c.email)}</div>${srcLine}` : (missing ? `<div class="s mail-missing">${esc(mailLbl)}</div>` : '');
       const del = c.manual ? `<button class="mailbtn" data-cdel="${esc(c.id)}" aria-label="${esc(tx('contacts.deleteAria'))}">✕</button>` : '';
-      return `<div class="row crow in" style="animation-delay:${i * 30}ms">${avatar(c.name, c.office ? '#4C8DFF' : d.C.color(c.course))}<div class="bd"><div class="crow-h"><div class="crow-id"><div class="t">${esc(c.name)}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ''}</div><div class="crow-acts">${del}${edit}<button class="act" data-cct="${esc(c.id)}">${I.mail}<span>${esc(tx('contacts.email'))}</span></button></div></div>${mailLine}</div></div>`;
+      return `<div class="row crow in" style="animation-delay:${i * 30}ms">${avatar(c.name, c.office ? '#4C8DFF' : d.C.color(c.course))}<div class="bd"><div class="crow-h"><div class="crow-id"><div class="t">${esc(c.name)}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ''}</div><div class="crow-acts">${del}${edit}${mailAct}</div></div>${mailLine}</div></div>`;
     };
     return subHero(tx('contacts.title'), tx('contacts.sub'), 'icon_portal_256.svg') + (S.contactsErr ? `<div class="banner danger in"><div class="bt2"><b>${esc(tx('home.refreshFailed'))}</b><span>${esc(S.contactsErr)}</span></div><button class="btn btn-primary banner-cta" data-act="retrycontacts">${esc(tx('common.retry'))}</button></div>` : '') + `<div class="wrap tab-clear"><section class="sec"><button class="btn full" data-act="addcontact">+ ${esc(tx('contacts.add'))}</button></section>
       <section class="sec">${secH(tx('contacts.professors'), profs.length)}${profs.length ? `<div class="glass rows">${profs.map(row).join('')}</div>` : `<div class="glass caught"><span class="em">👩‍🏫</span><div><b>${esc(tx('contacts.noProfessors'))}</b><p>${esc(tx('contacts.noProfessorsHint'))}</p></div></div>`}</section>
@@ -1381,7 +1582,7 @@ Object.assign(SUBS_EXTRA, {
     const filt = seg('asg', [['todo', `${esc(tx('asg.toDo'))} <em>${n.todo}</em>`], ['sub', `${esc(tx('asg.submitted'))} <em>${n.sub}</em>`], ['over', `${esc(tx('common.overdue'))} <em>${n.over}</em>`], ['all', `${esc(tx('common.all'))} <em>${n.all}</em>`]], 'g4');
     const tools = `<div class="toolbar2">${cName ? `<button class="mini on" data-asgc="">${esc(shortCourse(cName))} ✕</button>` : `<span class="muted sm">${esc(tx('asg.allCourses'))}</span>`}<button class="act ghosty" data-act="asgsort" aria-label="${esc(tx('asg.sortAria'))}">${I.clock}${esc(S.asgDesc ? tx('asg.dueLatest') : tx('asg.dueSoonest'))}</button></div>`;
     const empty = { todo: ['🎉', tx('asg.emptyTodoTitle'), tx('asg.emptyTodoHint')], sub: ['📭', tx('asg.emptySubTitle'), tx('asg.emptySubHint')], over: ['✨', tx('asg.emptyOverTitle'), tx('asg.emptyOverHint')], all: ['📚', tx('asg.emptyAllTitle'), tx('asg.emptyAllHint')] }[f];
-    return h + `<div class="wrap tab-clear"><section class="sec">${A0.length ? summary : ''}</section><section class="sec">${filt}${tools}</section><section class="sec" style="margin-top:12px">${list.length ? `<div class="glass rows">${list.map(asgRow).join('')}</div>` : `<div class="glass caught" ${f === 'todo' && n.all ? 'data-confetti="1"' : ''}><span class="em">${empty[0]}</span><div><b>${esc(empty[1])}</b><p>${esc(empty[2])}</p></div></div>`}</section></div>`;
+    return h + `<div class="wrap tab-clear"><section class="sec">${A0.length ? summary : ''}</section><section class="sec">${filt}${tools}</section><section class="sec" style="margin-top:12px">${dataSrc('eclass')}${list.length ? `<div class="glass rows">${list.map(asgRow).join('')}</div>` : `<div class="glass caught" ${f === 'todo' && n.all ? 'data-confetti="1"' : ''}><span class="em">${empty[0]}</span><div><b>${esc(empty[1])}</b><p>${esc(empty[2])}</p></div></div>`}</section></div>`;
   },
   assignment() {
     const a = findAsg(S.asgId); if (!a) return backHero(tx('asg.oneTitle'), tx('asg.notFound'), 'icon_eclass_256.svg', 'assignments', tx('asg.title')) + `<div class="wrap sec">${emptyBox(tx('asg.notFoundTitle'), tx('asg.notFoundHint'))}</div>`;
@@ -1497,20 +1698,20 @@ function classSheet(id) {
   openSheet(`<div class="sh-hero" style="--c:${col}"><div class="k">${dowShort(c.dk)} · ${fmtMin(c.s)}–${fmtMin(c.e)}</div><h3>${esc(c.name)}</h3><p>${esc(roomText(c.room))}</p></div>
   ${r ? statTiles(r, col) : ''}
   <div class="kvs">${kv(tx('sheet.professor'), c.professor)}${kv(tx('sheet.credits'), c.credits)}${kv(tx('sheet.sessions'), sessions)}${kv(tx('sheet.nextDeadline'), nextDl ? nextDl.title + ' · ' + fmtLeft(nextDl.l) : '')}</div>
-  <div class="btnrow sheet-actions"><button class="btn" data-mail="${esc(c.name)}">${I.mail}${esc(tx('sheet.email'))}</button><button class="btn ghost" data-asgc="${esc(r ? r.key : L.norm(c.name))}">${I.doc}${esc(tx('sheet.assignments'))}</button>${r ? `<button class="btn ghost" data-course="${esc(r.key)}">${esc(tx('sheet.performance'))}</button>` : ''}</div>`);
+  <div class="btnrow sheet-actions"><button class="btn" data-mail="${esc(c.name)}">${I.mail}${esc(tx('sheet.email'))}</button><button class="btn ghost" data-asgc="${esc(r ? r.key : L.norm(c.name))}">${I.doc}${esc(tx('sheet.assignments'))}</button><button class="btn ghost" data-matcourse="${esc(c.name)}">${I.clip}${esc(tx('materials.title'))}</button>${r ? `<button class="btn ghost" data-course="${esc(r.key)}">${esc(tx('sheet.performance'))}</button>` : ''}</div>`);
 }
 function courseSheet(key) {
   const r = D().perf.rows.find(x => x.key === key); if (!r) return;
   openSheet(`<div class="sh-hero" style="--c:${r.color}"><div class="k">${esc(tx('sheet.coursePerformance'))}</div><h3>${esc(r.name)}</h3><p>${esc([r.professor, r.credits ? tx('grades.credits', { n: r.credits }) : ''].filter(Boolean).join(' · '))}</p></div>
   ${statTiles(r, r.color)}
   ${r.risk.length ? `<div class="flags" style="margin-top:12px">${r.risk.map(x => `<span class="flag r">⚠ ${esc(riskText(x))}</span>`).join('')}</div>` : ''}
-  <button class="btn full" style="margin-top:16px" data-mail="${esc(r.name)}">${esc(tx('sheet.emailProfessor'))}</button><div class="sec-h" style="margin-top:20px"><h2>${esc(tx('sheet.scores'))}</h2></div>${r.grades.length ? `<div class="glass rows">${r.grades.map(g => `<div class="row"><div class="bd"><div class="t">${esc(g.title)}</div>${g.sc && g.sc.pct != null ? `<div class="meter" style="--c:${r.color}"><i style="width:${g.sc.pct}%"></i></div>` : ''}</div><div class="grade" style="font-size:17px">${esc(g.score)}</div></div>`).join('')}</div>` : `<p class="muted">${esc(tx('sheet.noScores'))}</p>`}
+  <button class="btn full" style="margin-top:16px" data-mail="${esc(r.name)}">${esc(tx('sheet.emailProfessor'))}</button><button class="btn ghost full" style="margin-top:8px" data-matcourse="${esc(r.name)}">${I.clip}${esc(tx('materials.title'))}</button><div class="sec-h" style="margin-top:20px"><h2>${esc(tx('sheet.scores'))}</h2></div>${r.grades.length ? `<div class="glass rows">${r.grades.map(g => `<div class="row"><div class="bd"><div class="t">${esc(g.title)}</div>${g.sc && g.sc.pct != null ? `<div class="meter" style="--c:${r.color}"><i style="width:${g.sc.pct}%"></i></div>` : ''}</div><div class="grade" style="font-size:17px">${esc(g.score)}</div></div>`).join('')}</div>` : `<p class="muted">${esc(tx('sheet.noScores'))}</p>`}
   <div class="sec-h" style="margin-top:20px"><h2>${esc(tx('sheet.assignments'))}</h2></div>${r.asg.length ? `<div class="glass rows">${r.asg.map(a => `<div class="row"><div class="bd"><div class="t">${esc(a.title)}</div><div class="s">${esc(a.due || '')}</div></div><span class="badge ${a.sub ? 'ok' : a.missing ? 'over' : 'warm'}">${esc(a.sub ? tx('asg.submitted') : a.missing ? tx('sheet.missing') : tx('sheet.open'))}</span></div>`).join('')}</div>` : `<p class="muted">${esc(tx('sheet.noAssignments'))}</p>`}`);
 }
 function syncSheet() {
   const s = syncState(); const busy = ['requested', 'running', 'eclass_loading'].includes(s.ps.status);
   openSheet(`<div class="sh-hero"><div class="k">${esc(tx('sync.portalEclass'))}</div><h3>${esc(s.txt)}</h3><p>${esc(tx('sync.lastSynced'))} ${esc(ago(s.ps.lastSynced))}${s.ps.message ? ' · ' + esc(s.ps.message) : ''}</p></div>
-  ${s.steps ? `<div class="sync-slot">${syncProgressHtml(s)}</div>` : ''}
+  ${s.steps ? `<div class="sync-slot">${syncProgressHtml(s, true)}</div>` : ''}
   <button class="btn full" style="margin-top:20px" data-act="sync" ${busy ? 'disabled' : ''}>${esc(busy ? tx('sync.requested') : tx('sync.syncNow'))}</button>`);
 }
 
@@ -1577,7 +1778,8 @@ async function runContinue() { if (contRun) return; contRun = true; let r = {}, 
       if (r.busy) await new Promise(x => setTimeout(x, 2500));
     }
     if (noFlow) return { noFlow: true };
-    if (r.done) { toast(tx('toast.eclassSynced')); hap('ok'); } else if (r.again) { toast(tx('toast.codeNext')); } else if (r.ok === false) { toast((r.privateSync && r.privateSync.message) || tx('toast.eclassStopped')); hap('error'); }
+    if (r.done && r.status === 'ok') { toast(tx('toast.eclassSynced')); hap('ok'); }
+    else if (r.done) { toast((r.privateSync && r.privateSync.message) || tx('toast.eclassStopped')); hap('error'); } else if (r.again) { toast(tx('toast.codeNext')); } else if (r.ok === false) { toast((r.privateSync && r.privateSync.message) || tx('toast.eclassStopped')); hap('error'); }
   } catch { toast(tx('toast.eclassStillLoading')); } finally { contRun = false; } await load(); return { noFlow: false }; }
 async function load(trigger) {
   S.loading = true; render();
@@ -1585,10 +1787,14 @@ async function load(trigger) {
     if (trigger) {
       api('/api/check', { force: trigger === 'force' }).then(r => { if (r && !r.throttled && r.added) setTimeout(() => load(false), 6000); }).catch(() => {});
     }
-    const d = await api('/api/feed'); d._v = Date.now(); maybeSwitchStudent(d.me && d.me.studentId); S.data = d; if (d.invite) S.invite = { ...S.invite, ...d.invite }; S.err = DEMO && Q.has('fail') ? 'network timeout (fetch /api/feed took longer than 10 s)' : null;
+    let d;
+    if (S.feedPre) { const pre = S.feedPre; S.feedPre = null; d = await pre; if (!d) d = await api('/api/feed'); } // the startup prefetch failed: normal error handling applies
+    else d = await api('/api/feed');
+    d._v = Date.now(); maybeSwitchStudent(d.me && d.me.studentId); S.data = d; if (d.invite) S.invite = { ...S.invite, ...d.invite }; S.err = DEMO && Q.has('fail') ? 'network timeout (fetch /api/feed took longer than 10 s)' : null;
     const ps = d.state.privateSync || {}; const stale = !ps.lastSynced || Date.now() - new Date(ps.lastSynced) > 30 * 6e4;
+    trackSyncPill(ps);
     if (ps.status === 'eclass_loading' && !contRun) setTimeout(runContinue, 300);
-    if (trigger && stale && !['requested', 'running', 'eclass_loading'].includes(ps.status)) api('/api/sync', {}).then(r => { if (r && r.privateSync) { S.data.state.privateSync = r.privateSync; render(); } }).catch(() => {});
+    if (trigger && stale && !['requested', 'running', 'eclass_loading'].includes(ps.status)) api('/api/sync', {}).then(r => { if (r && r.privateSync) { S.data.state.privateSync = r.privateSync; trackSyncPill(r.privateSync); render(); } }).catch(() => {});
     if (trigger === 'force') hap('ok');
   } catch (e) {
     if (e.status === 403) { gate(e.why); return; }
@@ -1603,7 +1809,7 @@ async function load(trigger) {
 }
 // ---------- sign-in, consent, e-class connect, account ----------
 const EYE = '<svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>', EYE_OFF = '<svg viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.2M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
-const CONSENT_V = '2026-11-09';
+const CONSENT_V = '2026-11-17';
 const kclock = iso => { const d = Date.parse(iso || ''); return isNaN(d) ? '' : tdate(d, { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }); };
 const kday = iso => { const d = Date.parse(iso || ''); return isNaN(d) ? '' : tdate(d, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }); };
 
@@ -1616,7 +1822,9 @@ function privacyHtml() {
     <p>${esc(tx('privacy.p2'))}</p>
     <h4>${esc(tx('privacy.storeTitle'))}</h4><p>${esc(tx('privacy.storeBody'))}</p>
     <h4>${esc(tx('privacy.neverTitle'))}</h4><p>${esc(tx('privacy.neverBody'))}</p>
-    <h4>${esc(tx('privacy.keepTitle'))}</h4><p>${esc(tx('privacy.keepBody'))}</p>
+    <h4>${esc(tx('privacy.keepTitle'))}</h4><p class="strong">${esc(tx('privacy.keepBody'))}</p>
+    <h4>${esc(tx('privacy.thirdTitle'))}</h4><p class="strong">${esc(tx('privacy.thirdBody'))}</p>
+    <h4>${esc(tx('privacy.fpTitle'))}</h4><p>${esc(tx('privacy.fpBody'))}</p>
     <h4>${esc(tx('privacy.whyTitle'))}</h4><p>${esc(tx('privacy.whyBody'))}</p>
     <h4>${esc(tx('privacy.whereTitle'))}</h4><p>${esc(tx('privacy.whereBody'))}</p>
     <h4>${esc(tx('privacy.controlsTitle'))}</h4><p>${esc(tx('privacy.controlsBody'))}</p>
@@ -1736,6 +1944,8 @@ function showConsent(note) {
       ${card(ico('sparkle', 22), esc(tx('consent.whyTitle')), esc(tx('consent.whyBody')))}
       ${card(ico('shield', 22), esc(tx('consent.safeTitle')), esc(tx('consent.safeBody')))}
       ${card(ico('sliders', 22), esc(tx('consent.controlsTitle')), esc(tx('consent.controlsBody')))}
+      <p class="c-strong">${esc(tx('consent.keepBody'))}</p>
+      <p class="c-strong">${esc(tx('consent.thirdBody'))}</p>
     </div>
     <div class="glass c-agree">
       ${note ? `<div class="lg-note">${esc(note)}</div>` : ''}
@@ -1804,11 +2014,11 @@ async function acceptConsent() {
 // ---- sign-in ----
 function showLogin(why, msg) {
   track('login');
-  S.login = S.login || { keep: true };
+  S.login = S.login || { keep: false }; // opt-in: the password is never saved unless the student turns it on
   if (Q.get('lock')) S.login.lockUntil = Date.now() + (+Q.get('lock') || 900) * 1000;
   $('#nav').style.display = 'none'; closeSheet(); if (tg && tg.BackButton) tg.BackButton.hide();
   const note = msg || (why === 'session expired' ? tx('login.sessionEnded') : why === 'signed out' ? tx('login.signedOut') : why === 'login_blocked' ? tx('login.blocked', { school: schoolName() }) : '');
-  const keep = S.login.keep !== false;
+  const keep = !!S.login.keep;
   view.innerHTML = `<div class="login in"><div class="lg-orb a"></div><div class="lg-orb b"></div>
     <div class="lg-top"><span class="badge-un">${esc(tx('login.unofficialBadge'))}</span>${brandMark()}
       <h1>${esc(tx('login.title'))}<br><span class="grad">${esc(tx('login.withPortal', { school: schoolName() }))}</span> ${esc(tx('login.accountWord'))}</h1>
@@ -1817,6 +2027,7 @@ function showLogin(why, msg) {
       ${note ? `<div class="lg-note">${esc(note)}</div>` : ''}
       <div class="lg-f"><label for="lgId">${esc(tx('login.studentId'))}</label><div class="lg-in"><input id="lgId" name="username" inputmode="text" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="a20xxxxxxx" value="${esc(S.login.id || '')}" required></div></div>
       <div class="lg-f"><label for="lgPw">${esc(tx('login.password'))}</label><div class="lg-in"><input id="lgPw" name="password" type="password" autocomplete="current-password" placeholder="${esc(tx('login.placeholderPw'))}" required><button type="button" class="lg-eye" data-act="pweye" aria-label="${esc(tx('login.showPw'))}" aria-pressed="false">${EYE}</button></div></div>
+      <button type="button" class="lg-how" data-act="passwordhow">${esc(tx('login.passwordHow'))}</button>
       <button type="button" class="lg-switch" data-act="keeptoggle" role="switch" aria-checked="${keep}"><span class="sw ${keep ? 'on' : ''}"></span><span class="lks"><b>${esc(tx('login.stay'))}</b><small>${esc(keep ? tx('login.stayOn') : tx('login.stayOff'))}</small></span></button>
       <div class="lg-steps" id="lgSteps" aria-live="polite">${[tx('login.stepConnecting'), tx('login.stepSigning'), tx('login.stepLoading'), tx('login.stepDone')].map((s, i) => `<div class="lgs" data-step="${i}"><i></i><span>${s}</span></div>`).join('')}</div>
       <div class="lg-err" id="lgErr" role="alert" aria-live="assertive"></div>
@@ -1879,8 +2090,9 @@ function lockTick() {
   t(); lockTick.h = setInterval(t, 1000);
 }
 async function doLogin() {
-  const id = ($('#lgId').value || '').trim(), pwEl = $('#lgPw'), pw = pwEl.value, keep = S.login.keep !== false, er = $('#lgErr'), b = $('#lgGo');
+  const id = ($('#lgId').value || '').trim(), pwEl = $('#lgPw'), pw = pwEl.value, keep = !!S.login.keep, er = $('#lgErr'), b = $('#lgGo');
   S.login.id = id;
+  S.userSync = true; // first sign-in may show the full step overlay
   er.textContent = '';
   if (!id || !pw) { er.textContent = !id ? tx('login.enterId') : tx('login.enterPw'); hap('error'); $('#lgForm').classList.remove('shake'); void $('#lgForm').offsetWidth; $('#lgForm').classList.add('shake'); return; }
   b.disabled = true; b.innerHTML = '<span class="spin2"></span>' + esc(tx('login.signingIn'));
@@ -1900,7 +2112,7 @@ async function doLogin() {
     if (r.eclass && r.eclass.connected === false) showConnect();
   } catch (e) {
     clearTimeout(t1); clearTimeout(t2); setStep(-1); if (stepsEl) stepsEl.style.display = 'none';
-    hap('error');
+    hap('error'); S.userSync = false;
     const j = e.body || {};
     if (e.status === 428 || j.error === 'consent_required') { pwEl.value = ''; showConsent(tx('login.needConsent')); return; }
     if (j.error === 'university_not_ready') { pwEl.value = ''; showPicker(tx('login.notReady')); return; }
@@ -1910,6 +2122,20 @@ async function doLogin() {
       $('#lgForm').classList.remove('shake'); void $('#lgForm').offsetWidth; $('#lgForm').classList.add('shake'); return;
     }
     if (j.error === 'sid_limit') { pwEl.value = ''; b.disabled = false; b.textContent = tx('login.submit'); er.textContent = tx('login.sidLimit'); return; }
+    if (j.rateLimited) {
+      // Global portal cap: the server refused before any portal request. Not a wrong password, no strike.
+      pwEl.value = '';
+      const until = Date.now() + Math.max(1, j.retryAfter || 60) * 1000;
+      er.textContent = tx('login.manySigningIn');
+      b.disabled = true; b.textContent = tx('login.tryAgainIn', { time: formatLockClock(until - Date.now()) });
+      clearInterval(lockTick.h);
+      lockTick.h = setInterval(() => {
+        const ms = until - Date.now();
+        if (ms <= 0) { clearInterval(lockTick.h); b.disabled = false; b.textContent = tx('login.submit'); er.textContent = ''; return; }
+        b.textContent = tx('login.tryAgainIn', { time: formatLockClock(ms) });
+      }, 1000);
+      S.userSync = false; return;
+    }
     if (e.status === 429 || j.error === 'locked') { pwEl.value = ''; S.login.lockUntil = Date.parse(j.retryAt) || Date.now() + 15 * 6e4; lockTick(); return; }
     if (j.error === 'wrong') {
       pwEl.value = '';
@@ -1936,7 +2162,7 @@ async function doLogin() {
   }
 }
 const sessInfo = () => { const m = /^v1\.\d+\.(\d+)\./.exec(Sess.t || ''); return m ? tx('common.sessionEnds', { when: tdate(new Date(+m[1]), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) }) : tx('common.signedInDevice'); };
-async function signOut() { hap('medium'); try { await api('/api/logout', {}); } catch { } Sess.clear(); AppLock.clear(); clearClientCaches(); showLogin('signed out'); }
+async function signOut() { hap('medium'); try { await api('/api/logout', {}); } catch { } Sess.clear(); AppLock.clear(); S.feedPre = null; clearClientCaches(); showLogin('signed out'); }
 
 // ---- e-class one-time connect ----
 const expiryClock = ms => `${Math.floor(ms / 6e4)}:${String(Math.floor(ms % 6e4 / 1e3)).padStart(2, '0')}`;
@@ -2003,9 +2229,11 @@ async function connectStart(password) {
   const C = S.connect || (S.connect = { step: 'start' });
   C.busy = true; C.error = ''; C.msg = ''; if (C.step !== 'otp') C.step = 'start';
   connectRender();
+  S.userSync = true; // an explicit connect keeps the full overlay
   try { const r = await api('/api/eclass/connect', password ? { password } : {}); applyConnect(r); }
   catch (e) {
     C.busy = false;
+    if (e.body && e.body.rateLimited) { C.step = 'error'; C.error = e.body.message || tx('login.manySigningIn'); connectRender(); return; }
     if (e.status === 401) { showLogin(e.why || 'signed out'); return; }
     if (e.status === 403) { gate(e.why); return; }
     C.step = 'error'; C.error = e.message || tx('refresh.requestFailed'); connectRender();
@@ -2093,6 +2321,7 @@ function showRefreshPreset(kind) {
 }
 async function refreshData() {
   if (S.refresh && S.refresh.busy) return;
+  S.userSync = true; // explicit refresh keeps the full overlay
   S.refresh = { busy: true, steps: [{ t: tx('refresh.stepRequest'), st: 'busy', d: tx('refresh.stepRequestHint') }], result: null, error: null };
   paintRefresh(); render();
   const step = (t, st, d) => { const steps = S.refresh.steps.map(s => s.st === 'busy' && st !== 'busy' ? { ...s, st: 'ok' } : s); steps.push({ t, st, d }); S.refresh.steps = steps; paintRefresh(); };
@@ -2156,21 +2385,21 @@ async function refreshData() {
 
 // ---- password prompt ----
 function askPassword(kind) {
-  S.ppw = { kind, remember: false };
+  S.ppw = { kind, keep: false };
   openSheet(`<div class="sh-hero" style="--c:#7B3FE4"><div class="k">${esc(tx('account.passwordNeeded'))}</div><h3>${esc(kind === 'connect' ? tx('home.connectEclass') : tx('account.syncYourPortal'))}</h3><p>${esc(tx('account.passwordOnceHint'))}</p></div>
     <label class="fld" style="margin-top:16px"><span>${esc(tx('login.password'))}</span><div class="lg-in"><input id="ppw" type="password" autocomplete="current-password" placeholder="${esc(tx('login.placeholderPw'))}"><button type="button" class="lg-eye" data-act="ppweye" aria-label="${esc(tx('login.showPw'))}">${EYE}</button></div></label>
-    <button class="act" data-act="ppwtoggle" style="margin-top:14px;height:auto;padding:8px 12px;color:var(--tx)"><span class="sw ${S.ppw.remember ? 'on' : ''}" id="ppwSw"></span> ${esc(tx('account.rememberEncrypted'))}</button>
+    <button class="act" data-act="ppwtoggle" style="margin-top:14px;height:auto;padding:8px 12px;color:var(--tx)"><span class="sw ${S.ppw.keep ? 'on' : ''}" id="ppwSw"></span> ${esc(tx('account.staySignedIn'))}</button>
     <div class="lg-err" id="ppwErr" role="alert"></div>
     <button class="btn full" style="margin-top:14px" data-act="ppwgo">${esc(tx('common.continue'))}</button>`);
 }
 async function submitPassword() {
   const pw = ($('#ppw') || {}).value || ''; const err = $('#ppwErr');
   if (!pw) { if (err) err.textContent = tx('login.enterPw'); return; }
-  const { kind, remember } = S.ppw || {};
+  const { kind, keep } = S.ppw || {};
   const b = document.querySelector('[data-act="ppwgo"]'); if (b) { b.disabled = true; b.innerHTML = '<span class="spin2"></span>' + esc(tx('common.working')); }
   if (kind === 'connect') { closeSheet(); S.connect = S.connect || { step: 'start' }; connectStart(pw); return; }
   try {
-    const r = await api('/api/sync', { password: pw, remember: !!remember });
+    const r = await api('/api/sync', { password: pw, keep: keep === true });
     if (S.data) S.data.state.privateSync = r.privateSync || S.data.state.privateSync;
     closeSheet(); hap('ok');
     if (r.status === 'needs_password') { askPassword('sync'); return; }
@@ -2221,13 +2450,27 @@ function gate(why) {
 }
 
 // ---- boot ----
+function bootError() {
+  $('#nav').style.display = 'none'; S.loading = false;
+  view.innerHTML = `<div class="gate in">${brandMark()}${illo('waving_hand', 96)}<h2>${esc(tx('gate.serverDown'))}</h2><p>${esc(tx('gate.serverDownHint'))}</p><button class="btn btn-primary" data-act="bootretry">${esc(tx('common.retry'))}</button></div>`;
+}
 async function boot() {
   if (!initData && !DEMO) return gate();
   // Load the stored token BEFORE /api/me. A cache-busting reload used to call /api/me with an empty
   // x-session, get signedIn:false, then clear a still-valid Stay-signed-in token.
   if (!DEMO) { await Sess.load(); }
+  // Start the feed while /api/me is in flight; load() reuses it instead of asking for the same data twice.
+  if (!DEMO && Sess.t) S.feedPre = api('/api/feed', undefined, { quiet401: true }).catch(() => null);
   let me = null;
-  try { me = await api('/api/me'); } catch (e) { if (e.status === 403) return gate(e.why); }
+  try { me = await api('/api/me'); try { sessionStorage.setItem('ks_me', JSON.stringify(me)); } catch {} }
+  catch (e) {
+    if (e.status === 403) return gate(e.why);
+    if (e.status === 401) { /* handled below as an empty profile, like before */ }
+    else { // network / timeout / 5xx: never fall through to the university picker. Keep cached state, or ask to retry.
+      let cached = null; try { cached = JSON.parse(sessionStorage.getItem('ks_me') || 'null'); } catch {}
+      if (cached && (DEMO || Sess.t)) me = cached; else return bootError();
+    }
+  }
   S.me = me || {};
   applyLangFrom(S.me);
   claimStartRef();
@@ -2243,8 +2486,7 @@ async function boot() {
   if (Q.get('tab') === 'connect') { await load(true); return showConnect(); }
   await load(true);
   if (Q.get('connect') === 'eclass') showConnect();
-  else if (Q.get('open') === 'invite') maybeInvitePrompt(false);
-  else if (S.data && (S.data.state.privateSync || {}).lastSynced && S.sub !== 'invite' && Q.get('tab') !== 'invite') maybeInvitePrompt(false);
+  loadFacultyIdle(); // after the first screen is painted
 }
 
 // ---------- events ----------
@@ -2267,7 +2509,7 @@ document.addEventListener('click', async e => {
   const themePrefBtn = e.target.closest('[data-themepref]'); if (themePrefBtn) { e.preventDefault(); setThemePref(themePrefBtn.dataset.themepref); hap('sel'); render(); return; }
   const pick = e.target.closest('[data-pickuni]'); if (pick) { e.preventDefault(); if (pick.dataset.primary) pickPrimary(pick); else chooseUniversity(pick.dataset.pickuni); return; }
   const ntf = e.target.closest('[data-notifyuni]'); if (ntf) { e.preventDefault(); notifyUniversity(ntf.dataset.notifyuni); return; }
-  const t = e.target.closest('[data-asg],[data-asgc],[data-back],[data-sfdel],[data-mail],[data-cct],[data-tpl],[data-lang],[data-mailact],[data-cdel],[data-cedit],[data-v],[data-go],[data-act],[data-alert],[data-id],[data-open],[data-cls],[data-course],[data-sub],[data-day],[data-cal],[data-calm],[data-sort]'); if (!t) return;
+  const t = e.target.closest('[data-asg],[data-asgc],[data-back],[data-sfdel],[data-mail],[data-cct],[data-tpl],[data-lang],[data-mailact],[data-cdel],[data-cedit],[data-v],[data-go],[data-act],[data-alert],[data-id],[data-open],[data-cls],[data-course],[data-sub],[data-day],[data-cal],[data-calm],[data-sort],[data-matcourse],[data-matcourse2],[data-matopen],[data-matsend]'); if (!t) return;
   if (t.closest('#nav')) { go(t.dataset.v); return; }
   if (t.dataset.asg) { S.asgId = t.dataset.asg; S.asgOrig = false; closeSheet(); if (S.sub !== 'assignments') S.asgFrom = S.asgFrom || 'more'; go('more', 'assignment'); return; }
   if (t.dataset.asgc != null) { S.asgCourse = t.dataset.asgc || null; S.seg.asg = S.asgCourse ? 'all' : S.seg.asg; if (!S.sub || S.sub !== 'assignments') S.asgFrom = 'more'; closeSheet(); if (S.sub === 'assignments') { hap('sel'); render(); } else go('more', 'assignments'); return; }
@@ -2293,6 +2535,7 @@ document.addEventListener('click', async e => {
     try { const r = await api('/api/otp', { code: c }); if (r.continue) { toast(tx('toast.codeConnecting')); hap('ok'); await load(); runContinue(); return; } else if (r.again) { toast(tx('toast.codeNext')); hap('ok'); } else if (r.ok === false) { toast(r.wrong ? tx('toast.wrongCodeNext') : (r.error || tx('toast.codeRejected'))); hap('error'); } else { toast(tx('toast.eclassConnected')); hap('ok'); } } catch (er) { toast(er.message); hap('error'); }
     await load(); return; }
   if (t.dataset.act === 'aisend') { aiSend(); return; }
+  if (t.dataset.act === 'airetry') { aiSend(S.aiLastQ); return; }
   if (t.dataset.act === 'pweye') { const i = $('#lgPw'); const show = i.type === 'password'; i.type = show ? 'text' : 'password'; t.innerHTML = show ? EYE_OFF : EYE; t.setAttribute('aria-pressed', show); t.setAttribute('aria-label', show ? tx('login.hidePw') : tx('login.showPw')); hap('sel'); return; }
   if (t.dataset.act === 'themetoggle') { toggleTheme(); return; }
   if (t.dataset.act === 'signout') { signOut(); return; }
@@ -2328,6 +2571,10 @@ document.addEventListener('click', async e => {
   }
   if (t.dataset.cls) { classSheet(t.dataset.cls); return; }
   if (t.dataset.course) { courseSheet(t.dataset.course); return; }
+  if (t.dataset.matcourse) { hap('sel'); closeSheet(); matByName(t.dataset.matcourse); return; }
+  if (t.dataset.matcourse2) { hap('sel'); matOpenCourse(t.dataset.matcourse2); return; }
+  if (t.dataset.matopen) { const [mc, mid] = t.dataset.matopen.split('::'); matOpenFile(mc, mid); return; }
+  if (t.dataset.matsend) { const [sc, sid] = t.dataset.matsend.split('::'); matSend(sc, sid, t); return; }
   if (t.dataset.id) { const it = findItem(t.dataset.id); if (it) itemSheet(it); return; }
   if (t.dataset.open) { hap('medium'); tg && tg.openLink ? tg.openLink(t.dataset.open) : open(t.dataset.open, '_blank', 'noopener'); return; }
   if (t.dataset.alert) { const k = t.dataset.alert; const v = !(S.data.state.alerts[k] !== false); S.data.state.alerts[k] = v; render(); hap('light'); try { S.data.state = (await api('/api/state', { alerts: { [k]: v } })).state; } catch { toast(tx('contacts.saveFailed')); S.data.state.alerts[k] = !v; render(); } return; }
@@ -2337,7 +2584,9 @@ document.addEventListener('click', async e => {
   if (a === 'pickback') { pickerOther(false); return; }
   if (a === 'consentagree') { acceptConsent(); return; }
   if (a === 'consentnotice') { openSheet(privacyHtml()); return; }
-  if (a === 'keeptoggle') { S.login.keep = !(S.login.keep !== false); t.setAttribute('aria-checked', S.login.keep); const sw = t.querySelector('.sw'); if (sw) sw.classList.toggle('on', S.login.keep); const sm = t.querySelector('.lks small'); if (sm) sm.textContent = S.login.keep ? tx('login.stayOn') : tx('login.stayOff'); hap('sel'); return; }
+  if (a === 'passwordhow') { openSheet(`<div class="sh-hero" style="--c:#7B3FE4"><div class="k">${esc(tx('login.unofficialBadge'))}</div><h3>${esc(tx('password.title'))}</h3><p>${esc(tx('password.sub'))}</p></div>${passwordFactsHtml()}`); return; }
+  if (a === 'privacyopen') { openSheet(privacyHtml()); return; }
+  if (a === 'keeptoggle') { S.login.keep = !S.login.keep; t.setAttribute('aria-checked', S.login.keep); const sw = t.querySelector('.sw'); if (sw) sw.classList.toggle('on', S.login.keep); const sm = t.querySelector('.lks small'); if (sm) sm.textContent = S.login.keep ? tx('login.stayOn') : tx('login.stayOff'); hap('sel'); return; }
   if (a === 'inviteshare') { shareInvite(); return; }
   if (a === 'invitecopy') { copyInvite(false); return; }
   if (a === 'invitecopytext') { copyInvite(true); return; }
@@ -2347,11 +2596,15 @@ document.addEventListener('click', async e => {
   if (a === 'connectotp') { submitConnectOtp(); return; }
   if (a === 'connectskip') { connectSkip(); return; }
   if (a === 'connectdone') { connectDone(); return; }
+  if (a === 'matretry') { S.mat = S.mat || {}; S.mat.courses = null; loadMatCourses(true); return; }
+  if (a === 'matretryone') { loadMatCourse(S.mat && S.mat.sel, false); return; }
+  if (a === 'matrefresh') { hap('medium'); loadMatCourse(S.mat && S.mat.sel, true); return; }
+  if (a === 'matlist') { hap('sel'); if (S.mat) { S.mat.sel = null; S.mat.data = null; } render(); return; }
   if (a === 'retrycontacts') { if (S.cLoading) return; S.cLoading = 1; loadContacts().then(() => { S.cLoading = 0; render(); }); return; }
   if (a === 'retryaccount') { if (S.aLoading) return; S.aLoading = 1; loadAccount().then(() => { S.aLoading = 0; render(); }); return; }
   if (a === 'retryinvite') { S.inviteErr = null; loadInvite(true).then(() => { if (S.sub === 'invite') render(); }); return; }
   if (a === 'ppweye') { const i = $('#ppw'); if (!i) return; const show = i.type === 'password'; i.type = show ? 'text' : 'password'; t.innerHTML = show ? EYE_OFF : EYE; t.setAttribute('aria-label', show ? tx('login.hidePw') : tx('login.showPw')); return; }
-  if (a === 'ppwtoggle') { S.ppw.remember = !S.ppw.remember; const sw = $('#ppwSw'); if (sw) sw.classList.toggle('on', S.ppw.remember); hap('sel'); return; }
+  if (a === 'ppwtoggle') { S.ppw.keep = !S.ppw.keep; const sw = $('#ppwSw'); if (sw) sw.classList.toggle('on', S.ppw.keep); hap('sel'); return; }
   if (a === 'ppwgo') { submitPassword(); return; }
   if (a === 'forgetpw') { forgetPassword(); return; }
   if (a === 'eclassreconnect') { showConnect(); return; }
@@ -2360,12 +2613,13 @@ document.addEventListener('click', async e => {
   if (a === 'delaccount') { deleteAccount(); return; }
   if (a === 'unofficial') { openSheet(`<div class="sh-hero"><div class="k">${esc(tx('about.sheetTitle'))}</div><div style="display:flex;gap:10px;align-items:center;margin:8px 0">${brandMark()}${illo('graduation_cap', 64)}</div><h3>${esc(tx('about.sheetHead'))}</h3><p>${esc(unofficial())}</p></div><div class="pn" style="padding:8px 2px"><p>${esc(tx('about.sheetBody'))}</p></div>`); return; }
   if (a === 'refresh') { hap('medium'); load('force'); }
+  if (a === 'bootretry') { boot(); return; }
   if (a === 'refreshdata') { hap('medium'); closeSheet(); refreshData(); return; }
   if (a === 'closesheet') { closeSheet(); return; }
   if (a === 'navback') { if (S.sub === 'compose') go('more', 'contacts'); else if (S.sub === 'submit') go('more', 'assignment'); else if (S.sub === 'assignment') go('more', 'assignments'); else if (S.sub === 'assignments' && S.asgFrom === 'home') go('home'); else if (S.sub) go('more'); else go('home'); return; }
   if (a === 'syncsheet') syncSheet();
   if (a === 'pause') { const v = !S.data.state.paused; S.data.state.paused = v; render(); hap('medium'); try { S.data.state = (await api('/api/state', { paused: v })).state; toast(v ? tx('toast.alertsPaused') : tx('toast.alertsOn')); } catch { toast(tx('contacts.saveFailed')); } render(); }
-  if (a === 'sync') { hap('medium'); S.syncStart = null; S.syncPct = 0;
+  if (a === 'sync') { hap('medium'); S.syncStart = null; S.syncPct = 0; S.userSync = true;
     // e-class is mid-flow (stuck): resume the continue loop instead of /api/sync, which is throttled or skipped here
     if (S.data && S.data.state.privateSync && S.data.state.privateSync.status === 'eclass_loading') { contRun = false; const rc = await runContinue(); if (!rc || !rc.noFlow) { closeSheet(); render(); return; } }
     try { const r = await api('/api/sync', {}); if (r.status === 'needs_password') { closeSheet(); askPassword('sync'); return; } S.data.state.privateSync = r.privateSync; const hm = t => t ? new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }) : ''; if (r.throttled) { hap('warning'); toast(tx('toast.tooSoonSync', { when: hm(r.nextAllowedAt || r.privateSync.nextAllowedAt) }) + (r.eclassConnected === false ? tx('toast.tooSoonConnect') : '')); } else if (r.skipped) { toast(tx('toast.syncRunning')); } else if (r.ok === false) { hap('error'); toast(r.privateSync.message || tx('sync.failed')); } else { hap('ok'); toast(r.status === 'otp_needed' ? tx('toast.enterAuth') : r.continue ? tx('toast.portalThenEclass') : tx('toast.syncComplete')); if (r.continue) runContinue(); } } catch { hap('error'); toast(tx('toast.syncRequestFailed')); } closeSheet(); render(); }

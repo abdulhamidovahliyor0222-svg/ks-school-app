@@ -5,6 +5,8 @@ import { makeD1, makeKV } from './d1mock.mjs';
 import { parseTimetable, parseGrades, parseAttendance, parseSportalBoard, parsePortalProfile, Jar, decodeBody, iframeLogin, portalReason } from './ks.js';
 import { friendlyPersonName, formatRoom, displayName, parseRefCode, inviteLadder, inviteLinks, inviteShareText } from './names.js';
 import { qrSvg } from './qr.js';
+import './public/logic.js';
+const KSL = globalThis.KSL;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
 
 // ---- parsers ----
@@ -35,6 +37,13 @@ ok(parseSportalBoard(`<a href='?mCode=MN026-031&mode=view&mgr_seq=1&board_seq=99
   ok(friendlyPersonName('', '', 'Sardor') === 'Sardor', 'Telegram fallback');
   ok(displayName({ first_name: 'Sardor', name: 'Minjun' }) === 'Minjun', 'displayName prefers portal name');
   ok(displayName({ first_name: 'Sardor' }) === 'Student', 'displayName never uses Telegram first name');
+  ok(displayName({ name: '박민준', name_en: 'PARK MINJUN' }, '', 'en') === 'Minjun', 'en UI shows the friendly Latin name');
+  ok(displayName({ name: '박민준', name_en: 'PARK MINJUN' }, '', 'uz') === 'Minjun' && displayName({ name: '박민준', name_en: 'PARK MINJUN' }, '', 'ru') === 'Minjun', 'uz and ru also show the Latin name');
+  ok(displayName({ name: '박민준' }, '', 'en') === '박민준', 'no Latin name on file keeps the Korean name');
+  ok(displayName({ name: '박민준', name_en: 'PARK MINJUN' }) === '박민준', 'without a language the previous behaviour is unchanged');
+  ok(KSL.displayName({ name: '박민준', name_en: 'PARK MINJUN' }, '', 'en') === 'Minjun', 'the app greeting uses the Latin name in English');
+  ok(KSL.displayName({ name: '박민준' }, '', 'en') === '박민준' && KSL.displayName({ name: '박민준', name_en: 'PARK MINJUN' }) === '박민준', 'the app greeting keeps the Korean name when there is no Latin one');
+  ok(KSL.displayName({ first_name: 'Sardor', name: 'Minjun' }, '', 'uz') === 'Minjun', 'a Latin portal name is unchanged by the language');
   ok(formatRoom('Bldg.30 #702') === 'Bldg 30 · Room 702', 'format Bldg.30 #702');
   ok(formatRoom('Bldg.30 #402') === 'Bldg 30 · Room 702'.replace('702','402'), 'format Bldg.30 #402');
   ok(formatRoom('9-301') === 'Bldg 9 · Room 301', 'format 9-301');

@@ -41,6 +41,29 @@ export class UserStore {
     if (type === 'json') { try { return JSON.parse(raw); } catch { return null; } }
     return raw;
   }
+  // Reads several keys in ONE query and puts them in this.cache exactly as get() would (expiry check, unseal, null for
+  // missing). Best-effort: on any error the cache is left untouched, so later get() calls still work normally.
+  async prefetch(keys) {
+    if (!this.db) return;
+    const want = [...new Set((keys || []).filter(k => typeof k === 'string' && !this.cache.has(k)))];
+    if (!want.length) return;
+    try {
+      this.q++;
+      const ph = want.map((_, i) => '?' + (i + 2)).join(', ');
+      const r = await this.db.prepare('SELECT k, v, exp FROM user_kv WHERE uid = ?1 AND k IN (' + ph + ')').bind(this.uid, ...want).all();
+      const found = new Map(); for (const x of (r && r.results) || []) found.set(x.k, x);
+      const out = new Map();
+      for (const k of want) {
+        const row = found.get(k);
+        const live = row && rowIsLive(k, row.exp);
+        let raw = live ? row.v : null;
+        if (row && !live) { try { this.q++; await this.db.prepare('DELETE FROM user_kv WHERE uid = ?1 AND k = ?2').bind(this.uid, k).run(); } catch {} }
+        if (raw != null && SEALED.has(k)) raw = await this.unseal(k, raw);
+        out.set(k, raw == null ? null : raw);
+      }
+      for (const [k, v] of out) this.cache.set(k, v);
+    } catch { /* leave the cache as it was */ }
+  }
   // Opens one sealed row. A decrypt failure is logged (non-secret: key name, row name, masked uid) and the row is
   // reported through this.broken so the API can ask for the password again instead of pretending nothing is saved.
   async unseal(k, raw) {
@@ -64,9 +87,35 @@ export class UserStore {
     else await this.kv.put(this.pk(k), out, ttl ? { expirationTtl: ttl } : undefined);
   }
   async put(k, v, opts = {}) {
-    const s = typeof v === 'string' ? v : JSON.stringify(v); this.cache.set(k, s); this.broken.delete(k);
+    const s = typeof v === 'string' ? v : JSON.stringify(v); this.broken.delete(k);
     const ttl = opts.expirationTtl ? Math.max(60, +opts.expirationTtl) : 0;
+    // A value the store already read in this request is not rewritten: /api/me, /api/feed and prefs
+    // handlers used to re-save identical rows on every app open. Rows with a TTL still write (the TTL is data).
+    if (!ttl && this.cache.has(k) && this.cache.get(k) === s) return;
+    // Cache only AFTER the write: if D1 throws, the row is not saved, and a later identical put in the same
+    // request must not be skipped as "already cached" (that used to silently lose the write).
     await this.write(k, s, ttl);
+    this.cache.set(k, s);
+  }
+  // Counted daily budget (AI uses): increment and cap in ONE statement, so two requests in flight cannot both
+  // pass the cap. Returns { ok, n } with the value the counter holds afterwards (never above the cap).
+  async incr(k, cap, ttlSec) {
+    if (this.db) {
+      this.q++;
+      const r = await this.db.prepare("INSERT INTO user_kv (uid, k, v, exp) VALUES (?1, ?2, '1', ?3) ON CONFLICT(uid, k) DO UPDATE SET v = CAST(user_kv.v AS INTEGER) + 1, exp = ?3 WHERE CAST(user_kv.v AS INTEGER) < ?4").bind(this.uid, k, ttlSec ? Date.now() + ttlSec * 1000 : null, cap).run();
+      const ok = !!(r && r.meta && r.meta.changes);
+      this.q++;
+      const row = await this.db.prepare('SELECT v FROM user_kv WHERE uid = ?1 AND k = ?2').bind(this.uid, k).first();
+      const n = row ? Math.min(cap, Number(row.v) || 0) : 0;
+      this.cache.set(k, row ? String(n) : null);
+      return { ok: ok && n > 0, n };
+    }
+    const cur = Number(this.cache.has(k) ? this.cache.get(k) : await this.kv.get(this.pk(k))) || 0;
+    if (cur >= cap) { this.cache.set(k, String(cur)); return { ok: false, n: cur }; }
+    const n = cur + 1;
+    await this.kv.put(this.pk(k), String(n), ttlSec ? { expirationTtl: ttlSec } : undefined);
+    this.cache.set(k, String(n));
+    return { ok: true, n };
   }
   async delete(k) {
     this.cache.set(k, null); this.broken.delete(k);
@@ -167,7 +216,32 @@ export async function dropOutbox(env, ids) {
   if (!env.DB || !ids.length) return;
   await env.DB.prepare('DELETE FROM outbox WHERE id IN (' + ids.map(() => '?').join(',') + ')').bind(...ids).run();
 }
-export async function purgeExpired(env) { if (env.DB) await env.DB.prepare('DELETE FROM user_kv WHERE exp IS NOT NULL AND exp < ?1').bind(Date.now()).run(); }
+export async function purgeExpired(env) {
+  if (!env.DB) return;
+  const now = Date.now();
+  await env.DB.prepare('DELETE FROM user_kv WHERE exp IS NOT NULL AND exp < ?1').bind(now).run();
+  // Old portal-rate minutes carry no information once the window has passed.
+  await env.DB.prepare('DELETE FROM portal_rate WHERE minute < ?1').bind(Math.floor(now / 60000) - 10).run();
+}
+
+// ---- app-wide cap on outgoing portal sign-in attempts (no single student can hammer the portal) ----
+export const PORTAL_RATE_MAX = 20;
+let slotWarned = false;
+// FAIL OPEN: the cap is a courtesy limit, never a lock on students' accounts. If the portal_rate table is missing
+// (migration 0006 not applied yet) or D1 is unhealthy, log once and let the sign-in attempt through.
+export async function takePortalSlot(env, now = Date.now()) {
+  if (!env.DB) return { ok: true }; // KV fallback has no shared minute counter; D1 is production
+  const minute = Math.floor(now / 60000);
+  try {
+    // The WHERE on DO UPDATE leaves n at the cap and reports changes = 0, so the caller knows it was refused.
+    const r = await env.DB.prepare('INSERT INTO portal_rate (minute, n) VALUES (?1, 1) ON CONFLICT(minute) DO UPDATE SET n = n + 1 WHERE portal_rate.n < ?2').bind(minute, PORTAL_RATE_MAX).run();
+    const ok = !!(r && r.meta && r.meta.changes);
+    return ok ? { ok: true } : { ok: false, retryAfter: Math.max(1, 60 - Math.floor((now % 60000) / 1000)) };
+  } catch (e) {
+    if (!slotWarned) { slotWarned = true; console.warn('[portal] rate table unavailable; allowing sign-in attempts:', String(e && e.message || e).slice(0, 120)); }
+    return { ok: true, degraded: true };
+  }
+}
 // Removes this user's translated private strings from the shared translation cache (called before a wipe).
 export async function purgeTrHashes(env, hashes) {
   const list = [...new Set(hashes)].filter(h => /^[0-9a-f]{40}$/.test(h));

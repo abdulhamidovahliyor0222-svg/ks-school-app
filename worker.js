@@ -1,18 +1,20 @@
 import { translateItems, trHashes } from './tr.js';
+import { captureError, captureMessage, setSentryDsn, flushSentry } from './sentry.js';
 // ks-school-app (multi-user): Telegram Mini App + API for Kyungsung University students. Unofficial; not affiliated with the university.
 // Every student signs in with their OWN portal account. All private data is keyed by the Telegram user id verified from initData.
-import { portalLogout, portalLogin, scrapePortalJar, eclassStart, eclassSubmitOtp, canvasCourses, canvasAssignments, canvasInstructors, canvasAnnouncements, lmsHop, canvasAlive, Jar, LoginFailed, req as ksReq, portalReason, portalReasonCode } from './ks.js';
-import { UserStore, validUid, touchUser, getUser, uidForSid, bindSid, unbindSid, listUsers, listFlowUsers, listInactiveUsers, getGuard, setGuard, enqueueAll, takeOutbox, dropOutbox, purgeExpired, purgeTrHashes } from './store.js';
+import { portalLogout, portalLogin, scrapePortalJar, eclassStart, eclassSubmitOtp, canvasCourses, canvasAssignments, canvasInstructors, canvasSyllabusEmails, canvasAnnouncements, canvasFiles, canvasCourse, weeklyModules, lmsHop, canvasAlive, Jar, LoginFailed, req as ksReq, portalReason, portalReasonCode } from './ks.js';
+import './public/faculty.js'; // name folding / Hangul romanization only (the public directory data is loaded by the client)
+import { UserStore, validUid, touchUser, getUser, uidForSid, bindSid, unbindSid, listUsers, listFlowUsers, listInactiveUsers, getGuard, setGuard, enqueueAll, takeOutbox, dropOutbox, purgeExpired, purgeTrHashes, takePortalSlot } from './store.js';
 import { ensureInvite, inviteSummary, claimReferral, markReferredSignedIn, handleBotStart, welcomeHtml, startWelcomeCaption, movedToNewBotHtml, startPayload, savePortalProfile, readDisplayProfile } from './referrals.js';
 import { BOT_USERNAME as FALLBACK_BOT_USERNAME, BOT_USERNAME_OLD, inviteLinks, inviteShareText, parseRefCode, prettyInviteLink } from './names.js';
 import { t, i18n, telegramLang, detectLang, LANGS } from './i18n.js';
-import { recordCounts, readCounts } from './metrics.js';
-import { userUniversity, userLang, setUserLang, setUserUniversity, addWaitlist, userWaitlist, wipeWaitlist, waitlistCounts, isUniversityReady, catalog } from './waitlist.js';
+import { recordCounts, readCounts, metricAllowed } from './metrics.js';
+import { userUniversity, userLang, setUserLang, setUserUniversity, addWaitlist, userWaitlist, wipeWaitlist, waitlistCounts, isUniversityReady, catalog, langFromRow, universityFromRow } from './waitlist.js';
 import { ensureStickerSet, sendFlowSticker, STICKER_SET_URL } from './stickers.js';
 
 const TABS = ['news', 'scholar', 'jobs', 'eclass', 'portal'];
 const PUBLIC_TABS = ['news', 'scholar', 'jobs'], PRIVATE_TABS = ['eclass', 'portal'];
-export const CONSENT_VERSION = '2026-11-09';
+export const CONSENT_VERSION = '2026-11-17';
 const DEFAULT_STATE = { paused: false, alerts: { news: true, scholar: true, jobs: true, eclass: true, portal: true }, mode: 'on-demand', tz: 'Asia/Seoul', privateSync: { status: 'idle', lastSynced: null, requestedAt: null, message: '', lastRunAt: null, portal: null, eclass: null, nextAllowedAt: null } };
 const CAP = 300;
 const TAB_META = { news: ['📢', 'News'], scholar: ['🎓', 'Scholarships'], jobs: ['💼', 'Jobs'], eclass: ['📚', 'E-class'], portal: ['🏫', 'Portal'] };
@@ -194,6 +196,10 @@ const putState = (us, s) => us.put('state', JSON.stringify(s));
 // update would silently drop the OTP expiry or the last-synced time.
 const stateQueues = new Map();
 async function setSync(us, patch) {
+  // Handled sync failures never throw, so report them here. Wrong-password stops are expected user errors: skip them.
+  if (patch && patch.status === 'error' && patch.message && !/password|locked|rejected/i.test(String(patch.message))) {
+    try { captureMessage('sync error: ' + String(patch.message), 'warning', { where: 'sync' }); } catch {}
+  }
   const k = String(us.uid || '');
   const prev = stateQueues.get(k) || Promise.resolve();
   const run = prev.catch(() => { }).then(async () => {
@@ -210,6 +216,198 @@ const putBoard = (env, b) => env.KV.put(BOARD_KEY, JSON.stringify(b));
 const storeFor = (env, us, tab) => PRIVATE_TABS.includes(tab) ? us : env.KV;
 async function getItems(store, tab) { return (await store.get('items:' + tab, 'json')) || []; }
 
+// ---------- professor emails (per-student sync + shared staff-only directory) ----------
+const TWO_CHAR_SURNAMES = new Set(['남궁', '황보', '제갈', '선우', '독고', '사공', '서문']);
+const SURNAME_VARIANTS = {
+  park: 'park', bak: 'park', pak: 'park', pack: 'park',
+  lee: 'lee', yi: 'lee', rhee: 'lee', li: 'lee', ree: 'lee',
+  choi: 'choi', choe: 'choi', chwe: 'choi', choy: 'choi',
+  kim: 'kim', gim: 'kim', kimm: 'kim',
+  jung: 'jung', jeong: 'jung', chung: 'jung', joung: 'jung', cheong: 'jung',
+  kang: 'kang', gang: 'kang',
+  cho: 'cho', jo: 'cho', joh: 'cho', choh: 'cho',
+  yoon: 'yoon', yun: 'yoon', youn: 'yoon',
+  jang: 'jang', chang: 'jang',
+  lim: 'lim', im: 'lim', rim: 'lim',
+  shin: 'shin', sin: 'shin',
+  kwon: 'kwon', gwon: 'kwon',
+  hwang: 'hwang', whang: 'hwang',
+  ahn: 'ahn', an: 'ahn',
+  oh: 'oh', o: 'oh',
+  seo: 'seo', suh: 'seo',
+  han: 'han', song: 'song', hong: 'hong',
+  yu: 'yu', yoo: 'yu', you: 'yu',
+  moon: 'moon', mun: 'moon',
+  son: 'son', sohn: 'son',
+  bae: 'bae', nam: 'nam', ha: 'ha',
+  kwak: 'kwak', gwak: 'kwak',
+  jeon: 'jeon', chun: 'jeon', joen: 'jeon',
+  noh: 'noh', no: 'noh', heo: 'heo', huh: 'heo',
+  ko: 'ko', go: 'ko',
+};
+const CANON_SURNAMES = new Set(Object.values(SURNAME_VARIANTS));
+const canonSurname = tok => SURNAME_VARIANTS[String(tok || '').toLowerCase().replace(/[^a-z]/g, '')] || String(tok || '').toLowerCase().replace(/[^a-z]/g, '');
+function profNameParts(name) {
+  const F = globalThis.KSFaculty || {};
+  const raw = String(name || '').trim();
+  const stripped = F.stripTitle ? F.stripTitle(raw) : raw;
+  const ko = (stripped.match(/[\uac00-\ud7a3]+/g) || []).join('');
+  if (ko) {
+    const chars = [...ko];
+    const two = chars.length >= 3 && TWO_CHAR_SURNAMES.has(chars.slice(0, 2).join(''));
+    const cut = two ? 2 : 1;
+    const roman = s => (F.romanizeKo ? F.romanizeKo(s) : s).toLowerCase().replace(/[^a-z]/g, '');
+    const surname = canonSurname(roman(chars.slice(0, cut).join('')));
+    const given = roman(chars.slice(cut).join(''));
+    return { surname, given, tokens: [surname, given].filter(Boolean) };
+  }
+  const toks = stripped.toLowerCase().split(/[^a-z]+/).filter(Boolean).map(canonSurname);
+  if (!toks.length) return { surname: '', given: '', tokens: [] };
+  const known = toks.find(t => CANON_SURNAMES.has(t));
+  const surname = known || (toks.length >= 2 ? toks[toks.length - 1] : '');
+  const gi = surname ? toks.indexOf(surname) : -1;
+  const given = (gi >= 0 ? toks.filter((_, i) => i !== gi) : toks).join('');
+  return { surname, given, tokens: [surname, given].filter(Boolean) };
+}
+function profNameKey(name) {
+  const p = profNameParts(name);
+  if (!p.tokens.length) return '';
+  return 'en:' + [...new Set(p.tokens)].sort().join('|');
+}
+function sameProfName(a, b) {
+  const F = globalThis.KSFaculty;
+  if (F && F.sameProfessorName) { try { if (F.sameProfessorName(a, b)) return true; } catch { } }
+  const ka = profNameKey(a), kb = profNameKey(b);
+  return !!ka && ka === kb;
+}
+const isStaffDomain = email => /@(?:[a-z0-9-]+\.)*(?:ks|kyungsung)\.ac\.kr$/i.test(String(email || ''));
+// Hand-saved Contacts addresses never reach the shared table; only the university domain or a syllabus-published address do.
+const staffEmailAllowed = (email, source) => source === 'syllabus' || isStaffDomain(email);
+function emailNameMatch(name, email, context) {
+  const { surname, given } = profNameParts(name);
+  if (!surname && !given) return false;
+  const local = String(email || '').split('@')[0].toLowerCase();
+  const compact = local.replace(/[^a-z0-9]/g, '');
+  const ctx = String(context || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const ls = !!surname && compact.includes(surname), lg = !!given && compact.includes(given);
+  const cs = !!surname && ctx.includes(surname), cg = !!given && ctx.includes(given);
+  if (surname && given) {
+    // At least one name token must be in the address itself; otherwise a neighbouring professor's name in the
+    // 80-char context window could claim a colleague's address.
+    if (ls && (lg || (cs && cg))) return true;
+    if (lg && cs && cg) return true;
+    const gi = given[0];
+    return !!gi && ls && (compact.startsWith(surname + gi) || compact.startsWith(gi + surname));
+  }
+  return ls || lg;
+}
+function pickBestEmail(hits, name) {
+  return hits.slice().sort((a, b) =>
+    (isStaffDomain(b.email) ? 1 : 0) - (isStaffDomain(a.email) ? 1 : 0) ||
+    (emailNameMatch(name, b.email, b.context) ? 1 : 0) - (emailNameMatch(name, a.email, a.context) ? 1 : 0)
+  )[0];
+}
+// One instructor with one syllabus address is unambiguous. Otherwise the name must back the address (local part or nearby text).
+function attachSyllabusEmails(instructors, emails) {
+  const list = Array.isArray(emails) ? emails : [];
+  if (!instructors.length) return;
+  if (instructors.length === 1 && list.length === 1) {
+    const it = instructors[0];
+    if (!it.email) { it.email = list[0].email; it.emailSource = 'syllabus'; }
+    else it.emailSource = 'eclass-profile';
+    return;
+  }
+  for (const it of instructors) {
+    if (it.email) { it.emailSource = 'eclass-profile'; continue; }
+    const name = it.professor || it.title || '';
+    const hits = list.filter(e => emailNameMatch(name, e.email, e.context));
+    if (!hits.length) continue;
+    const best = pickBestEmail(hits, name);
+    it.email = best.email; it.emailSource = 'syllabus';
+  }
+}
+async function saveProfEmail(env, universityId, name, email, source) {
+  if (!env || !env.DB || !universityId || !email) return;
+  const key = profNameKey(name); if (!key) return;
+  const now = Date.now();
+  try {
+    await env.DB.prepare('INSERT INTO prof_emails (university_id, name_key, email, source, first_seen, last_seen, seen_count) VALUES (?1, ?2, ?3, ?4, ?5, ?5, 1) ON CONFLICT(university_id, name_key, email) DO UPDATE SET last_seen = ?5, seen_count = prof_emails.seen_count + 1, source = excluded.source')
+      .bind(String(universityId), key, String(email).toLowerCase(), String(source || ''), now).run();
+  } catch (e) { if (!/no such table|no such column/i.test(String(e && e.message))) throw e; } // migration not applied yet: no directory, no crash
+}
+// One D1 round trip returns the student's university/language plus every matching directory address.
+async function lookupProfEmails(env, uid, names) {
+  const out = { emails: new Map(), universityId: '', lang: '' };
+  if (!env || !env.DB || !uid) return out;
+  const keys = [...new Set((names || []).map(profNameKey).filter(Boolean))].slice(0, 60);
+  if (!keys.length) return out;
+  try {
+    const ph = keys.map((_, i) => '?' + (i + 2)).join(',');
+    const r = await env.DB.prepare(`SELECT 'u' AS kind, university_id AS uni, lang AS lang, '' AS name_key, '' AS email, 0 AS last_seen, 0 AS seen_count FROM users WHERE uid = ?1
+      UNION ALL
+      SELECT 'p', university_id, '', name_key, email, last_seen, seen_count FROM prof_emails
+      WHERE university_id = (SELECT university_id FROM users WHERE uid = ?1) AND name_key IN (${ph})`).bind(String(uid), ...keys).all();
+    const best = new Map();
+    for (const row of (r && r.results) || []) {
+      if (row.kind === 'u') { out.universityId = row.uni || ''; out.lang = row.lang || ''; continue; }
+      const score = (Number(row.seen_count) || 0) * 1e13 + (Number(row.last_seen) || 0);
+      const prev = best.get(row.name_key);
+      if (!prev || score > prev.score) best.set(row.name_key, { score, email: row.email });
+    }
+    for (const [k, v] of best) if (v.email) out.emails.set(k, v.email);
+  } catch (e) { if (!/no such table|no such column/i.test(String(e && e.message))) throw e; }
+  return out;
+}
+function professorNameOf(it) {
+  if (!it) return '';
+  if (it.type === 'instructor') return it.professor || it.title || '';
+  if (it.type === 'timetable') return it.professor || '';
+  return '';
+}
+// Fills missing professor addresses from the shared directory (one batched query for the whole feed).
+async function annotateDirectoryEmails(env, uid, items) {
+  const out = { lang: '' };
+  if (!items || !items.length) return out;
+  const names = items.filter(i => !i.email && professorNameOf(i)).map(professorNameOf);
+  if (!names.length) return out;
+  const dir = await lookupProfEmails(env, uid, names);
+  out.lang = dir.lang;
+  if (!dir.emails.size) return out;
+  for (const it of items) {
+    if (it.email) continue;
+    const name = professorNameOf(it); if (!name) continue;
+    const email = dir.emails.get(profNameKey(name));
+    if (email) { it.email = email; it.emailSource = 'directory'; }
+  }
+  return out;
+}
+async function attachAnnouncementEmails(env, us, uid, announcements) {
+  const byCourse = new Map();
+  for (const a of announcements || []) {
+    const list = Array.isArray(a.emails) ? a.emails : [];
+    if (!list.length) continue;
+    const k = a.course || '';
+    if (!byCourse.has(k)) byCourse.set(k, []);
+    byCourse.get(k).push(...list);
+  }
+  if (!byCourse.size) return;
+  const row = await getUser(env, uid); const uni = row && row.university_id ? String(row.university_id) : '';
+  const cur = await getItems(us, 'eclass');
+  let changed = false;
+  for (const it of cur) {
+    if (it.type !== 'instructor') continue;
+    const cands = [...(byCourse.get(it.course) || []), ...(byCourse.get('') || [])];
+    if (!cands.length) continue;
+    const name = it.professor || it.title || '';
+    const hits = cands.filter(e => emailNameMatch(name, e.email, e.context));
+    if (!hits.length) continue;
+    const best = pickBestEmail(hits, name);
+    if (!it.email) { it.email = best.email; it.emailSource = 'announcement'; changed = true; }
+    if (uni && staffEmailAllowed(it.email, it.emailSource || 'announcement')) await saveProfEmail(env, uni, name, it.email, it.emailSource || 'announcement');
+  }
+  if (changed) await us.put('items:eclass', JSON.stringify(cur));
+}
+
 const clean = (v, n = 300) => (v == null ? '' : String(v)).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
 const cleanUrl = u => { try { const x = new URL(String(u)); return x.protocol === 'https:' || x.protocol === 'http:' ? x.href : ''; } catch { return ''; } };
 export function normalize(raw, privateSrc) {
@@ -220,7 +418,7 @@ export function normalize(raw, privateSrc) {
   const type = privateSrc ? (PRIVATE_TYPES.includes(raw.type) ? raw.type : 'notice') : 'notice';
   const title = clean(raw.title); if (!title) return null;
   const it = { tab, type, title, label: clean(raw.label, 60), course: clean(raw.course, 120), date: clean(raw.date, 40), due: clean(raw.due, 40), url: cleanUrl(raw.url), ts: Date.now() };
-  if (privateSrc) for (const k of ['score', 'status', 'day', 'start', 'end', 'room', 'desc', 'professor', 'credits', 'email', 'category']) if (raw[k] != null && raw[k] !== '') it[k] = clean(raw[k], k === 'desc' ? 1000 : 80);
+  if (privateSrc) for (const k of ['score', 'status', 'day', 'start', 'end', 'room', 'desc', 'professor', 'credits', 'email', 'emailSource', 'category']) if (raw[k] != null && raw[k] !== '') it[k] = clean(raw[k], k === 'desc' ? 1000 : 80);
   if (!it.desc) { const body = clean(raw.desc || raw.body || raw.content || '', privateSrc ? 1000 : 4000); if (body) it.desc = body; }
   it.id = clean(raw.id, 120) || [tab, type, it.course, it.title, it.date, it.due].join('|').slice(0, 300);
   return it;
@@ -397,9 +595,9 @@ async function prepareInviteShare(env, origin, code, username, uid) {
   return (r && r.ok && r.result && r.result.id) ? String(r.result.id) : '';
 }
 
-async function invitePayload(env, uid, origin) {
+async function invitePayload(env, uid, origin, { lang: knownLang = '' } = {}) {
   const username = await resolveBotUsername(env);
-  const lang = (await userLang(env, uid)) || 'en';
+  const lang = knownLang || (await userLang(env, uid)) || 'en';
   const inv = await inviteSummary(env, uid, { username, lang });
   let preparedId = '';
   try { preparedId = await prepareInviteShare(env, origin, inv.code, username, uid); } catch {}
@@ -434,7 +632,7 @@ async function inviteOgPage(env, origin, raw) {
 <meta name="twitter:description" content="${escOg(desc)}">
 <meta name="twitter:image" content="${escOg(img)}">
 <meta http-equiv="refresh" content="0;url=${escOg(start)}">
-<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/tokens.css?v=ee4aae642e">
 </head><body style="font-family:system-ui,sans-serif;padding:48px 24px;text-align:center;background:#0B0820;color:#fff">
 <p>Opening <b>Korean Universities</b> in Telegram…</p>
 <p><a href="${escOg(start)}" style="color:#9ad">${escOg(prettyInviteLink(start))}</a></p>
@@ -563,6 +761,13 @@ const BACKOFF_MS = [15 * 60e3, 60 * 60e3];
 const HARD_STOP_FAILS = 3;
 const SID_PER_DAY = 2;
 const HARD_MSG = 'Three wrong passwords were tried for this student ID, so the app stopped trying. Sign in on the Kyungsung portal directly — a successful sign-in there clears the stop — or ask the app owner to reset it.';
+// Per-user AI budget, keyed by the KST day (UTC+9). The reset time is the next midnight in Seoul.
+const AI_DAY_LIMIT = 30;
+function aiDay(now = Date.now()) {
+  const date = new Date(now + 9 * 3600e3).toISOString().slice(0, 10);
+  return { key: 'ai:d:' + date, date, resetAt: new Date(Date.parse(date + 'T00:00:00Z') + 864e5 - 9 * 3600e3).toISOString() };
+}
+const portalBusyMsg = lang => t('login.manySigningIn', {}, lang || 'en');
 async function guardState(env, us, sid) {
   const ug = (await us.get('login:guard', 'json')) || {};
   const mine = ug.sid === sid ? ug : { fails: 0, until: 0 }; // a strike only counts for the ID it was earned on
@@ -584,6 +789,10 @@ export async function guardedLogin(env, us, uid, id, pw, { saved = false, jar: u
   if (g.hard || g.until > now) return { blocked: true, guard: g };
   const fp = await pwFingerprint(env, uid, pw);
   if (saved && (await us.get('portal:lock')) === fp) return { blocked: true, savedRejected: true, guard: g };
+  // App-wide cap, counted in D1 BEFORE any portal request and after the per-ID guard checks: reaching it is
+  // not a strike and leaves the existing three-strike stop exactly as it is.
+  const rate = await takePortalSlot(env);
+  if (!rate.ok) return { busy: true, retryAfter: rate.retryAfter };
   const jar = useJar || new Jar([], 45); const trail = [];
   try {
     const { menu } = await portalLogin(jar, id, pw, m => trail.push(m));
@@ -685,6 +894,7 @@ export async function handleLogin(req, env, uid, origin) {
       return json({ ok: false, error: 'portal_unavailable', reason, message: t(key, {}, lang) }, 502);
     }
     if (L.blocked) return json(blockedResp(L.guard), 429);
+    if (L.busy) return json({ ok: false, error: 'busy', rateLimited: true, retryAfter: L.retryAfter, message: portalBusyMsg(await userLang(env, uid)) }, 429);
     if (L.rejected) return json({ ...blockedResp(L.guard), error: 'wrong', message: L.guard.hard ? HARD_MSG : REJECT_MSG, attemptsLeft: L.guard.hard ? 0 : Math.max(0, 5 - L.guard.fails) }, 401);
     // signed in: bind this student ID to this Telegram user only
     // A student ID points at one Telegram account at a time. Move the binding only: the previous account's data is
@@ -708,7 +918,7 @@ export async function handleLogin(req, env, uid, origin) {
     const s = await issueSession(env, us, uid, keep, now);
     const me = await readDisplayProfile(us, '');
     try { await sendFlowSticker(env, uid, 'login', origin, tg); } catch {}
-    return json({ ok: true, token: s.token, exp: new Date(s.exp).toISOString(), keep, savedPassword: keep, eclass: { connected: eclassOn }, portal: { items: portal.items.length }, me, invitePrompt: true });
+    return json({ ok: true, token: s.token, exp: new Date(s.exp).toISOString(), keep, savedPassword: keep, eclass: { connected: eclassOn }, portal: { items: portal.items.length }, me, invitePrompt: !(await us.get('invite:prompted')) });
   } finally { await us.delete('login:busy'); }
 }
 
@@ -728,8 +938,223 @@ function allowTarget(allow, raw) {
   return ok ? { url: t } : { error: 'url not allowed' };
 }
 
+// ---------- course materials (per student, read-only) ----------
+// A material is either a Canvas file (proxied on demand) or a LearningX document (opened in the econtents viewer
+// by the student's own tap). Lecture/attendance items are listed as links and NEVER requested by the server.
+const MAT_TTL_MS = 30 * 60e3, MAT_TOKEN_MS = 5 * 60e3, MAT_SEND_MAX = 20 * 1024 * 1024, MAT_SEND_HOUR = 10;
+const DOC_EXT = new Set(['pdf', 'ppt', 'pptx', 'doc', 'docx', 'hwp', 'hwpx', 'xls', 'xlsx', 'zip', 'txt']);
+const WEEKLY_FILE_TYPES = new Set(['file', 'pdf']);
+const WEEKLY_LINK_TYPES = new Set(['video', 'movie', 'mp4', 'everlec', 'screenlecture', 'readystream', 'zoom', 'webvideo', 'youtube']);
+const extOf = name => { const m = /\.([A-Za-z0-9]{1,8})$/.exec(String(name || '')); return m ? m[1].toLowerCase() : ''; };
+const httpsUrl = raw => { let s = String(raw || '').trim(); if (!s) return ''; if (!/^https?:\/\//i.test(s)) s = 'https://' + s; try { const u = new URL(s); return u.protocol === 'https:' && !u.username && !u.password ? u.href : ''; } catch { return ''; } };
+const matHostOk = host => { host = String(host || '').toLowerCase(); return host === 'canvas.ks.ac.kr' || host === 'kr.object.gov-ncloudstorage.com' || host === 'ncloudstorage.com' || host.endsWith('.ncloudstorage.com'); };
+export function materialsFromWeekly(weeks) {
+  const out = [];
+  for (const w of Array.isArray(weeks) ? weeks : []) {
+    const wpos = Number(w && w.position) || 0;
+    const title = clean(w && w.title, 40);
+    const items = [];
+    for (const mi of ((w && w.module_items) || [])) {
+      const cd = (mi && mi.content_data) || {};
+      const icd = cd.item_content_data || null;
+      const ct = String((icd && icd.content_type) || (mi && mi.content_type) || '').toLowerCase();
+      const fname = icd && icd.file_name ? clean(icd.file_name, 200) : '';
+      const id = clean(mi && (mi.module_item_id || mi.content_id), 40);
+      if (!id) continue;
+      const base = { week: Number(cd.week_position) || wpos, weekTitle: title, name: clean((mi && mi.title) || fname, 200), ext: '', size: 0, updated: clean((icd && (icd.updated_at || icd.created_at)) || cd.updated_at, 40), source: 'weekly', id: 'lx:' + id, due: clean(cd.due_at || (mi && mi.due_at), 40), lock: clean(cd.lock_at || (mi && mi.lock_at), 40) };
+      if (String(mi.content_type || '').toLowerCase() === 'assignment' || ct === 'assignment') {
+        items.push({ ...base, kind: 'assignment', canDownload: false, openUrl: httpsUrl(mi.url) });
+        continue;
+      }
+      const doc = !!icd && (WEEKLY_FILE_TYPES.has(ct) || (fname && DOC_EXT.has(extOf(fname))));
+      const att = !!(cd.use_attendance || mi.use_attendance); // LearningX keeps the flag in content_data
+      if (doc && !att) { // a handout: the student's own tap opens the viewer, and the document downloads directly
+        const name = fname || base.name;
+        const cid = clean(icd.content_id, 40);
+        items.push({ ...base, id: 'lx:' + (cid || id), kind: 'file', name, ext: extOf(name), size: Math.max(0, Number(icd.total_file_size) || 0), canDownload: !!cid, contentId: cid, viewUrl: httpsUrl(icd.view_url) });
+        continue;
+      }
+      const lecture = att || WEEKLY_LINK_TYPES.has(ct) || (String((mi && mi.content_type) || '').toLowerCase() === 'attendance_item' && !doc);
+      items.push({ ...base, kind: lecture ? 'lecture' : 'link', canDownload: false, openUrl: httpsUrl(mi.url) });
+    }
+    if (items.length) out.push({ week: wpos, title, items });
+  }
+  return out;
+}
+// Merge Canvas files (no week -> "Course files") with the weekly list; newest week first, current week marked.
+export function mergeMaterials(course, files, weekly) {
+  const groups = new Map();
+  const push = (week, title, it) => {
+    const k = week == null ? 'files' : 'w' + week;
+    if (!groups.has(k)) groups.set(k, { week: week == null ? null : Number(week), title: title || '', items: [] });
+    groups.get(k).items.push(it);
+  };
+  for (const f of Array.isArray(files) ? files : []) {
+    const id = clean(f && f.id, 40); if (!/^\d+$/.test(id)) continue;
+    const name = clean((f && (f.display_name || f.filename)) || '', 200); if (!name) continue;
+    push(null, 'Course files', { kind: 'file', name, ext: extOf(name), size: Math.max(0, Number(f.size) || 0), updated: clean(f.updated_at || f.modified_at, 40), source: 'canvas', id, canDownload: true, url: httpsUrl(f.url) || ('https://canvas.ks.ac.kr/files/' + id + '/download') });
+  }
+  for (const w of weekly || []) for (const it of w.items) push(it.week, w.title, it);
+  const weeks = [...groups.values()].sort((a, b) => (a.week == null ? -1 : b.week == null ? 1 : b.week - a.week));
+  const now = Date.now(); let cur = null, curAt = 0;
+  for (const w of weeks) {
+    if (w.week == null) continue;
+    const latest = Math.max(0, ...w.items.map(i => Date.parse(i.updated || i.due || i.lock || '')).filter(x => x && x <= now));
+    if (latest > curAt) { curAt = latest; cur = w; }
+  }
+  if (cur) cur.current = true;
+  // the student has already seen the course if nothing is dated; no dot then.
+  for (const w of weeks) w.items = w.items.filter(i => i && i.kind);
+  return { course, weeks, unavailable: [] };
+}
+async function buildMaterials(jar, courseId) {
+  const unavailable = [];
+  let name = '';
+  try { const c = await canvasCourse(jar, courseId); name = clean(c && c.name, 120); } catch (e) { if (e && e.expired) throw e; }
+  let files = [];
+  try { files = await canvasFiles(jar, courseId); } catch (e) { if (e && e.expired) throw e; unavailable.push('canvas'); }
+  let weekly = [];
+  try { const w = await weeklyModules(jar, courseId); if (w && Array.isArray(w.weeks)) weekly = materialsFromWeekly(w.weeks); else unavailable.push('weekly'); } catch (e) { if (e && e.expired) throw e; unavailable.push('weekly'); }
+  const data = mergeMaterials({ id: Number(courseId) || String(courseId), name }, files, weekly);
+  data.unavailable = unavailable; data.at = new Date().toISOString();
+  return data;
+}
+async function materialsFor(env, us, uid, courseId, { force = false } = {}) {
+  const key = 'materials:' + courseId;
+  if (!force) { const c = await us.get(key, 'json'); if (c && c.data && c.at && Date.now() - Date.parse(c.at) < MAT_TTL_MS) return { ok: true, cached: true, data: c.data }; }
+  const saved = await us.get('eclass:jar', 'json');
+  if (!saved) return { ok: false, error: 'no_session', reconnect: true };
+  const jar = new Jar(saved, 40);
+  try {
+    const data = await buildMaterials(jar, courseId);
+    await saveEclassJar(env, us, uid, jar);
+    await us.put(key, JSON.stringify({ at: data.at, data }), { expirationTtl: 1800 });
+    return { ok: true, data };
+  } catch (e) {
+    if (e && e.expired) {
+      await dropEclassJar(env, us, uid);
+      await setSync(us, { status: 'error', message: 'Your e-class connection ended. Tap "Reconnect e-class" and enter a new code.', eclass: { ok: false, error: 'expired', expired: true } });
+      return { ok: false, error: 'expired', reconnect: true };
+    }
+    return { ok: false, error: 'failed', detail: String(e && e.message || e).slice(0, 120) };
+  }
+}
+const matFile = (data, id) => { for (const w of (data && data.weeks) || []) for (const it of w.items || []) if (String(it.id) === String(id)) return it; return null; };
+function publicMaterials(data) {    return { at: data.at, course: data.course, unavailable: data.unavailable || [], weeks: (data.weeks || []).map(w => ({ week: w.week, title: w.title, current: !!w.current, items: w.items.map(it => { const o = { kind: it.kind, name: it.name, ext: it.ext || '', size: it.size || 0, updated: it.updated || '', source: it.source, id: it.id, canDownload: !!it.canDownload }; if (it.openUrl) o.openUrl = it.openUrl; if (it.viewUrl) o.viewUrl = it.viewUrl; if (it.due) o.due = it.due; if (it.lock) o.lock = it.lock; return o; }) })) };
+}
+const matMsg = (uid, course, id, exp) => 'mat:v1|' + uid + '|' + course + '|' + id + '|' + exp;
+// The token travels inside tg.downloadFile / openLink, where no headers can be sent. It is short-lived and bound to uid+file.
+export async function signMaterialToken(env, uid, course, id, exp = Date.now() + MAT_TOKEN_MS) {
+  return exp + '.' + hex(await hmac(await sessionKey(env), matMsg(uid, course, id, exp)));
+}
+export async function verifyMaterialToken(env, uid, course, id, t, now = Date.now()) {
+  const m = /^(\d{1,16})\.([0-9a-f]{64})$/.exec(String(t || ''));
+  if (!m) return { ok: false, why: 'bad_token' };
+  const exp = +m[1];
+  if (!(exp > now)) return { ok: false, why: 'expired' };
+  const want = hex(await hmac(await sessionKey(env), matMsg(uid, course, id, exp)));
+  return safeEq(want, m[2]) ? { ok: true } : { ok: false, why: 'bad_token' };
+}
+function contentDisposition(name) {
+  const raw = String(name || 'file').replace(/[\r\n"]/g, '_').slice(0, 180);
+  const ascii = raw.replace(/[^\x20-\x7e]/g, '_');
+  const star = encodeURIComponent(raw).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${star}`;
+}
+// Follows up to 5 redirects server-side; only https on canvas / ncloud storage is ever contacted.
+async function fetchMaterialStream(jar, rawUrl) {
+  let url = rawUrl;
+  for (let hop = 0; hop < 5; hop++) {
+    let u; try { u = new URL(url); } catch { throw Object.assign(new Error('bad file url'), { blocked: true }); }
+    if (u.protocol !== 'https:' || !matHostOk(u.hostname)) throw Object.assign(new Error('host not allowed'), { blocked: true });
+    const headers = { accept: '*/*', 'user-agent': 'Mozilla/5.0 (ks-school-app)' };
+    const ck = jar.header(url); if (ck) headers.cookie = ck;
+    const r = await fetchT(url, { method: 'GET', headers, redirect: 'manual' }, 20000);
+    if (r.status >= 300 && r.status < 400) { const loc = r.headers.get('location'); if (!loc) throw new Error('redirect without location'); url = new URL(loc, url).href; continue; }
+    if (r.status !== 200) throw Object.assign(new Error('download ' + r.status), { status: r.status });
+    return r;
+  }
+  throw new Error('too many redirects');
+}
+
+// ---------- econtents documents (Weekly Learning) ----------
+// content.php is a public XML endpoint: it needs no cookies and returns the direct download URI of a document.
+// Only these two econtents paths are ever contacted, and only for a document the student tapped. The viewer /em/
+// page, lecture items, media_files and everything else are never requested.
+const ECONTENTS = 'https://econtents.ks.ac.kr';
+const ECONTENT_INFO_PATH = '/viewer/ssplayer/uniplayer_support/content.php';
+const ECONTENT_DL_PATH = '/index.php';
+const ECONTENT_DL_MODULE = 'xn_media_content2013', ECONTENT_DL_ACT = 'dispXn_media_content2013DownloadWebFile';
+const ECONTENT_TTL = 86400;
+const MAT_ID_RE = /^(?:\d{1,20}|lx:\d{1,40})$/;
+const entDecode = s => String(s || '').replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCharCode(parseInt(n, 16))).replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n)).replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+const xmlBlock = (xml, tag) => { const m = new RegExp('<' + tag + '\\b[^>]*>([\\s\\S]*?)</' + tag + '>', 'i').exec(String(xml || '')); return m ? m[1] : ''; };
+const xmlTag = (xml, tag) => entDecode(xmlBlock(xml, tag)).trim();
+// The one download URL shape econtents returns: /index.php?module=xn_media_content2013&act=dispXn_media_content2013DownloadWebFile&...
+function econtentsDocUrl(raw) {
+  let u; try { u = new URL(String(raw || ''), ECONTENTS + '/'); } catch { return ''; }
+  if (u.protocol !== 'https:' || u.hostname.toLowerCase() !== 'econtents.ks.ac.kr') return '';
+  if (u.pathname !== ECONTENT_DL_PATH) return '';
+  if (u.searchParams.get('module') !== ECONTENT_DL_MODULE || u.searchParams.get('act') !== ECONTENT_DL_ACT) return '';
+  if (!/^\d{1,40}$/.test(String(u.searchParams.get('content_id') || ''))) return '';
+  return u.href;
+}
+// One content.php lookup per content_id per user per day, so a download does not refetch it every time.
+async function econtentsDoc(env, us, uid, contentId) {
+  const id = String(contentId || '').replace(/\D/g, ''); if (!id) return null;
+  const key = 'ect:d:' + id;
+  const hit = await us.get(key, 'json'); if (hit && hit.url) return hit;
+  let r; try { r = await fetchT(ECONTENTS + ECONTENT_INFO_PATH + '?content_id=' + encodeURIComponent(id), { method: 'GET', headers: { accept: 'text/xml, application/xml, text/html, */*', 'user-agent': 'Mozilla/5.0 (ks-school-app)' }, redirect: 'manual' }, 15000); } catch { return null; }
+  if (r.status !== 200) return null;
+  const xml = await r.text();
+  const url = econtentsDocUrl(xmlTag(xml, 'content_download_uri')); if (!url) return null;
+  const author = xmlBlock(xml, 'author');
+  const info = { url, title: xmlTag(xml, 'title'), type: xmlTag(xml, 'content_type'), author: xmlTag(author, 'name'), email: xmlTag(author, 'email') };
+  await us.put(key, JSON.stringify(info), { expirationTtl: ECONTENT_TTL });
+  // Bonus: an @ks.ac.kr author address is the professor's university email. Same name-matched rule as the syllabus
+  // source, recorded only while this student's materials are in use — no separate job.
+  try {
+    if (info.author && /@ks\.ac\.kr$/i.test(info.email)) {
+      const row = await getUser(env, uid);
+      if (row && row.university_id) await saveProfEmail(env, row.university_id, info.author, info.email, 'econtents');
+    }
+  } catch { }
+  return info;
+}
+// Streams the document itself. No cookies of any kind are sent to econtents.
+async function fetchEcontentsFile(rawUrl) {
+  let href = econtentsDocUrl(rawUrl);
+  if (!href) throw Object.assign(new Error('econtents url not allowed'), { blocked: true });
+  for (let hop = 0; hop < 5; hop++) {
+    const r = await fetchT(href, { method: 'GET', headers: { accept: '*/*', 'user-agent': 'Mozilla/5.0 (ks-school-app)' }, redirect: 'manual' }, 30000);
+    if (r.status >= 300 && r.status < 400) {
+      const loc = r.headers.get('location'); if (!loc) throw new Error('redirect without location');
+      href = econtentsDocUrl(new URL(loc, href).href);
+      if (!href) throw Object.assign(new Error('econtents redirect not allowed'), { blocked: true });
+      continue;
+    }
+    if (r.status !== 200) throw Object.assign(new Error('download ' + r.status), { status: r.status });
+    return r;
+  }
+  throw new Error('too many redirects');
+}
+// Canvas files use the student's own session; a Weekly Learning document uses its public econtents download URI.
+async function openMaterial(env, us, uid, f) {
+  if (f.source === 'weekly') {
+    if (!f.canDownload) throw Object.assign(new Error('not downloadable'), { status: 404 });
+    const info = await econtentsDoc(env, us, uid, f.contentId);
+    if (!info) throw Object.assign(new Error('content lookup failed'), { status: 502 });
+    return fetchEcontentsFile(info.url);
+  }
+  const saved = await us.get('eclass:jar', 'json');
+  if (!saved) throw Object.assign(new Error('no eclass session'), { reconnect: true, status: 409 });
+  return fetchMaterialStream(new Jar(saved, 10), f.url);
+}
+
 // ---------- private sync (per user) ----------
 const SYNC_EVERY_MS = 30 * 60 * 1000;
+const SYNC_RETRY_MS = 60 * 1000; // after a FAILED sync Retry opens again after this, not after the full 30 min
+const failedRun = now => ({ userRunAt: new Date(now - SYNC_EVERY_MS + SYNC_RETRY_MS).toISOString(), nextAllowedAt: new Date(now + SYNC_RETRY_MS).toISOString() });
 // In-isolate single-flight: two overlapping POST /api/sync calls must not both start a portal login.
 const syncInFlight = new Set();
 const NOTIFY_TYPES = ['grade', 'assignment', 'announcement', 'notice'];
@@ -739,7 +1164,7 @@ async function dropEclassJar(env, us, uid) { await us.delete('eclass:jar'); awai
 async function startFlow(us, flow, message) { await us.put('eclass:flow', JSON.stringify({ cursor: 0, tries: 0, ...flow, at: new Date().toISOString() }), { expirationTtl: FLOW_TTL }); await setSync(us, { status: 'eclass_loading', message: message || 'Loading e-class…' }); }
 
 export async function continueEclass(env, us, uid, origin) {
-  const flow = await us.get('eclass:flow', 'json'); if (!flow) return { ok: true, done: true, status: (await getState(us)).privateSync.status };
+  const flow = await us.get('eclass:flow', 'json'); if (!flow) { const status = (await getState(us)).privateSync.status; return { ok: status === 'ok', done: true, status }; }
   if (await us.get('eclass:flowlock')) return { ok: true, continue: true, busy: true };
   await us.put('eclass:flowlock', '1', { expirationTtl: 60 });
   const save = f => us.put('eclass:flow', JSON.stringify({ ...f, at: new Date().toISOString() }), { expirationTtl: FLOW_TTL });
@@ -751,6 +1176,7 @@ export async function continueEclass(env, us, uid, origin) {
       if (step === 'portal') { // the portal session behind the e-class SSO expired: open a fresh one, only with a saved known-good password
         const c = await us.get('cred', 'json'); if (!c || !c.pw) throw Object.assign(new Error('portal session ended; reconnect e-class'), { final: true, reconnect: true });
         const L = await guardedLogin(env, us, uid, c.id, c.pw, { saved: true, jar });
+        if (L.busy) { const msg = portalBusyMsg(await userLang(env, uid)); await save({ ...flow, stage: 'portal', jar: jar.toJSON() }); return { ok: false, busy: true, error: 'busy', rateLimited: true, retryAfter: L.retryAfter, message: msg }; }
         if (L.blocked || L.rejected) throw Object.assign(new Error('portal sign-in paused'), { final: true, reconnect: true });
         await save({ ...flow, stage: 'lms', jar: jar.toJSON(), tries: 0 }); await setSync(us, { status: 'eclass_loading', message: 'Connecting e-class…' });
         return { ok: true, continue: true, stage: 'lms' };
@@ -773,15 +1199,31 @@ export async function continueEclass(env, us, uid, origin) {
       await save({ stage: r.courses.length ? 'assign' : 'ann', courses: r.courses, cursor: 0, tries: 0 }); await setSync(us, { status: 'eclass_loading', message: 'Loading assignments…' }); await saveEclassJar(env, us, uid, jar);
       return { ok: true, continue: true, stage: 'assign' }; }
     if (step === 'assign') { const items = []; const errs = flow.errors || []; const part = flow.courses.slice(flow.cursor, flow.cursor + COURSES_PER_STEP);
+      const contacts = (await us.get('contacts', 'json')) || [];
+      const uniRow = await getUser(env, uid); const uniId = uniRow && uniRow.university_id ? String(uniRow.university_id) : '';
       for (const c of part) {
         try { items.push(...await canvasAssignments(jar, c)); } catch (e) { if (e.expired || e.budget) throw e; errs.push(c.name + ': ' + e.message); }
-        try { items.push(...await canvasInstructors(jar, c)); } catch (e) { if (e.expired) throw e; }
+        let instructors = [];
+        try { instructors = await canvasInstructors(jar, c); } catch (e) { if (e.expired) throw e; }
+        if (instructors.length) {
+          try { attachSyllabusEmails(instructors, await canvasSyllabusEmails(jar, c)); } catch (e) { if (e.expired) throw e; }
+          for (const it of instructors) {
+            if (!it.email) continue;
+            // The student's own saved Contacts address wins and is never copied into the shared directory.
+            const hand = contacts.find(x => x && x.email && x.name && sameProfName(x.name, it.professor || it.title));
+            if (hand) { it.email = ''; it.emailSource = ''; continue; }
+            if (!it.emailSource) it.emailSource = 'eclass-profile';
+            if (uniId && staffEmailAllowed(it.email, it.emailSource)) await saveProfEmail(env, uniId, it.professor || it.title, it.email, it.emailSource);
+          }
+          items.push(...instructors);
+        }
       }
       await storePrivate(env, us, uid, origin, items, TR_PER_STEP); const cursor = flow.cursor + part.length;
       await save({ ...flow, stage: cursor >= flow.courses.length ? 'ann' : 'assign', cursor, errors: errs, n: (flow.n || 0) + items.length, tries: 0 });
       await setSync(us, { status: 'eclass_loading', message: `Loading assignments (${cursor}/${flow.courses.length})…` }); return { ok: true, continue: true, stage: 'assign', cursor }; }
     if (step === 'ann') { let items = []; const errs = flow.errors || [];
       try { items = await canvasAnnouncements(jar, flow.courses || []); } catch (e) { if (e.expired || e.budget) throw e; errs.push('announcements: ' + e.message); }
+      try { await attachAnnouncementEmails(env, us, uid, items); } catch (e) { if (e.expired) throw e; errs.push('professor emails: ' + e.message); }
       const s = await storePrivate(env, us, uid, origin, items, TR_PER_STEP); await us.delete('eclass:flow');
       await saveEclassJar(env, us, uid, jar);
       const done = new Date().toISOString(); await setSync(us, { status: 'ok', message: errs.length ? 'partial: ' + errs.join('; ').slice(0, 200) : '', lastSynced: done, eclass: { ok: true, items: (flow.n || 0) + items.length, added: s.added, errors: errs, at: done } });
@@ -800,7 +1242,7 @@ export async function continueEclass(env, us, uid, origin) {
 }
 
 // Portal sync with the student's saved (or just-typed) password. Never prompts for an OTP: e-class refreshes only when a saved session is alive.
-export async function runPrivateSync(env, us, uid, origin, source, { force = false, password = '', remember = false } = {}) {
+export async function runPrivateSync(env, us, uid, origin, source, { force = false, password = '', keep = false } = {}) {
   const st = await getState(us); const ps = st.privateSync; const now = Date.now();
   if (!secretsReady(env)) return { ok: false, status: 'error', error: 'not_configured' };
   const cred = await us.get('cred', 'json');
@@ -820,10 +1262,16 @@ export async function runPrivateSync(env, us, uid, origin, source, { force = fal
   const old = await us.get('portal:jar', 'json'); if (old) { await portalLogout(new Jar(old, 3)); await us.delete('portal:jar'); }
   let L;
   try { L = await guardedLogin(env, us, uid, cred.id, pw, { saved: !password }); }
-  catch (e) { await setSync(us, { status: 'error', portal: { ok: false, at: startedAt, error: String(e.message).slice(0, 200) }, message: portalReason(e.message) }); return { ok: false, status: 'error', error: String(e.message).slice(0, 200) }; }
+  catch (e) { await setSync(us, { status: 'error', portal: { ok: false, at: startedAt, error: String(e.message).slice(0, 200) }, message: portalReason(e.message), ...failedRun(Date.now()) }); return { ok: false, status: 'error', error: String(e.message).slice(0, 200) }; }
   if (L.blocked) { const g = L.guard; await setSync(us, { status: 'login_blocked', userRunAt: ps.userRunAt || null, message: L.savedRejected ? 'Your saved password was rejected before. Sign in again with your current password.' : 'Sign-in is paused until ' + new Date(g.until).toISOString() + ' to protect your account.' }); return { ...blockedResp(g.until > now ? g : { ...g, until: now }), savedRejected: !!L.savedRejected }; }
-  if (L.rejected) { await setSync(us, { status: 'login_blocked', portal: { ok: false, at: startedAt, error: 'login rejected' }, message: L.guard.hard ? HARD_MSG : REJECT_MSG + ' Sign in again with your current password.' }); return { ...blockedResp(L.guard), error: 'wrong' }; }
-  if (password && remember) await us.put('cred', JSON.stringify({ id: cred.id, pw: password }));
+  if (L.busy) {
+    const msg = portalBusyMsg(await userLang(env, uid));
+    await setSync(us, { status: 'error', message: msg, portal: { ok: false, at: startedAt, error: 'rate_limited' }, ...failedRun(Date.now()) });
+    return { ok: false, status: 'busy', error: 'busy', rateLimited: true, retryAfter: L.retryAfter, message: msg };
+  }
+  if (L.rejected) { await setSync(us, { status: 'login_blocked', portal: { ok: false, at: startedAt, error: 'login rejected' }, ...failedRun(Date.now()), message: L.guard.hard ? HARD_MSG : REJECT_MSG + ' Sign in again with your current password.' }); return { ...blockedResp(L.guard), error: 'wrong' }; }
+  // ONE consent flag ("Stay signed in"): on keeps the password, off stores only the student ID and removes any copy.
+  if (password) await us.put('cred', JSON.stringify(keep ? { id: cred.id, pw: password } : { id: cred.id }));
   const portal = await scrapePortalJar(L.jar, L.menu);
   await debugPut(env, us, uid, 'portal', { at: startedAt, shapes: portal.shapes, errors: portal.errors });
   await savePortalProfile(us, portal.profile);
@@ -868,6 +1316,7 @@ export async function eclassConnect(env, us, uid, origin, { password = '' } = {}
     const pw = password || cred.pw; if (!pw) return { ok: false, status: 'needs_password' };
     let L; try { L = await guardedLogin(env, us, uid, cred.id, pw, { saved: !password }); } catch (e) { return { ok: false, status: 'error', error: portalReason(e.message) }; }
     if (L.blocked) return { ...blockedResp(L.guard.until > now ? L.guard : { ...L.guard, until: now }), savedRejected: !!L.savedRejected };
+    if (L.busy) { const msg = portalBusyMsg(await userLang(env, uid)); await setSync(us, { status: 'error', message: msg }); return { ok: false, status: 'busy', error: 'busy', rateLimited: true, retryAfter: L.retryAfter, message: msg }; }
     if (L.rejected) return { ...blockedResp(L.guard), error: 'wrong', message: REJECT_MSG };
     jar = L.jar;
     try { s = await eclassStart(jar); } catch (e) { await portalLogout(jar); await setSync(us, { status: 'error', message: 'E-class did not open (' + String(e.message).slice(0, 80) + '). Try again later.' }); return { ok: false, status: 'error', error: String(e.message).slice(0, 150) }; }
@@ -955,11 +1404,11 @@ export async function migrateOwner(env) {
   return { ok: true, disabled: true, already: true };
 }
 
-export default {
+const handler = {
   async scheduled(ev, env, ctx) {
     const origin = env.APP_ORIGIN || DEFAULT_ORIGIN;
     // waitUntil rejects are unhandled rejections in the isolate; catch every cron path and log one safe line.
-    const cronFailed = e => console.error('cron failed:', String(e && e.message || e).slice(0, 160));
+    const cronFailed = e => { console.error('cron failed:', String(e && e.message || e).slice(0, 160)); try { captureError(e, { where: 'cron', cron: String(ev.cron || '') }, ctx); } catch {} };
     if (ev.cron === '*/5 * * * *') { ctx.waitUntil(cronTick(env, origin).catch(cronFailed)); return; }
     ctx.waitUntil((async () => { await checkBoards(env, origin); await purgeExpired(env); await retireInactive(env); })().catch(cronFailed));
   },
@@ -1026,13 +1475,47 @@ export default {
         return json({ menu: menu.ok, commands: cmds.ok, webhook: hook.ok, bot: profile.username, photo: !!(profile.photo && profile.photo.ok), stickers: { ok: !!stickers.ok, name: stickers.name || '', url: stickers.ok ? STICKER_SET_URL : '', count: stickers.count || 0 }, legacy: legacy && legacy.ok, errs: [menu.description, cmds.description, hook.description, ...(legacy && legacy.description ? [legacy.description] : []), ...(stickers.ok ? [] : [stickers.description].filter(Boolean)), ...profileErrs].filter(Boolean) });
       }
 
+      // ---- signed material link: no initData/session headers (tg.downloadFile, openLink). The token binds uid+course+file.
+      if (p === '/private/file' && req.method === 'GET') {
+        const course = String(url.searchParams.get('course') || ''), id = String(url.searchParams.get('id') || '');
+        const u = String(url.searchParams.get('u') || ''), t = url.searchParams.get('t') || '';
+        if (!/^\d{1,20}$/.test(course) || !MAT_ID_RE.test(id) || !validUid(u)) return json({ error: 'forbidden' }, 403);
+        let vt; try { vt = await verifyMaterialToken(env, u, course, id, t); } catch { return json({ error: 'not_configured' }, 503); }
+        if (!vt.ok) return json({ error: 'forbidden', why: vt.why }, 403);
+        const us = new UserStore(env, u);
+        let m; try { m = await materialsFor(env, us, u, course, {}); } catch { return json({ error: 'not_configured' }, 503); }
+        if (!m.ok) return json({ ok: false, error: m.error, reconnect: !!m.reconnect }, 409);
+        const f = matFile(m.data, id);
+        if (!f || !f.canDownload) return json({ error: 'not_found' }, 404); // lecture/attendance items never download
+        try {
+          const r = await openMaterial(env, us, u, f);
+          const h = new Headers();
+          h.set('content-type', r.headers.get('content-type') || 'application/octet-stream');
+          h.set('content-disposition', contentDisposition(f.name));
+          h.set('cache-control', 'private, no-store');
+          h.set('x-content-type-options', 'nosniff');
+          return new Response(r.body, { status: 200, headers: h });
+        } catch (e) {
+          if (e && e.blocked) return json({ error: 'upstream_not_allowed' }, 400);
+          if (e && e.reconnect) return json({ ok: false, error: 'no_session', reconnect: true }, 409);
+          return json({ error: 'download_failed' }, 502);
+        }
+      }
       // ---- mini app API: Telegram initData identifies the user; nothing here can name another user ----
       if (p.startsWith('/api/') || p.startsWith('/private/')) {
         const v = await verifyInitDataEnv(req.headers.get('x-init-data'), env);
         if (!v.ok) return json({ error: 'forbidden', why: v.why }, 403);
-        // Anonymous screen counter: Telegram proof only gates abuse; the uid is deliberately never read here.
-        if (p === '/api/metric' && req.method === 'POST') return json(await recordCounts(env, await req.json().catch(() => ({}))));
+        // Anonymous screen counter: counts are never tied to a user. The verified uid is used only for a flood limit and is not stored.
+        if (p === '/api/metric' && req.method === 'POST') {
+          if (!metricAllowed(v.user.id)) return json({ ok: true, recorded: 0, limited: true });
+          return json(await recordCounts(env, await req.json().catch(() => ({}))));
+        }
         const uid = String(v.user.id); const us = new UserStore(env, uid);
+        // One batched read of the rows this route needs, before the handler touches them one by one.
+        { const pf = ['bot:new_started', 'auth:epoch'];
+          if (p === '/api/me' && req.method === 'GET') pf.push('consent', 'profile', 'applock');
+          else if (p === '/api/feed' && req.method === 'GET') { pf.push('state', 'cred', 'eclass:jar', 'profile', 'invite:prompted', aiDay().key); for (const t of TABS) if (storeFor(env, us, t) === us) pf.push('items:' + t); }
+          await us.prefetch(pf); }
         if (v.bot === 'new') try { await markNewBotStarted(us); } catch {}
         // endpoints that work before sign-in
         if (p === '/api/login/status' && req.method === 'GET') {
@@ -1042,12 +1525,13 @@ export default {
           return json({ busy: !!busyRaw, retryAt: until ? new Date(until).toISOString() : null, retryAfter: until ? Math.max(1, Math.ceil((until - Date.now()) / 1000)) : 0, signedIn: ss.ok });
         }
         if (p === '/api/me' && req.method === 'GET') {
-          const c = await us.get('consent', 'json'); const ss = await checkSession(env, us, req.headers.get('x-session'), uid);
-          const me = await readDisplayProfile(us, v.user.first_name);
-          let lang = await userLang(env, uid);
+          const [c, ss, me, row, waitlist] = await Promise.all([
+            us.get('consent', 'json'), checkSession(env, us, req.headers.get('x-session'), uid),
+            readDisplayProfile(us, v.user.first_name), getUser(env, uid), userWaitlist(env, uid),
+          ]);
+          let lang = langFromRow(row);
           if (!lang) { lang = telegramLang(v.user); try { await setUserLang(env, uid, lang); } catch {} }
-          const university = await userUniversity(env, uid);
-          const waitlist = await userWaitlist(env, uid);
+          const university = universityFromRow(row);
           const applock = ss.ok ? publicApplock(await us.get('applock', 'json')) : { enabled: false, bio: false };
           return json({ consent: !!(c && c.v === CONSENT_VERSION), consentVersion: CONSENT_VERSION, signedIn: ss.ok, configured: !!env.CRED_KEY, me, lang, university, waitlist, applock });
         }
@@ -1069,7 +1553,11 @@ export default {
           return json(catalog());
         }
         if (p === '/api/invite' && req.method === 'GET') {
-          return json(await invitePayload(env, uid, origin));
+          return json({ ...(await invitePayload(env, uid, origin)), prompted: !!(await us.get('invite:prompted')) });
+        }
+        if (p === '/api/invite/prompted' && req.method === 'POST') {
+          await us.put('invite:prompted', JSON.stringify({ at: new Date().toISOString() }));
+          return json({ ok: true });
         }
         if (p === '/api/invite/claim' && req.method === 'POST') {
           const b = await req.json().catch(() => ({}));
@@ -1127,12 +1615,14 @@ export default {
         if (p === '/api/feed' && req.method === 'GET') {
           const [state, board, ...lists] = await Promise.all([getState(us), getBoard(env), ...TABS.map(t => getItems(storeFor(env, us, t), t))]);
           const items = {}; TABS.forEach((t, i) => (items[t] = lists[i]));
-          const c = (await us.get('cred', 'json')) || {}; const ps = state.privateSync;
+          const known = await annotateDirectoryEmails(env, uid, [...(items.eclass || []), ...(items.portal || [])]);
+          const [cred, jar, prof, invite] = await Promise.all([us.get('cred', 'json'), us.get('eclass:jar'), readDisplayProfile(us, v.user.first_name), invitePayload(env, uid, origin, { lang: known.lang })]);
+          const c = cred || {}; const ps = state.privateSync;
           const due = (!ps.userRunAt || Date.now() - Date.parse(ps.userRunAt) >= SYNC_EVERY_MS) && ps.status !== 'login_blocked';
-          const connected = !!(await us.get('eclass:jar'));
-          const me = { ...(await readDisplayProfile(us, v.user.first_name)), studentId: maskId(c.id) };
-          const invite = await invitePayload(env, uid, origin);
-          return json({ state: { ...state, lastCheck: board.lastCheck || null, lastNewAt: board.lastNewAt || null, lastError: board.lastError }, items, me, invite: { code: invite.code, link: invite.link, pretty: invite.pretty, startapp: invite.startapp, shareText: invite.shareText, preparedId: invite.preparedId || "", joined: invite.joined, signedIn: invite.signedIn, badge: invite.badge, badgeId: invite.badgeId, next: invite.next, earned: invite.earned }, n8n: !!env.N8N_CHECK_URL, sync: { due: !!due, everyMin: 30, passwordSet: !!c.pw && !us.broken.has('cred'), passwordSaved: !!c.pw && !us.broken.has('cred'), needsPassword: us.broken.has('cred') }, eclass: { connected, expired: !connected && !!((ps.eclass || {}).expired), aiConfigured: !!String(env.ECLASS_AI_PREFIXES || '').trim() } });
+          const connected = !!jar;
+          const me = { ...prof, studentId: maskId(c.id) };
+          const aiD = aiDay(); const aiUsed = +(await us.get(aiD.key) || 0);
+          return json({ state: { ...state, lastCheck: board.lastCheck || null, lastNewAt: board.lastNewAt || null, lastError: board.lastError }, items, me, invite: { code: invite.code, link: invite.link, pretty: invite.pretty, startapp: invite.startapp, shareText: invite.shareText, preparedId: invite.preparedId || "", joined: invite.joined, signedIn: invite.signedIn, badge: invite.badge, badgeId: invite.badgeId, next: invite.next, earned: invite.earned, prompted: !!(await us.get('invite:prompted')) }, n8n: !!env.N8N_CHECK_URL, sync: { due: !!due, everyMin: 30, passwordSet: !!c.pw && !us.broken.has('cred'), passwordSaved: !!c.pw && !us.broken.has('cred'), needsPassword: us.broken.has('cred') }, eclass: { connected, expired: !connected && !!((ps.eclass || {}).expired), aiConfigured: !!String(env.ECLASS_AI_PREFIXES || '').trim(), ai: { limit: AI_DAY_LIMIT, used: aiUsed, left: Math.max(0, AI_DAY_LIMIT - aiUsed), resetAt: aiD.resetAt } } });
         }
         if (p === '/api/state' && req.method === 'POST') {
           const b = await req.json().catch(() => ({})); const st = await getState(us);
@@ -1149,7 +1639,17 @@ export default {
           return json({ ok: true, ...res });
         }
         if (p === '/api/contacts') {
-          if (req.method === 'GET') return json({ contacts: (await us.get('contacts', 'json')) || [] });
+          if (req.method === 'GET') {
+            const list = (await us.get('contacts', 'json')) || [];
+            const missing = list.filter(c => c && c.name && !c.email).map(c => c.name);
+            const dir = missing.length ? await lookupProfEmails(env, uid, missing) : { emails: new Map() };
+            const contacts = list.map(c => {
+              if (!c || c.email) return c;
+              const email = dir.emails.get(profNameKey(c.name));
+              return email ? { ...c, email, emailSource: 'directory' } : c;
+            });
+            return json({ contacts });
+          }
           if (req.method === 'POST') {
             const b = await req.json().catch(() => ({}));
             const list = (Array.isArray(b.contacts) ? b.contacts : []).slice(0, 50).map(c => ({ id: clean(c && c.id, 40) || crypto.randomUUID().slice(0, 8), name: clean(c && c.name, 80), email: clean(c && c.email, 120), role: clean(c && c.role, 80), course: clean(c && c.course, 120), phone: clean(c && c.phone, 40) }))
@@ -1159,7 +1659,7 @@ export default {
         }
         if (p === '/api/sync' && req.method === 'POST') {
           const b = await req.json().catch(() => ({}));
-          const r = await runPrivateSync(env, us, uid, origin, 'app', { password: typeof b.password === 'string' ? b.password.slice(0, 128) : '', remember: !!b.remember });
+          const r = await runPrivateSync(env, us, uid, origin, 'app', { password: typeof b.password === 'string' ? b.password.slice(0, 128) : '', keep: b.keep === true });
           return json({ ...r, privateSync: (await getState(us)).privateSync });
         }
         if (p === '/api/eclass/connect' && req.method === 'POST') {
@@ -1173,16 +1673,80 @@ export default {
           if (!/^\d{6}$/.test(code)) return json({ ok: false, error: 'code must be 6 digits' }, 400);
           return json(await submitOtp(env, us, uid, origin, code));
         }
+        if (p === '/private/materials' && req.method === 'GET') {
+          const course = String(url.searchParams.get('course') || '').trim();
+          if (!course) { // no course -> the student's own course list with Canvas ids
+            const saved = await us.get('eclass:jar', 'json');
+            if (!saved) return json({ ok: false, error: 'no_session', reconnect: true }, 409);
+            try { const r = await canvasCourses(new Jar(saved, 10)); return json({ ok: true, courses: r.courses }); }
+            catch (e) {
+              if (e && e.expired) {
+                await dropEclassJar(env, us, uid);
+                await setSync(us, { status: 'error', message: 'Your e-class connection ended. Tap "Reconnect e-class" and enter a new code.', eclass: { ok: false, error: 'expired', expired: true } });
+                return json({ ok: false, error: 'expired', reconnect: true }, 409);
+              }
+              return json({ ok: false, error: 'failed' }, 502);
+            }
+          }
+          if (!/^\d{1,20}$/.test(course)) return json({ ok: false, error: 'bad_course' }, 400);
+          const m = await materialsFor(env, us, uid, course, { force: url.searchParams.get('refresh') === '1' });
+          if (!m.ok) return json({ ok: false, error: m.error, reconnect: !!m.reconnect }, m.error === 'failed' ? 502 : 409);
+          const out = publicMaterials(m.data); out.cached = !!m.cached;
+          for (const w of out.weeks) for (const it of w.items) if (it.canDownload) it.openUrl = origin + '/private/file?course=' + course + '&id=' + encodeURIComponent(it.id) + '&u=' + uid + '&t=' + encodeURIComponent(await signMaterialToken(env, uid, course, it.id));
+          return json({ ok: true, ...out });
+        }
+        if (p === '/private/file/send' && req.method === 'POST') {
+          const b = await req.json().catch(() => ({}));
+          const course = String(b.course || ''), id = String(b.id || '');
+          if (!/^\d{1,20}$/.test(course) || !MAT_ID_RE.test(id)) return json({ ok: false, error: 'bad_request' }, 400);
+          if (!env.BOT_TOKEN) return json({ ok: false, error: 'not_configured' }, 503);
+          const rk = 'filesend:' + Math.floor(Date.now() / 3600e3);
+          const sent = +(await us.get(rk) || 0);
+          if (sent >= MAT_SEND_HOUR) return json({ ok: false, error: 'rate_limited' }, 429);
+          const m = await materialsFor(env, us, uid, course, {});
+          if (!m.ok) return json({ ok: false, error: m.error, reconnect: !!m.reconnect }, m.error === 'failed' ? 502 : 409);
+          const f = matFile(m.data, id);
+          if (!f) return json({ ok: false, error: 'not_found' }, 404);
+          if ((Number(f.size) || 0) > MAT_SEND_MAX) return json({ ok: false, error: 'too_large', max: MAT_SEND_MAX }, 413);
+          let r, buf;
+          try {
+            r = await openMaterial(env, us, uid, f);
+            const cl = Number(r.headers.get('content-length') || 0);
+            if (cl > MAT_SEND_MAX) { try { if (r.body && r.body.cancel) await r.body.cancel(); } catch { } return json({ ok: false, error: 'too_large', max: MAT_SEND_MAX }, 413); }
+            buf = await r.arrayBuffer();
+          } catch (e) {
+            if (e && e.blocked) return json({ ok: false, error: 'upstream_not_allowed' }, 400);
+            if (e && e.reconnect) return json({ ok: false, error: 'no_session', reconnect: true }, 409);
+            return json({ ok: false, error: 'download_failed' }, 502);
+          }
+          if (buf.byteLength > MAT_SEND_MAX) return json({ ok: false, error: 'too_large', max: MAT_SEND_MAX }, 413);
+          await us.put(rk, String(sent + 1), { expirationTtl: 3700 });
+          // The only chat this can ever reach is the requesting student's own id.
+          const cname = String((m.data.course && m.data.course.name) || '').trim();
+          const form = new FormData();
+          form.append('chat_id', String(uid));
+          form.append('caption', clean([cname, f.name].filter(Boolean).join(' · '), 1024));
+          form.append('document', new Blob([buf], { type: String(r.headers.get('content-type') || 'application/octet-stream').split(';')[0] || 'application/octet-stream' }), String(f.name || 'file').replace(/[\\/\r\n"]/g, '_').slice(0, 180));
+          const tgr = await tgForm(env, 'sendDocument', form);
+          if (!tgr.ok) return json({ ok: false, error: 'telegram', description: String(tgr.description || '').slice(0, 160) }, 502);
+          return json({ ok: true, sent: true, name: f.name });
+        }
         if (p === '/private/eclass-submit' && req.method === 'POST') return json({ ok: false, error: 'not_ready', submitted: false, hint: 'Upload via the Canvas API is not connected yet. Open the assignment in e-class to submit.' }, 501);
         if (p === '/private/eclass-ai' && req.method === 'POST') {
           const allow = String(env.ECLASS_AI_PREFIXES || '').split(',').map(x => x.trim()).filter(Boolean);
           if (!allow.length) return json({ ok: false, error: 'not_configured' }, 501);
-          const hr = Math.floor(Date.now() / 3600e3); const cnt = +(await us.get('ai:' + hr) || 0); if (cnt >= 30) return json({ ok: false, error: 'rate_limited' }, 429); await us.put('ai:' + hr, String(cnt + 1), { expirationTtl: 3700 });
+          const aiD = aiDay();
+          const aiUsage = async () => { const used = +(await us.get(aiD.key) || 0); return { limit: AI_DAY_LIMIT, used, left: Math.max(0, AI_DAY_LIMIT - used), resetAt: aiD.resetAt }; };
+          // Validate the request BEFORE spending a use: a bad or foreign URL must never cost one of the 30.
           const b = await req.json().catch(() => ({}));
           const pick = allowTarget(allow, b.url);
-          if (!pick.url) return json({ ok: false, error: pick.error }, 400);
+          if (!pick.url) return json({ ok: false, error: pick.error, ai: await aiUsage() }, 400);
+          // One atomic increment that stops at the cap, so two requests in flight cannot both take the last use.
+          const spent = await us.incr(aiD.key, AI_DAY_LIMIT, 2 * 86400);
+          const nextUsage = { limit: AI_DAY_LIMIT, used: spent.n, left: Math.max(0, AI_DAY_LIMIT - spent.n), resetAt: aiD.resetAt };
+          if (!spent.ok) return json({ ok: false, error: 'rate_limited', ai: nextUsage }, 429);
           const target = pick.url.href;
-          const saved = await us.get('eclass:jar', 'json'); if (!saved) return json({ ok: false, error: 'no_session', hint: 'connect e-class first' }, 409);
+          const saved = await us.get('eclass:jar', 'json'); if (!saved) return json({ ok: false, error: 'no_session', hint: 'connect e-class first', ai: nextUsage }, 409);
           const jar = new Jar(saved, 3); const method = ['GET', 'POST', 'PUT'].includes(b.method) ? b.method : 'POST';
           const body = b.body == null ? undefined : typeof b.body === 'string' ? b.body : JSON.stringify(b.body);
           const headers = { accept: 'application/json, text/event-stream, */*' }; if (body && typeof b.body !== 'string') headers['content-type'] = 'application/json';
@@ -1190,8 +1754,8 @@ export default {
           const tok = jar.get('xn_api_token', new URL(target).hostname); if (tok) headers.authorization = 'Bearer ' + tok;
           const r = await ksReq(jar, target, { method, body, headers, referer: new URL(target).origin + '/', timeout: 60000 });
           await saveEclassJar(env, us, uid, jar);
-          if (r.status >= 300 && r.status < 400 || r.status === 401) return json({ ok: false, error: 'session_expired', status: r.status }, 409);
-          return json({ ok: r.status < 400, status: r.status, contentType: r.ct, body: r.text.replace(/^while\(1\);/, '').slice(0, 200000) });
+          if (r.status >= 300 && r.status < 400 || r.status === 401) return json({ ok: false, error: 'session_expired', status: r.status, ai: nextUsage }, 409);
+          return json({ ok: r.status < 400, status: r.status, contentType: r.ct, body: r.text.replace(/^while\(1\);/, '').slice(0, 200000), ai: nextUsage });
         }
         return json({ error: 'not found' }, 404);
       }
@@ -1200,7 +1764,19 @@ export default {
     } catch (e) {
       const detail = String(e && e.message || e).replace(/userPass=[^&\s]*/g, 'userPass=…').slice(0, 200);
       console.error('unhandled error:', detail); // server log only; students always get a generic body
+      try { captureError(e, { where: 'fetch', route: p.startsWith('/api/') ? p.split('/').slice(0, 3).join('/') : p.startsWith('/admin/') ? '/admin' : p.startsWith('/tg/') ? '/tg' : 'other' }, ctx); } catch {}
       return json(bearer(req, env.PRIVATE_PUSH_TOKEN) ? { error: 'server error', detail } : { error: 'server error' }, 500);
     }
+  },
+};
+
+export default {
+  async scheduled(ev, env, ctx) {
+    setSentryDsn(env.SENTRY_DSN);
+    try { return await handler.scheduled(ev, env, ctx); } finally { ctx.waitUntil(flushSentry()); }
+  },
+  async fetch(req, env, ctx) {
+    setSentryDsn(env.SENTRY_DSN);
+    try { return await handler.fetch(req, env, ctx); } finally { ctx.waitUntil(flushSentry()); }
   },
 };

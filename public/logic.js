@@ -221,9 +221,13 @@ function friendlyPersonName(nameEn, nameKo, fallback) {
   if (ko && isHangul(ko)) return ko;
   return cleanNm(fallback) || '';
 }
-function displayName(me, fallback) {
+function displayName(me, fallback, lang) {
   fallback = fallback || 'Student';
   if (!me) return fallback;
+  // In an English/Uzbek/Russian UI a friendly Latin name reads better than Hangul only;
+  // with no Latin name on file the Korean name is kept.
+  const latin = friendlyPersonName(me.name_en || me.nameEn, '', '');
+  if (latin && /^(en|uz|ru)$/i.test(lang || '')) return latin;
   const portal = cleanNm(me.name) || friendlyPersonName(me.name_en || me.nameEn, me.name_ko || me.nameKo, '');
   if (portal) return portal;
   return fallback;

@@ -6,3 +6,6 @@ fixtures/
 # local-only caches and test screenshots
 .cache/
 shots/
+
+# local dependency symlink
+node_modules

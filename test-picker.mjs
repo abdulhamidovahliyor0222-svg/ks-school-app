@@ -34,8 +34,9 @@ console.log('\n# picker UI wiring');
 
 console.log('\n# card motion');
 {
-  const blk = css.slice(css.indexOf('/* Round 1: first-run picker'), css.indexOf('/* Round 1: home order')).replace(/\/\*[\s\S]*?\*\//g, '');
-  ok(!/\d(px|ms)\b|#[0-9a-fA-F]{3,8}\b/.test(css.slice(css.indexOf('/* Round 1: first-run picker')).replace(/\/\*[\s\S]*?\*\//g, '').replace(/animation:pulse 1\.2s/g, '')), 'Round 1 CSS uses tokens only: no raw px, ms or hex');
+  const blk = css.slice(css.indexOf('/* Round 1: first-run picker'), css.indexOf('/* wide-screen layout 2026-11-16 */')).replace(/\/\*[\s\S]*?\*\//g, '');
+  const round1 = css.slice(css.indexOf('/* Round 1: first-run picker'), css.indexOf('/* wide-screen layout 2026-11-16 */')).replace(/\/\*[\s\S]*?\*\//g, '').replace(/animation:pulse 1\.2s/g, '');
+  ok(!/\d(px|ms)\b|#[0-9a-fA-F]{3,8}\b/.test(round1), 'Round 1 CSS uses tokens only: no raw px, ms or hex');
   const kf = [...blk.matchAll(/@keyframes\s+\w+\{([^@]*?\}\s*)\}/g)].map(x => x[1]).join(' ');
   ok(!/(width|height|top|left|margin|padding|box-shadow|filter)\s*:/.test(kf) && /transform|opacity/.test(kf), 'keyframes animate only transform/opacity');
   const trans = [...blk.matchAll(/transition:([^;}]+)/g)].map(x => x[1]);

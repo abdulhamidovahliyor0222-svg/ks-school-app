@@ -7,7 +7,17 @@ export const SCREENS = [
   'home', 'timetable', 'perf', 'updates', 'more', 'deadlines', 'calendar', 'attendance', 'sync', 'settings', 'invite', 'assignments', 'contacts', 'ai',
 ];
 const OK = new Set(SCREENS);
-const MAX_PER_SCREEN = 50, MAX_KEYS = 24;
+const MAX_PER_SCREEN = 5, MAX_KEYS = 8; // per call: at most 8 whitelisted screens, each counted at most 5 times
+// Per-user flood guard: at most RATE_MAX calls per RATE_WINDOW_MS. In-memory per isolate (no KV/D1 writes on the hot path).
+export const RATE_MAX = 60, RATE_WINDOW_MS = 10 * 60e3;
+const hits = new Map();
+export function metricAllowed(uid, now = Date.now()) {
+  const k = String(uid); let h = hits.get(k);
+  if (!h || now - h.start >= RATE_WINDOW_MS) { h = { start: now, n: 0 }; hits.set(k, h); }
+  if (hits.size > 5000) for (const [u, x] of hits) if (now - x.start >= RATE_WINDOW_MS) hits.delete(u);
+  return ++h.n <= RATE_MAX;
+}
+export const _resetMetricRate = () => hits.clear();
 
 export const kstDay = (ms = Date.now()) => new Date(ms + 9 * 3600e3).toISOString().slice(0, 10);
 

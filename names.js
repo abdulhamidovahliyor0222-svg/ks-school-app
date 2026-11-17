@@ -27,8 +27,11 @@ export function friendlyPersonName(nameEn, nameKo, fallback = '') {
   return fb || '';
 }
 
-export function displayName(me, fallback = 'Student') {
+export function displayName(me, fallback = 'Student', lang = '') {
   if (!me) return fallback || 'Student';
+  // Same rule as public/logic.js: an en/uz/ru UI prefers the friendly Latin name, Hangul only as a fallback.
+  const latin = friendlyPersonName(me.name_en || me.nameEn, '', '');
+  if (latin && /^(en|uz|ru)$/i.test(lang || '')) return latin;
   const portal = cleanName(me.name) || friendlyPersonName(me.name_en || me.nameEn, me.name_ko || me.nameKo, '');
   // Never greet with the Telegram first name, even if no portal name is on file.
   if (portal) return portal;

@@ -17,6 +17,7 @@ export class Jar {
   }
   header(u) { const { hostname, pathname } = new URL(u); return this.c.filter(x => (hostname === x.d || hostname.endsWith('.' + x.d)) && pathname.startsWith(x.p)).map(x => x.n + '=' + x.v).join('; '); }
   get(name, host) { const x = this.c.find(c => c.n === name && (!host || host === c.d || host.endsWith('.' + c.d))); return x ? x.v : null; }
+  drop(name) { this.c = this.c.filter(x => x.n !== name); }
   toJSON() { return this.c; }
 }
 
@@ -211,10 +212,21 @@ const POSTS = {
   grades: ['https://sugang.ks.ac.kr/sug/sug.Sug0051q.do', 'strCommand=DISPLAY01&strGubun=ALL&strGbn=1'],
 };
 
+// Only a status-based answer may become LoginFailed, because that costs the student a strike. A 5xx, throttling, an
+// unexpected redirect or any other non-200 status means the portal is unavailable: a plain Error, never a strike. The
+// page text is never inspected — a wrong-password page can itself contain words like "일시적" or "blocked".
+export function loginOutcome(r) {
+  const status = +r.status || 0, loc = String(r.location || '');
+  const down = () => new Error('portal login unavailable (HTTP ' + status + ')');
+  if (status >= 300 && status < 400) return /login\.do/i.test(loc) ? new LoginFailed('portal rejected the login (status ' + status + ')') : down();
+  if (status !== 200) return down();
+  return new LoginFailed('portal rejected the login (status ' + status + ')');
+}
+
 export async function portalLogin(jar, id, pw, log = () => {}) {
   await req(jar, PORTAL + '/login.do'); log('login.do');
   const r = await req(jar, PORTAL + '/user/login.do', { method: 'POST', referer: PORTAL + '/login.do', body: new URLSearchParams({ userId: id, userPass: pw }).toString() });
-  if (!(r.status >= 300 && r.status < 400 && r.location && r.location.includes('bandi.ks.ac.kr'))) throw new LoginFailed('portal rejected the login (status ' + r.status + ')');
+  if (!(r.status >= 300 && r.status < 400 && r.location && r.location.includes('bandi.ks.ac.kr'))) throw loginOutcome(r);
   log('user/login.do -> bandi');
   const b = await req(jar, r.location, { referer: PORTAL + '/login.do' }); log('bandi ' + b.status + ' -> ' + (b.location || '').split('?')[0]);
   const ap = await req(jar, PORTAL + '/sso/agentProc.jsp', { referer: 'https://bandi.ks.ac.kr/' });
@@ -392,7 +404,7 @@ function canvasEmail(u) {
   return '';
 }
 export async function canvasInstructors(jar, c) {
-  const users = await capi(jar, `/api/v1/courses/${c.id}/users?enrollment_type[]=teacher&per_page=50`);
+  const users = await capi(jar, `/api/v1/courses/${c.id}/users?enrollment_type[]=teacher&include[]=email&per_page=50`);
   const items = [];
   for (const u of users || []) {
     const name = String((u && (u.short_name || u.name)) || '').trim();
@@ -402,11 +414,151 @@ export async function canvasInstructors(jar, c) {
   }
   return items;
 }
+// Strict enough to reject prose that merely contains an @, loose enough for dotted, plus-tagged and hyphenated staff addresses.
+const EMAIL_RE = /[A-Za-z0-9][A-Za-z0-9._%+'-]{0,63}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z]{2,24})+/g;
+const NON_PERSON_LOCAL = /^(?:noreply|no-reply|donotreply|do-not-reply|mailer-daemon|postmaster)(?:[._+-]|$)/i;
+const IMAGE_TLD = /\.(?:png|jpe?g|gif|webp|svg|bmp|tiff?|ico)$/i;
+function deobfuscateEmails(s) {
+  return String(s || '')
+    .replace(/&#0*64;|&#x0*40;|&commat;/gi, '@')
+    .replace(/\s*\[\s*at\s*\]\s*/gi, '@')
+    .replace(/\s*\(\s*at\s*\)\s*/gi, '@')
+    .replace(/\s*\{\s*at\s*\}\s*/gi, '@')
+    .replace(/([A-Za-z0-9._%+-]+)\s+at\s+([A-Za-z0-9-]+(?:(?:\.|\s*\(dot\)\s*|\s*\[dot\]\s*)[A-Za-z0-9-]+)+)/gi, (_, u, d) => u + '@' + d.replace(/\s*(?:\(dot\)|\[dot\])\s*/gi, '.').replace(/\s+/g, '')); // "kim at ks.ac.kr" only, never "meet at 3pm"
+}
+// Reads emails from already-stripped text. Returns [{ email, context }] with at most 80 chars of surrounding text.
+export function extractEmails(text) {
+  const src = deobfuscateEmails(text);
+  const out = []; const seen = new Set();
+  EMAIL_RE.lastIndex = 0;
+  let m;
+  while ((m = EMAIL_RE.exec(src))) {
+    const email = m[0].toLowerCase().replace(/[.]{2,}/g, '.').replace(/^\.|\.$/g, '');
+    if (!email || seen.has(email)) continue;
+    const local = email.split('@')[0];
+    if (NON_PERSON_LOCAL.test(local)) continue;
+    if (/@(?:[^@]*\.)?example\.(?:com|org|net)$/i.test(email)) continue;
+    if (IMAGE_TLD.test(email)) continue;
+    if (email.length > 254) continue;
+    seen.add(email);
+    const start = Math.max(0, m.index - 40), end = Math.min(src.length, m.index + m[0].length + 40);
+    out.push({ email, context: src.slice(start, end).replace(/\s+/g, ' ').trim().slice(0, 80) });
+  }
+  return out;
+}
+// Course syllabus body (staff often publish office hours + email there). Missing / forbidden / broken -> [], expired session throws.
+export async function canvasSyllabusEmails(jar, c) {
+  try {
+    const course = await capi(jar, `/api/v1/courses/${c.id}?include[]=syllabus_body`);
+    return extractEmails(txt((course && course.syllabus_body) || ''));
+  } catch (e) {
+    if (e && e.expired) throw e;
+    return [];
+  }
+}
 export async function canvasCourses(jar) {
   const courses = await capi(jar, '/api/v1/users/self/courses?enrollment_state=active&include[]=total_scores&per_page=50'); const items = [];
   for (const c of courses) { const e = (c.enrollments || [])[0] || {}; const score = [e.computed_current_grade, e.computed_current_score != null ? e.computed_current_score + '%' : ''].filter(Boolean).join(' · ');
     if (score) items.push({ source: 'eclass', type: 'grade', title: c.name, course: c.name, score, url: CANVAS + '/courses/' + c.id + '/grades', id: 'ecg|' + c.id }); }
   return { courses: courses.slice(0, 12).map(c => ({ id: c.id, name: c.name })), items };
+}
+// Course files. Files disabled by the teacher answers 401/403: that is an empty list, not a dead session.
+export async function canvasFiles(jar, courseId) {
+  const r = await req(jar, CANVAS + `/api/v1/courses/${encodeURIComponent(courseId)}/files?per_page=100`, { headers: { accept: 'application/json' } });
+  if (r.status === 401 || r.status === 403) return [];
+  if (r.status >= 300 && r.status < 400) throw Object.assign(new Error('canvas session expired (' + r.status + ')'), { expired: true });
+  if (r.status !== 200) throw new Error('canvas files ' + r.status);
+  try { const j = JSON.parse(r.text.replace(/^while\(1\);/, '')); return Array.isArray(j) ? j : []; } catch { return []; }
+}
+export async function canvasCourse(jar, courseId) {
+  const c = await capi(jar, `/api/v1/courses/${encodeURIComponent(courseId)}`);
+  return { id: (c && c.id) || courseId, name: String((c && c.name) || '') };
+}
+// ---------- LearningX "Weekly Learning" launch ----------
+// The module list needs the xn_api_token cookie, and only the tool's own LTI launch mints it: the launch form is signed
+// per page load, so the page is fetched and its form posted back unchanged and immediately. The launch only opens the
+// module list page — item urls, lecture_attendance/items/view and econtents are never requested here.
+const LX_TOOL_ID = 45;
+const lxlog = () => {}; // diagnostics hook (off); turn on with console.log('[lx]', ...) when debugging the Weekly Learning launch
+const onCanvas = u => { try { const x = new URL(u, CANVAS); return x.hostname === 'canvas.ks.ac.kr' || x.hostname.endsWith('.canvas.ks.ac.kr'); } catch { return false; } };
+function formAttrs(s) {
+  const o = {};
+  for (const m of String(s).matchAll(/([A-Za-z_:][-A-Za-z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g)) o[m[1].toLowerCase()] = ent(m[2] ?? m[3] ?? m[4] ?? '');
+  return o;
+}
+// first form on the page whose action launches learningx, with its hidden fields decoded
+export function ltiForm(html, base = CANVAS) {
+  for (const m of String(html || '').matchAll(/<form\b([^>]*)>([\s\S]*?)<\/form>/gi)) {
+    const a = formAttrs(m[1]);
+    if (!/\/learningx\//i.test(a.action || '')) continue;
+    const fields = [];
+    for (const i of m[2].matchAll(/<input\b([^>]*)>/gi)) {
+      const f = formAttrs(i[1]);
+      if (!f.name || (f.type && String(f.type).toLowerCase() !== 'hidden')) continue;
+      fields.push([f.name, f.value == null ? '' : f.value]);
+    }
+    return { action: new URL(a.action, base).href, fields };
+  }
+  return null;
+}
+// The Weekly Learning tab of a course: label first, then whichever external tool really launches learningx, then tool 45.
+export async function findWeeklyTool(jar, courseId) {
+  const home = CANVAS + '/courses/' + encodeURIComponent(courseId);
+  let tabs = [];
+  try { tabs = await capi(jar, `/api/v1/courses/${encodeURIComponent(courseId)}/tabs`); } catch (e) { if (e && e.expired) throw e; }
+  const tools = (Array.isArray(tabs) ? tabs : [])
+    .map(t => ({ label: String((t && (t.label || t.title)) || ''), url: String((t && (t.html_url || t.url)) || '') }))
+    .filter(t => /\/external_tools\/\d+/.test(t.url));
+  const named = tools.find(t => /weekly|주차/i.test(t.label));
+  if (named) return named.url;
+  for (const t of tools) { const x = await req(jar, new URL(t.url, home).href, { referer: home }).catch(() => null); if (x && /\/learningx\/lti\/modulebuilder/i.test(x.text)) return t.url; }
+  return `/courses/${encodeURIComponent(courseId)}/external_tools/${LX_TOOL_ID}`;
+}
+// POST the tool's form with the course jar, following redirects inside canvas only. Returns true once the jar holds the token.
+export async function learningxLaunch(jar, courseId) {
+  const home = CANVAS + '/courses/' + encodeURIComponent(courseId);
+  const pageUrl = new URL(await findWeeklyTool(jar, courseId), home).href;
+  const page = await req(jar, pageUrl, { referer: home });
+  lxlog('page', page.status, pageUrl, 'forms=' + (String(page.text).match(/<form\b/gi) || []).length, 'lx=' + /\/learningx\//i.test(page.text));
+  if (page.status >= 300 && page.status < 400) throw Object.assign(new Error('canvas session expired (' + page.status + ')'), { expired: true });
+  const form = ltiForm(page.text, page.url);
+  // only the Weekly Learning module list (modulebuilder) is ever launched; never an attendance or lecture tool
+  lxlog('form', form ? form.action : 'none', 'fields=' + (form ? form.fields.length : 0));
+  if (!form || !onCanvas(form.action) || !/\/learningx\/lti\/modulebuilder/i.test(form.action)) return false;
+  let hop = { url: form.action, method: 'POST', body: new URLSearchParams(form.fields).toString() };
+  let prev = pageUrl;
+  for (let i = 0; i < 5 && hop; i++) {
+    if (!onCanvas(hop.url)) return false;
+    const x = await req(jar, hop.url, { method: hop.method || 'GET', body: hop.body, referer: prev });
+    lxlog('hop', i, hop.method || 'GET', x.status, hop.url, '->', x.location || '', 'cookies=' + jar.c.filter(c => /canvas/.test(c.d)).map(c => c.n).join(','), 'snip=' + String(x.text).replace(/\s+/g, ' ').replace(/[A-Za-z0-9_-]{24,}/g, '#').slice(0, 160));
+    prev = x.url;
+    if (x.status >= 300 && x.status < 400 && x.location) {
+      let path = ''; try { path = new URL(x.location).pathname; } catch { }
+      if (/^\/login/i.test(path)) throw Object.assign(new Error('canvas session expired (' + x.status + ')'), { expired: true });
+      hop = { url: x.location }; continue;
+    }
+    hop = null;
+  }
+  return !!jar.get('xn_api_token', 'canvas.ks.ac.kr');
+}
+// LearningX weekly modules (used by courses that disable Files). The Bearer token comes from the Weekly Learning launch;
+// a stale one is dropped, relaunched and retried once. Failure is never a thrown list: source B is just unavailable.
+// Item urls are returned, never fetched.
+export async function weeklyModules(jar, courseId) {
+  const path = `/learningx/api/v1/courses/${encodeURIComponent(courseId)}/modules`;
+  const tok = () => jar.get('xn_api_token', 'canvas.ks.ac.kr');
+  const ask = t => req(jar, CANVAS + path, { headers: { accept: 'application/json', authorization: 'Bearer ' + t } });
+  const launch = async () => { try { return await learningxLaunch(jar, courseId); } catch (e) { if (e && e.expired) throw e; return false; } };
+  let t = tok();
+  lxlog('start', courseId, 'hasToken=' + !!t);
+  if (!t) { await launch(); t = tok(); lxlog('afterLaunch', 'hasToken=' + !!t); }
+  if (!t) return { unavailable: 'token' };
+  const bad = st => st === 400 || st === 401 || st === 403; // a stale or foreign token answers 400 here, not only 401
+  let r = await ask(t); lxlog('modules', r.status, bad(r.status) ? String(r.text).replace(/\s+/g, ' ').slice(0, 160) : '');
+  if (bad(r.status)) { jar.drop('xn_api_token'); await launch(); t = tok(); lxlog('relaunch', 'hasToken=' + !!t); if (!t) return { unavailable: 'token' }; r = await ask(t); lxlog('modules2', r.status, bad(r.status) ? String(r.text).replace(/\s+/g, ' ').slice(0, 160) : ''); }
+  if (bad(r.status)) return { unavailable: 'token' };
+  if (r.status !== 200) return { unavailable: 'status ' + r.status };
+  try { const j = JSON.parse(r.text.replace(/^while\(1\);/, '')); return { weeks: Array.isArray(j) ? j : [] }; } catch { return { unavailable: 'json' }; }
 }
 export async function canvasAssignments(jar, c) {
   const items = []; const as = await capi(jar, `/api/v1/courses/${c.id}/assignments?include[]=submission&order_by=due_at&per_page=50`);
@@ -417,7 +569,10 @@ export async function canvasAssignments(jar, c) {
 }
 export async function canvasAnnouncements(jar, courses) {
   const cname = {}; for (const c of courses) cname[c.id] = c.name; const codes = courses.map(c => 'context_codes[]=course_' + c.id).join('&'); if (!codes) return [];
-  return (await capi(jar, '/api/v1/announcements?' + codes + '&per_page=30')).map(n => ({ source: 'eclass', type: 'announcement', title: n.title, course: cname[(n.context_code || '').replace('course_', '')] || '', date: (n.posted_at || '').slice(0, 10), url: n.html_url, desc: txt(n.message || '').slice(0, 600), id: 'ecn|' + n.id }));
+  return (await capi(jar, '/api/v1/announcements?' + codes + '&per_page=30')).map(n => {
+    const body = txt(n.message || ''); const emails = extractEmails(body);
+    return { source: 'eclass', type: 'announcement', title: n.title, course: cname[(n.context_code || '').replace('course_', '')] || '', date: (n.posted_at || '').slice(0, 10), url: n.html_url, desc: body.slice(0, 600), ...(emails.length ? { emails } : {}), id: 'ecn|' + n.id };
+  });
 }
 // one hop chain from e-class to a Canvas session (used after the portal session is refreshed); stops on portal login pages / loops
 export async function lmsHop(jar, log = () => {}) {
@@ -469,7 +624,7 @@ export function portalReasonCode(err) {
   if (/duplicate/.test(err)) return 'duplicate';
   if (/menu not available/.test(err)) return 'menu';
   if (/agentProc/.test(err)) return 'sso';
-  if (/timeout|abort|HTTP 5|fetch/i.test(err)) return 'down';
+  if (/timeout|abort|HTTP \d{3}|unavailable|fetch/i.test(err)) return 'down';
   return 'failed';
 }
 const PORTAL_REASON_EN = {

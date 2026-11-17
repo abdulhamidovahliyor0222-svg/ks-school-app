@@ -397,6 +397,7 @@ html[data-theme=light] .lg-switch{background:var(--color-on-brand);border-color:
 .lg-err:empty{display:none}
 .lg-go{height:52px;font-size:16px}
 .lg-policy{font-size:var(--text-xs);line-height:1.5;color:var(--tx3);margin:0}
+.lg-how{justify-self:start;margin:2px 0 0 2px;padding:0;border:0;background:none;font:600 var(--text-md)/var(--leading-md) var(--font-sans);color:var(--color-brand-text);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
 .lg-foot{position:relative;z-index:1;display:flex;gap:8px;max-width:420px;font-size:var(--text-xs);line-height:1.5;color:var(--tx3);margin:16px 0 0}
 .lg-foot svg{width:16px;height:16px;flex:0 0 16px;opacity:.8}
 .lg-switch .sw,.c-check{transition:.15s}
@@ -435,6 +436,26 @@ html[data-theme=light] .otpbox{background:var(--color-on-brand)}
 .sh-hero .k{font-size:var(--text-xs);letter-spacing:.1em;text-transform:uppercase;color:var(--tx3);font-weight:800}
 .pn h4{margin:16px 0 4px;font-size:12px;letter-spacing:.07em;text-transform:uppercase;color:var(--tx3)}
 .pn p{margin:0;font-size:13px;line-height:1.6;color:var(--tx2)}
+/* Retention and third-party lines are set slightly larger and bold, so nobody skips them. */
+.pn p.strong{font-size:var(--text-md);font-weight:700;color:var(--color-text-1)}
+.c-strong{margin:10px 2px 0;font:600 var(--text-sm)/1.6 var(--font-sans);color:var(--color-text-1)}
+/* Password screen: title 24px, body 15px, card on --color-surface with 16px 24px padding. */
+.pw-screen .pagehead h1{font:800 var(--text-2xl)/var(--leading-2xl) var(--font-sans);color:var(--color-text-1)}
+.pw-screen .pagehead p{font:500 var(--text-base)/var(--leading-base) var(--font-sans);color:var(--color-text-2)}
+.pw-card{background:var(--color-surface);border-radius:var(--radius-lg);padding:var(--space-4) var(--space-6)}
+.pw-card .pn{padding:0}
+.pw-card h4{margin:20px 0 6px;font:700 var(--text-base)/var(--leading-base) var(--font-sans);letter-spacing:0;text-transform:none;color:var(--color-text-1)}
+.pw-card h4:first-child{margin-top:0}
+.pw-card p{font:500 var(--text-base)/1.55 var(--font-sans);color:var(--color-text-2)}
+.pw-link{margin:18px 0 0}
+/* AI meter: 4px bar above the input, gradient fill, warning at zero. */
+.ai-meter{display:grid;gap:var(--space-2);margin:var(--space-3) 0 0;padding:var(--space-3);border-radius:var(--radius-md);background:var(--color-surface)}
+.ai-meter.empty{background:var(--color-warning-tint)}
+.ai-bar{height:4px;border-radius:var(--radius-pill);background:var(--color-surface-2);overflow:hidden}
+.ai-bar i{display:block;height:100%;border-radius:inherit;background:var(--gradient-action);transform-origin:0 50%;transition:transform var(--dur-base) var(--ease-out)}
+.ai-meter.empty .ai-bar i{background:var(--color-warning)}
+.ai-meter p{margin:0;font:500 var(--text-sm)/var(--leading-sm) var(--font-sans);color:var(--color-text-2)}
+.ai-meter.empty p{color:var(--color-warning)}
 .pn b{color:var(--tx)}
 .gate{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:32px 24px;text-align:center}
 .gate img{width:84px;height:84px;border-radius:26px;box-shadow:0 16px 40px color-mix(in srgb,var(--color-brand-violet) 40%,transparent)}
@@ -745,7 +766,7 @@ button:focus-visible,a:focus-visible,[role=button]:focus-visible,[role=switch]:f
 /* 2026-11-10 visual fixes: greeting, next-class, banner CTA, picker notify, nav padding, login safe-area */
 #view{padding-bottom:4px}
 .home-hero .hero-in .col{flex:1;min-width:0}
-.home-hero h1.hero-name{font:800 30px/36px var(--font-sans);letter-spacing:-.02em;margin:2px 0 4px;max-width:100%;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;word-break:break-word}
+.home-hero h1.hero-name{font:800 30px/36px var(--font-sans);letter-spacing:-.02em;margin:2px 0 4px;max-width:100%;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:keep-all;overflow-wrap:break-word}
 .home-hero h1.hero-name.long{font-size:22px;line-height:26px}
 .home-hero h1.hero-name.xlong{font-size:18px;line-height:22px}
 .home-hero .next .k{display:flex;justify-content:space-between;align-items:center;gap:8px;color:color-mix(in srgb,var(--color-on-brand) 80%,transparent);opacity:1}
@@ -945,6 +966,16 @@ html:has(#nav:not([style*="display: none"]):not([style*="display:none"])) .stack
 /* Round 1: home order (due soon first) + visible sync steps with a forward-only bar */
 .home-top{padding-bottom:0}
 .sync-slot{margin-top:var(--space-4)}
+/* Background sync on app open: one 32px pill under the header, no scrim, no layer above the nav. */
+.sync-pill{display:inline-flex;align-items:center;gap:var(--space-2);height:var(--space-8);padding:0 var(--space-4);border-radius:var(--radius-pill);background:var(--color-surface);color:var(--color-text-2);font:500 var(--text-sm)/var(--leading-sm) var(--font-sans);align-self:flex-start;margin-top:var(--space-2)}
+.sync-pill .dot{flex:none;width:var(--space-1-5);height:var(--space-1-5);border-radius:50%;background:var(--color-accent-mint);animation:syncPulse var(--dur-slow) var(--ease-out) infinite alternate}
+.sync-pill.bad .dot{background:var(--color-warning);animation:none}
+.sync-pill.done{animation:syncPillOut var(--dur-base) var(--ease-out) 1.7s both}
+@keyframes syncPulse{from{opacity:.45;transform:scale(.8)}to{opacity:1;transform:scale(1.15)}}
+@keyframes syncPillOut{to{opacity:0}}
+/* Source + freshness: 4px under a section header, 12px, text-2; a day-old line turns warning. */
+.src-line{margin:var(--space-1) var(--space-1) var(--space-2);font:500 var(--text-sm)/var(--leading-sm) var(--font-sans);color:var(--color-text-2)}
+.src-line.warn{color:var(--color-warning)}
 .sync-prog .sp-steps{list-style:none;margin:0;padding:var(--space-1) var(--space-4) var(--space-3);display:flex;flex-direction:column;gap:var(--space-3)}
 .sp-step{display:flex;gap:var(--space-3);align-items:flex-start;color:var(--color-text-3)}
 .sp-dot{flex:none;width:var(--space-5);height:var(--space-5);margin-top:var(--space-0-5);border-radius:var(--radius-pill);border:var(--space-0-5) solid currentColor;display:grid;place-items:center;font-style:normal}
@@ -963,3 +994,76 @@ html:has(#nav:not([style*="display: none"]):not([style*="display:none"])) .stack
 .sync-prog .sp-retry.btn{display:flex;margin:var(--space-3) var(--space-4) 0;width:calc(100% - var(--space-8))}
 .card.sync-prog{padding-bottom:var(--space-4)}
 .sp-dot .ico{width:var(--space-3);height:var(--space-3)}
+
+/* wide-screen layout 2026-11-16 */
+/* Every colour/space below is a public/tokens.css variable, so the light theme is readable too.
+   Nothing here changes the phone layout under 600px: the column widens at 600px and reflows at 1024px. */
+:root{--page-pad:16px}
+
+/* ---- 1. Sign-in / consent: the page scrolls, the card never does ---- */
+.login,.consent{
+  height:auto;max-height:none;min-height:100dvh;
+  justify-content:flex-start;align-items:center;
+  overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;
+  padding:calc(24px + var(--tg-safe-top,0px)) 16px calc(24px + var(--safe));
+  scrollbar-width:thin;
+}
+/* the scrollbar is back: the page, not the card, is the scroller now */
+.login::-webkit-scrollbar,.consent::-webkit-scrollbar{display:block;width:10px}
+.login::-webkit-scrollbar-thumb,.consent::-webkit-scrollbar-thumb{background:var(--color-line);border-radius:var(--radius-pill)}
+#app:has(.login),#app:has(.consent),#view:has(.login),#view:has(.consent){max-width:none}
+#app:has(.login),#app:has(.consent){padding-bottom:0}
+.login .lg-top,.consent .c-top{flex:none;width:100%;max-width:520px;margin:0 auto 12px;text-align:center}
+.login .lg-top p,.consent .c-top p{max-width:360px;margin:6px auto 0}
+.login .lg-card,.consent .lg-card{flex:none;max-width:520px;width:100%;min-height:0;overflow:visible}
+.login .lg-policy,.login .lg-foot,.consent .lg-foot{flex:none;max-width:520px;width:100%;margin:8px auto 0}
+.consent .c-cards,.consent .c-agree{flex:none;max-width:520px}
+.consent .c-cards{overflow:visible;min-height:0}
+
+/* ---- 2. Content column + side padding (600px / 1024px) ---- */
+@media (min-width:600px){
+  :root{--page-pad:24px}
+  #app{max-width:none}
+  #view{max-width:calc(1040px + var(--page-pad) * 2);margin-left:auto;margin-right:auto}
+  .wrap,.stack{padding-left:var(--page-pad);padding-right:var(--page-pad)}
+  .pagehead,.statrow{padding-left:var(--page-pad);padding-right:var(--page-pad)}
+}
+
+/* ---- 3. Home: 2 columns, full-bleed hero, calmer glow ---- */
+@media (min-width:1024px){
+  :root{--page-pad:32px}
+  #view:has(> .home-hero){display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,360px);column-gap:0;row-gap:24px;align-items:start}
+  #view:has(> .home-hero)>*{grid-column:1/1}
+  #view:has(> .home-hero)>.home-hero{grid-column:1/-1;width:100vw;margin-left:calc(50% - 50vw);margin-right:calc(50% - 50vw);min-height:220px}
+  #view:has(> .home-hero)>.home-stack{grid-column:1/-1}
+  #view:has(> .home-hero)>.statrow{grid-column:2/2;flex-direction:column;gap:12px}
+  #view:has(> .home-hero)>.statrow>.statc{flex:0 0 auto;width:100%}
+  /* the hero keeps its full-bleed gradient; only its content is capped */
+  .home-hero .hero-acts,.home-hero .hero-in{max-width:1040px;margin-left:auto;margin-right:auto}
+  .home-hero .next{max-width:1000px;margin-left:auto;margin-right:auto}
+  /* the orb/glow stays inside the hero and no longer washes the page */
+  .home-hero,.hero{overflow:hidden;contain:paint}
+  .home-hero .blob,.hero .orb{opacity:.35}
+}
+
+/* ---- 4. Bottom nav: 480px centred, scroll area clears it ---- */
+.bottom{width:min(calc(100% - 24px),480px)}
+html:has(#nav:not([style*="display: none"]):not([style*="display:none"])) #app{
+  padding-bottom:calc(var(--nav-bar) + 24px + var(--safe))}
+
+/* ---- 5. Timetable Day/Week segmented control (tokens resolve for both themes) ---- */
+.seg-tt{background:var(--color-surface-2);border-color:var(--color-line)}
+.seg-tt button{background:transparent;color:var(--color-text-2);box-shadow:none}
+.seg-tt button.on{background:var(--color-brand-tint);color:var(--color-brand-text);box-shadow:none}
+
+/* ---- 7. Reduced motion ---- */
+@media (prefers-reduced-motion:reduce){
+  .home-hero .blob,.home-hero .art,.hero .orb,.hero .art,.lg-orb{animation:none!important}
+}
+
+/* live-data fixes 2026-11-16 */
+/* Hangul breaks between words only: the greeting name (hero rule above) and the Account name value. */
+.acct .kv .acct-name{word-break:keep-all;overflow-wrap:break-word}
+/* Timetable week view: the current-time line and its dot pass behind class blocks, so block titles stay readable. */
+.nowline{z-index:0}
+.blk{z-index:1}
