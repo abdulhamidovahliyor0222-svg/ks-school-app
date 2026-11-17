@@ -92,8 +92,30 @@ export class UserStore {
     // A value the store already read in this request is not rewritten: /api/me, /api/feed and prefs
     // handlers used to re-save identical rows on every app open. Rows with a TTL still write (the TTL is data).
     if (!ttl && this.cache.has(k) && this.cache.get(k) === s) return;
-    this.cache.set(k, s);
+    // Cache only AFTER the write: if D1 throws, the row is not saved, and a later identical put in the same
+    // request must not be skipped as "already cached" (that used to silently lose the write).
     await this.write(k, s, ttl);
+    this.cache.set(k, s);
+  }
+  // Counted daily budget (AI uses): increment and cap in ONE statement, so two requests in flight cannot both
+  // pass the cap. Returns { ok, n } with the value the counter holds afterwards (never above the cap).
+  async incr(k, cap, ttlSec) {
+    if (this.db) {
+      this.q++;
+      const r = await this.db.prepare("INSERT INTO user_kv (uid, k, v, exp) VALUES (?1, ?2, '1', ?3) ON CONFLICT(uid, k) DO UPDATE SET v = CAST(user_kv.v AS INTEGER) + 1, exp = ?3 WHERE CAST(user_kv.v AS INTEGER) < ?4").bind(this.uid, k, ttlSec ? Date.now() + ttlSec * 1000 : null, cap).run();
+      const ok = !!(r && r.meta && r.meta.changes);
+      this.q++;
+      const row = await this.db.prepare('SELECT v FROM user_kv WHERE uid = ?1 AND k = ?2').bind(this.uid, k).first();
+      const n = row ? Math.min(cap, Number(row.v) || 0) : 0;
+      this.cache.set(k, row ? String(n) : null);
+      return { ok: ok && n > 0, n };
+    }
+    const cur = Number(this.cache.has(k) ? this.cache.get(k) : await this.kv.get(this.pk(k))) || 0;
+    if (cur >= cap) { this.cache.set(k, String(cur)); return { ok: false, n: cur }; }
+    const n = cur + 1;
+    await this.kv.put(this.pk(k), String(n), ttlSec ? { expirationTtl: ttlSec } : undefined);
+    this.cache.set(k, String(n));
+    return { ok: true, n };
   }
   async delete(k) {
     this.cache.set(k, null); this.broken.delete(k);
@@ -204,13 +226,21 @@ export async function purgeExpired(env) {
 
 // ---- app-wide cap on outgoing portal sign-in attempts (no single student can hammer the portal) ----
 export const PORTAL_RATE_MAX = 20;
+let slotWarned = false;
+// FAIL OPEN: the cap is a courtesy limit, never a lock on students' accounts. If the portal_rate table is missing
+// (migration 0006 not applied yet) or D1 is unhealthy, log once and let the sign-in attempt through.
 export async function takePortalSlot(env, now = Date.now()) {
   if (!env.DB) return { ok: true }; // KV fallback has no shared minute counter; D1 is production
   const minute = Math.floor(now / 60000);
-  // The WHERE on DO UPDATE leaves n at the cap and reports changes = 0, so the caller knows it was refused.
-  const r = await env.DB.prepare('INSERT INTO portal_rate (minute, n) VALUES (?1, 1) ON CONFLICT(minute) DO UPDATE SET n = n + 1 WHERE portal_rate.n < ?2').bind(minute, PORTAL_RATE_MAX).run();
-  const ok = !!(r && r.meta && r.meta.changes);
-  return ok ? { ok: true } : { ok: false, retryAfter: Math.max(1, 60 - Math.floor((now % 60000) / 1000)) };
+  try {
+    // The WHERE on DO UPDATE leaves n at the cap and reports changes = 0, so the caller knows it was refused.
+    const r = await env.DB.prepare('INSERT INTO portal_rate (minute, n) VALUES (?1, 1) ON CONFLICT(minute) DO UPDATE SET n = n + 1 WHERE portal_rate.n < ?2').bind(minute, PORTAL_RATE_MAX).run();
+    const ok = !!(r && r.meta && r.meta.changes);
+    return ok ? { ok: true } : { ok: false, retryAfter: Math.max(1, 60 - Math.floor((now % 60000) / 1000)) };
+  } catch (e) {
+    if (!slotWarned) { slotWarned = true; console.warn('[portal] rate table unavailable; allowing sign-in attempts:', String(e && e.message || e).slice(0, 120)); }
+    return { ok: true, degraded: true };
+  }
 }
 // Removes this user's translated private strings from the shared translation cache (called before a wipe).
 export async function purgeTrHashes(env, hashes) {

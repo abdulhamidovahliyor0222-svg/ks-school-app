@@ -1242,7 +1242,7 @@ export async function continueEclass(env, us, uid, origin) {
 }
 
 // Portal sync with the student's saved (or just-typed) password. Never prompts for an OTP: e-class refreshes only when a saved session is alive.
-export async function runPrivateSync(env, us, uid, origin, source, { force = false, password = '', remember = false } = {}) {
+export async function runPrivateSync(env, us, uid, origin, source, { force = false, password = '', keep = false } = {}) {
   const st = await getState(us); const ps = st.privateSync; const now = Date.now();
   if (!secretsReady(env)) return { ok: false, status: 'error', error: 'not_configured' };
   const cred = await us.get('cred', 'json');
@@ -1270,7 +1270,8 @@ export async function runPrivateSync(env, us, uid, origin, source, { force = fal
     return { ok: false, status: 'busy', error: 'busy', rateLimited: true, retryAfter: L.retryAfter, message: msg };
   }
   if (L.rejected) { await setSync(us, { status: 'login_blocked', portal: { ok: false, at: startedAt, error: 'login rejected' }, ...failedRun(Date.now()), message: L.guard.hard ? HARD_MSG : REJECT_MSG + ' Sign in again with your current password.' }); return { ...blockedResp(L.guard), error: 'wrong' }; }
-  if (password && remember) await us.put('cred', JSON.stringify({ id: cred.id, pw: password }));
+  // ONE consent flag ("Stay signed in"): on keeps the password, off stores only the student ID and removes any copy.
+  if (password) await us.put('cred', JSON.stringify(keep ? { id: cred.id, pw: password } : { id: cred.id }));
   const portal = await scrapePortalJar(L.jar, L.menu);
   await debugPut(env, us, uid, 'portal', { at: startedAt, shapes: portal.shapes, errors: portal.errors });
   await savePortalProfile(us, portal.profile);
@@ -1658,7 +1659,7 @@ const handler = {
         }
         if (p === '/api/sync' && req.method === 'POST') {
           const b = await req.json().catch(() => ({}));
-          const r = await runPrivateSync(env, us, uid, origin, 'app', { password: typeof b.password === 'string' ? b.password.slice(0, 128) : '', remember: !!b.remember });
+          const r = await runPrivateSync(env, us, uid, origin, 'app', { password: typeof b.password === 'string' ? b.password.slice(0, 128) : '', keep: b.keep === true });
           return json({ ...r, privateSync: (await getState(us)).privateSync });
         }
         if (p === '/api/eclass/connect' && req.method === 'POST') {
@@ -1734,15 +1735,16 @@ const handler = {
         if (p === '/private/eclass-ai' && req.method === 'POST') {
           const allow = String(env.ECLASS_AI_PREFIXES || '').split(',').map(x => x.trim()).filter(Boolean);
           if (!allow.length) return json({ ok: false, error: 'not_configured' }, 501);
-          // Daily per-user budget, keyed by KST date. The meter in the app reads the same counter from /api/feed.
-          const aiD = aiDay(); const aiUsed = +(await us.get(aiD.key) || 0);
-          const usage = { limit: AI_DAY_LIMIT, used: aiUsed, left: Math.max(0, AI_DAY_LIMIT - aiUsed), resetAt: aiD.resetAt };
-          if (aiUsed >= AI_DAY_LIMIT) return json({ ok: false, error: 'rate_limited', ai: usage }, 429);
-          await us.put(aiD.key, String(aiUsed + 1), { expirationTtl: 2 * 86400 });
-          const nextUsage = { ...usage, used: aiUsed + 1, left: Math.max(0, AI_DAY_LIMIT - aiUsed - 1) };
+          const aiD = aiDay();
+          const aiUsage = async () => { const used = +(await us.get(aiD.key) || 0); return { limit: AI_DAY_LIMIT, used, left: Math.max(0, AI_DAY_LIMIT - used), resetAt: aiD.resetAt }; };
+          // Validate the request BEFORE spending a use: a bad or foreign URL must never cost one of the 30.
           const b = await req.json().catch(() => ({}));
           const pick = allowTarget(allow, b.url);
-          if (!pick.url) return json({ ok: false, error: pick.error, ai: nextUsage }, 400);
+          if (!pick.url) return json({ ok: false, error: pick.error, ai: await aiUsage() }, 400);
+          // One atomic increment that stops at the cap, so two requests in flight cannot both take the last use.
+          const spent = await us.incr(aiD.key, AI_DAY_LIMIT, 2 * 86400);
+          const nextUsage = { limit: AI_DAY_LIMIT, used: spent.n, left: Math.max(0, AI_DAY_LIMIT - spent.n), resetAt: aiD.resetAt };
+          if (!spent.ok) return json({ ok: false, error: 'rate_limited', ai: nextUsage }, 429);
           const target = pick.url.href;
           const saved = await us.get('eclass:jar', 'json'); if (!saved) return json({ ok: false, error: 'no_session', hint: 'connect e-class first', ai: nextUsage }, 409);
           const jar = new Jar(saved, 3); const method = ['GET', 'POST', 'PUT'].includes(b.method) ? b.method : 'POST';

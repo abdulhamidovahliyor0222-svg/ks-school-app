@@ -189,7 +189,9 @@
     "contactTitle": "Contact",
     "contactBody": "Ali, the student who made this app: support@example.com, or through {handle}.",
     "thirdTitle": "Who else processes data",
-    "thirdBody": "Cloudflare hosts the app and its database; Telegram provides your sign-in identity and sends your notifications; Sentry receives error reports; LG EXAONE and Cloudflare Workers AI translate Korean notices into English. Nothing else receives your data, and it is never sold."
+    "thirdBody": "Cloudflare hosts the app and its database; Telegram provides your sign-in identity and sends your notifications; Sentry receives error reports; LG EXAONE and Cloudflare Workers AI translate Korean notices into English. Nothing else receives your data, and it is never sold.",
+    "fpTitle": "If the portal rejects a password",
+    "fpBody": "We keep a one-way fingerprint (an HMAC, not the password) of a rejected password, so the app never retries a known-wrong password. It is deleted after a successful sign-in."
   },
   "login": {
     "title": "Sign in with your",
@@ -648,7 +650,7 @@
     "syncYourPortal": "Sync your portal",
     "passwordOnceHint": "You chose not to stay signed in, so the app needs your portal password for this one request. It is used once and not stored unless you switch Remember on.",
     "pausedLater": "Sign-in is paused to protect your account. Try again later.",
-    "rememberEncrypted": "Remember (encrypted)"
+    "staySignedIn": "Stay signed in"
   },
   "delete": {
     "title": "Delete my account & data",
@@ -1154,6 +1156,8 @@
     "neverTitle": "Never shared, never sent to AI",
     "neverBody": "Every saved value belongs to your verified Telegram account; other students cannot read it. The password is never sent to the AI assistant, never shown back to you in the app, and never sold.",
     "removeTitle": "How to remove it",
-    "removeBody": "Sign out removes the saved password and the e-class session. “Disconnect e-class” removes the e-class session only. “Forget password” removes the saved password only. “Delete my account & data” erases every row the app stores for you."
+    "removeBody": "Sign out removes the saved password and the e-class session. “Disconnect e-class” removes the e-class session only. “Forget password” removes the saved password only. “Delete my account & data” erases every row the app stores for you.",
+    "fpTitle": "If the portal rejects a password",
+    "fpBody": "We keep a one-way fingerprint (an HMAC, not the password) of a rejected password, so the app never retries a known-wrong password. It is deleted after a successful sign-in."
   }
 }

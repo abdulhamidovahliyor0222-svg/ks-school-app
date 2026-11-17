@@ -2,7 +2,7 @@
 // the app-wide portal sign-in cap, server-side invite prompt, daily AI meter, and password-page copy.
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import w, { CONSENT_VERSION } from './worker.js';
+import w, { CONSENT_VERSION, issueSession } from './worker.js';
 import { UserStore } from './store.js';
 import { makeD1, makeKV } from './d1mock.mjs';
 
@@ -168,4 +168,83 @@ console.log('\n# password page copy (en, uz, ru)');
   }
   const app = fs.readFileSync('public/app.js', 'utf8');
   ok(app.includes('data-sub="password"') && app.includes("tx('password.title')"), 'Account → new sub-screen is linked');
+}
+
+console.log('\n# AI cap: a bad request spends nothing, a good one spends exactly one');
+{
+  const env = mkEnv(); const U = '9106'; const l = await signIn(env, U, 'a202399006');
+  const date = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10); const key = 'ai:d:' + date;
+  const bad = await call(env, '/private/eclass-ai', { m: 'POST', uid: U, token: l.body.token, b: { url: 'https://evil.example/x' } });
+  ok(bad.status === 400 && bad.body.ai.used === 0 && bad.body.ai.left === 30, 'a URL outside the allowlist is refused without spending a use');
+  ok(!env.DB.raw.prepare('SELECT v FROM user_kv WHERE uid = ?1 AND k = ?2').get(U, key), 'and no counter row is written');
+  const good = await call(env, '/private/eclass-ai', { m: 'POST', uid: U, token: l.body.token, b: { url: 'https://canvas.ks.ac.kr/api/v1/x', method: 'GET' } });
+  ok(good.status === 409 && good.body.ai.used === 1 && good.body.ai.left === 29, 'a valid request spends exactly one use');
+  const feed = await call(env, '/api/feed', { uid: U, token: l.body.token });
+  ok(feed.body.eclass.ai.used === 1 && feed.body.eclass.ai.left === 29, 'the meter reads the same counter');
+  env.DB.raw.prepare('UPDATE user_kv SET v = ?1 WHERE uid = ?2 AND k = ?3').run('30', U, key);
+  const over = await call(env, '/private/eclass-ai', { m: 'POST', uid: U, token: l.body.token, b: { url: 'https://canvas.ks.ac.kr/api/v1/x' } });
+  ok(over.status === 429 && over.body.ai.left === 0 && env.DB.raw.prepare('SELECT v FROM user_kv WHERE uid = ?1 AND k = ?2').get(U, key).v === '30', 'the counter never passes the cap');
+}
+
+console.log('\n# store: a failed write cannot poison the cache');
+{
+  const env = mkEnv(); const us = new UserStore(env, '9107');
+  const write = us.write.bind(us); let boom = true;
+  us.write = async (...a) => { if (boom) { boom = false; throw new Error('d1 unavailable'); } return write(...a); };
+  let threw = false; try { await us.put('probe', 'v1'); } catch { threw = true; }
+  ok(threw, 'the failed put reports the error');
+  const c = countWrites(env);
+  await us.put('probe', 'v1');
+  ok(c.n === 1, 'the same put after the failure still writes (was ' + c.n + ')');
+  ok((await new UserStore(env, '9107').get('probe')) === 'v1', 'and the value is really stored');
+}
+
+console.log('\n# portal cap fails open when its table is missing');
+{
+  const env = mkEnv(); const U = '9108'; await setup(env, U);
+  env.DB.raw.exec('DROP TABLE portal_rate');
+  const before = mock.portalHits;
+  const r = await call(env, '/api/login', { m: 'POST', uid: U, b: { id: 'a202399008', password: 'Correct-Pass-9!' } });
+  ok(r.status === 200 && r.body.ok === true, 'sign-in still works without portal_rate (migration not applied)');
+  ok(mock.portalHits > before, 'the portal request is made instead of a false "many students" refusal');
+}
+
+console.log('\n# "Stay signed in": one opt-in flag, off means no saved password');
+{
+  const app = fs.readFileSync('public/app.js', 'utf8');
+  ok(/S\.login = S\.login \|\| \{ keep: false \}/.test(app), 'the sign-in switch starts OFF');
+  ok(!/keep !== false/.test(app), 'no "default on" keep check remains');
+  ok(app.includes('S.login.keep = !S.login.keep') && app.includes("keep: keep === true"), 'both password switches send the same keep flag');
+  ok(!/ppw\.remember|remember:\s*(!!)?remember|remember: !!/.test(app), 'the second password-consent flag is gone from the client');
+  ok(app.includes("privacyHtml()") && app.includes("data-act=\"passwordhow\""), 'the password screen links to the privacy notice');
+}
+{
+  const mk = async (uid, sid, keep) => {
+    const env = mkEnv(); await setup(env, uid);
+    const us = new UserStore(env, uid); await us.put('cred', JSON.stringify({ id: sid, pw: 'Old-Pass-9!' }));
+    const token = (await issueSession(env, us, uid, true)).token;
+    const r = await call(env, '/api/sync', { m: 'POST', uid, token, b: { password: 'Correct-Pass-9!', keep } });
+    return { r, cred: await new UserStore(env, uid).get('cred', 'json') };
+  };
+  const off = await mk('9109', 'a202399009', false);
+  ok(off.r.status === 200 && off.cred && off.cred.id && !off.cred.pw, 'keep off runs the sync and deletes the saved password');
+  const on = await mk('9110', 'a202399010', true);
+  ok(on.r.status === 200 && on.cred && on.cred.pw === 'Correct-Pass-9!', 'keep on saves the password');
+}
+
+console.log('\n# privacy notice: retention, processors, contact (en, uz, ru)');
+{
+  for (const l of ['en', 'uz', 'ru']) {
+    const d = JSON.parse(fs.readFileSync('locales/' + l + '.json', 'utf8'));
+    const all = JSON.stringify(d);
+    ok(/180/.test(all), l + ': the 180-day retention is stated');
+    ok(/Cloudflare/.test(all) && /Telegram/.test(all) && /Sentry/.test(all) && /EXAONE/.test(all) && /Workers AI/.test(all), l + ': every processor is named');
+    ok(/support@example.com/.test(all), l + ': the privacy contact is published');
+    ok(!!d.privacy.thirdTitle && !!d.privacy.thirdBody && !!d.privacy.fpBody && !!d.consent.keepBody && !!d.consent.thirdBody, l + ': retention, third-party and fingerprint text exist');
+    ok(!!d.materials.viewEclass && !!d.login.stayOff && !!d.account.staySignedIn && !d.account.rememberEncrypted, l + ': one "Stay signed in" name, download-view label, optional copy');
+    ok(/'Stay signed in'|Tizimda qolish|Оставаться в системе|Stay signed in/.test(d.account.staySignedIn), l + ': the switch keeps its one name');
+  }
+  const wsrc = fs.readFileSync('worker.js', 'utf8');
+  ok(CONSENT_VERSION === '2026-11-17' && fs.readFileSync('public/app.js', 'utf8').includes("CONSENT_V = '2026-11-17'"), 'the consent version was bumped on both sides');
+  ok(/portal:lock/.test(wsrc) && /await us.delete\('portal:lock'\)/.test(wsrc), 'the rejected-password fingerprint is cleared after a successful sign-in');
 }

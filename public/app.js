@@ -1438,6 +1438,7 @@ function passwordFactsHtml() {
   return `<div class="pn">
     ${h(tx('password.sentTitle'), tx('password.sentBody'))}
     ${h(tx('password.savedTitle'), tx('password.savedBody'))}
+    ${h(tx('password.fpTitle'), tx('password.fpBody'))}
     ${h(tx('password.eclassTitle'), tx('password.eclassBody'))}
     ${h(tx('password.neverTitle'), tx('password.neverBody'))}
     ${h(tx('password.removeTitle'), tx('password.removeBody'))}
@@ -1823,6 +1824,7 @@ function privacyHtml() {
     <h4>${esc(tx('privacy.neverTitle'))}</h4><p>${esc(tx('privacy.neverBody'))}</p>
     <h4>${esc(tx('privacy.keepTitle'))}</h4><p class="strong">${esc(tx('privacy.keepBody'))}</p>
     <h4>${esc(tx('privacy.thirdTitle'))}</h4><p class="strong">${esc(tx('privacy.thirdBody'))}</p>
+    <h4>${esc(tx('privacy.fpTitle'))}</h4><p>${esc(tx('privacy.fpBody'))}</p>
     <h4>${esc(tx('privacy.whyTitle'))}</h4><p>${esc(tx('privacy.whyBody'))}</p>
     <h4>${esc(tx('privacy.whereTitle'))}</h4><p>${esc(tx('privacy.whereBody'))}</p>
     <h4>${esc(tx('privacy.controlsTitle'))}</h4><p>${esc(tx('privacy.controlsBody'))}</p>
@@ -2383,21 +2385,21 @@ async function refreshData() {
 
 // ---- password prompt ----
 function askPassword(kind) {
-  S.ppw = { kind, remember: false };
+  S.ppw = { kind, keep: false };
   openSheet(`<div class="sh-hero" style="--c:#7B3FE4"><div class="k">${esc(tx('account.passwordNeeded'))}</div><h3>${esc(kind === 'connect' ? tx('home.connectEclass') : tx('account.syncYourPortal'))}</h3><p>${esc(tx('account.passwordOnceHint'))}</p></div>
     <label class="fld" style="margin-top:16px"><span>${esc(tx('login.password'))}</span><div class="lg-in"><input id="ppw" type="password" autocomplete="current-password" placeholder="${esc(tx('login.placeholderPw'))}"><button type="button" class="lg-eye" data-act="ppweye" aria-label="${esc(tx('login.showPw'))}">${EYE}</button></div></label>
-    <button class="act" data-act="ppwtoggle" style="margin-top:14px;height:auto;padding:8px 12px;color:var(--tx)"><span class="sw ${S.ppw.remember ? 'on' : ''}" id="ppwSw"></span> ${esc(tx('account.rememberEncrypted'))}</button>
+    <button class="act" data-act="ppwtoggle" style="margin-top:14px;height:auto;padding:8px 12px;color:var(--tx)"><span class="sw ${S.ppw.keep ? 'on' : ''}" id="ppwSw"></span> ${esc(tx('account.staySignedIn'))}</button>
     <div class="lg-err" id="ppwErr" role="alert"></div>
     <button class="btn full" style="margin-top:14px" data-act="ppwgo">${esc(tx('common.continue'))}</button>`);
 }
 async function submitPassword() {
   const pw = ($('#ppw') || {}).value || ''; const err = $('#ppwErr');
   if (!pw) { if (err) err.textContent = tx('login.enterPw'); return; }
-  const { kind, remember } = S.ppw || {};
+  const { kind, keep } = S.ppw || {};
   const b = document.querySelector('[data-act="ppwgo"]'); if (b) { b.disabled = true; b.innerHTML = '<span class="spin2"></span>' + esc(tx('common.working')); }
   if (kind === 'connect') { closeSheet(); S.connect = S.connect || { step: 'start' }; connectStart(pw); return; }
   try {
-    const r = await api('/api/sync', { password: pw, remember: !!remember });
+    const r = await api('/api/sync', { password: pw, keep: keep === true });
     if (S.data) S.data.state.privateSync = r.privateSync || S.data.state.privateSync;
     closeSheet(); hap('ok');
     if (r.status === 'needs_password') { askPassword('sync'); return; }
@@ -2602,7 +2604,7 @@ document.addEventListener('click', async e => {
   if (a === 'retryaccount') { if (S.aLoading) return; S.aLoading = 1; loadAccount().then(() => { S.aLoading = 0; render(); }); return; }
   if (a === 'retryinvite') { S.inviteErr = null; loadInvite(true).then(() => { if (S.sub === 'invite') render(); }); return; }
   if (a === 'ppweye') { const i = $('#ppw'); if (!i) return; const show = i.type === 'password'; i.type = show ? 'text' : 'password'; t.innerHTML = show ? EYE_OFF : EYE; t.setAttribute('aria-label', show ? tx('login.hidePw') : tx('login.showPw')); return; }
-  if (a === 'ppwtoggle') { S.ppw.remember = !S.ppw.remember; const sw = $('#ppwSw'); if (sw) sw.classList.toggle('on', S.ppw.remember); hap('sel'); return; }
+  if (a === 'ppwtoggle') { S.ppw.keep = !S.ppw.keep; const sw = $('#ppwSw'); if (sw) sw.classList.toggle('on', S.ppw.keep); hap('sel'); return; }
   if (a === 'ppwgo') { submitPassword(); return; }
   if (a === 'forgetpw') { forgetPassword(); return; }
   if (a === 'eclassreconnect') { showConnect(); return; }
