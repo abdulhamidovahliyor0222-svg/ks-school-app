@@ -945,6 +945,9 @@ html:has(#nav:not([style*="display: none"]):not([style*="display:none"])) .stack
 /* Round 1: home order (due soon first) + visible sync steps with a forward-only bar */
 .home-top{padding-bottom:0}
 .sync-slot{margin-top:var(--space-4)}
+/* background sync on app open: one slim line, so the Home screen stays usable */
+.sync-inline{display:flex;align-items:center;gap:var(--space-2);margin:var(--space-2) 0 0;padding:0 var(--space-1);font:600 var(--text-sm)/var(--leading-sm) var(--font-sans);color:var(--color-text-2)}
+.sync-inline .spin2{border-color:color-mix(in srgb,var(--color-brand-violet) 25%,transparent);border-top-color:var(--color-brand-violet)}
 .sync-prog .sp-steps{list-style:none;margin:0;padding:var(--space-1) var(--space-4) var(--space-3);display:flex;flex-direction:column;gap:var(--space-3)}
 .sp-step{display:flex;gap:var(--space-3);align-items:flex-start;color:var(--color-text-3)}
 .sp-dot{flex:none;width:var(--space-5);height:var(--space-5);margin-top:var(--space-0-5);border-radius:var(--radius-pill);border:var(--space-0-5) solid currentColor;display:grid;place-items:center;font-style:normal}

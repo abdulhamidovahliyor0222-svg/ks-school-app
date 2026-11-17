@@ -239,7 +239,9 @@
     "alreadyRunning": "Kirish allaqachon davom etmoqda. Biroz kuting.",
     "alreadyRunningWait": "Kirish allaqachon davom etmoqda. {time} dan soʻng qayta urinib koʻring.",
     "trySignInAgain": "Endi qayta kirishingiz mumkin.",
-    "stillSigningIn": "Kirish hali ham davom etmoqda. Iltimos, kuting…"
+    "stillSigningIn": "Kirish hali ham davom etmoqda. Iltimos, kuting…",
+    "manySigningIn": "Hozir koʻplab talabalar tizimga kirmoqda. Bir daqiqadan soʻng qayta urinib koʻring.",
+    "passwordHow": "Parolim qanday saqlanadi?"
   },
   "gate": {
     "serverDown": "Serverga ulanib boʻlmadi",
@@ -804,7 +806,9 @@
     "stepEclassHint": "Topshiriqlar va muddatlar «Yaqin muddatlar» boʻlimida chiqadi.",
     "eta": "Taxminan {n} soniya qoldi",
     "stalled": "Odatdagidan uzoqroq davom etmoqda.",
-    "retry": "Qayta urinish"
+    "retry": "Qayta urinish",
+    "updatingInline": "E-classdan yangilanmoqda…",
+    "lastUpdated": "Oxirgi yangilanish: {when}"
   },
   "month": {
     "janShort": "yan",
@@ -1013,7 +1017,12 @@
     "send": "Yuborish",
     "emptyReply": "(boʻsh javob)",
     "sessionEnded": "E-class sessiyasi tugadi. Sinxronlab, yangi kod kiriting.",
-    "error": "Xato: {message}"
+    "error": "Xato: {message}",
+    "usesLeft": "Bugun qolgan AI urinishlari: {total} dan {left}",
+    "noUsesLeftTitle": "Kunlik AI limiti tugadi",
+    "noUsesLeft": "AI urinishlari KST yarim kechada (soat {time}) yangilanadi.",
+    "timeout": "AI javob berishga ulgurmadi. Qayta urinib koʻring.",
+    "retry": "Qayta urinish"
   },
   "sheet": {
     "professor": "Professor",
@@ -1116,5 +1125,25 @@
     "skipBio": "Faqat PIN",
     "manageHint": "Qulf faqat shu ilovaga tegishli. Portal sessiyasi shifrlangan holda qoladi.",
     "currentPin": "Joriy PIN ni kiriting"
+  },
+  "data": {
+    "updatedEclass": "E-classdan · {when} yangilandi",
+    "updatedPortal": "Portaldan · {when} yangilandi",
+    "updatedBoth": "Portal va e-classdan · {when} yangilandi"
+  },
+  "password": {
+    "title": "Parolingiz qanday saqlanadi",
+    "sub": "Ilova portal parolingiz bilan nima qiladi va nima qilmaydi",
+    "hint": "Nima saqlanishi va uni qanday oʻchirish mumkinligi",
+    "sentTitle": "HTTPS orqali bizning serverga yuboriladi",
+    "sentBody": "Tizimga kirganingizda talaba ID raqamingiz va portal parolingiz HTTPS orqali ilova serveriga yuboriladi. Server sizning nomingizdan Kyungsung portaliga kiradi va faqat shu ilova uchun sessiya qaytaradi.",
+    "savedTitle": "Faqat “Tizimda qolish” tanlansa saqlanadi",
+    "savedBody": "“Tizimda qolish” yoqilganda parol keyingi sinxronlashda qayta soʻralmasligi uchun saqlanadi. U saqlashdan oldin AES-256-GCM bilan shifrlanadi va shifrlash Telegram hisobingizga bogʻlanadi, shuning uchun koʻchirilgan qiymatni boshqa hech kim ocholmaydi. Oʻchirilganda faqat talaba ID raqami saqlanadi.",
+    "eclassTitle": "E-class sessiya kukilari",
+    "eclassBody": "E-class ulangan holda qolishi uchun ilova e-class sessiya kukilarini xuddi shu AES-256-GCM usulida shifrlab saqlaydi. Ular ilovadan foydalanganda yangilanadi va sessiya tugaganda yoki uzilganda oʻchiriladi.",
+    "neverTitle": "Hech qachon boʻlishilmaydi, AI ga yuborilmaydi",
+    "neverBody": "Har bir saqlangan qiymat tasdiqlangan Telegram hisobingizga tegishli; boshqa talabalar uni oʻqiy olmaydi. Parol AI yordamchisiga yuborilmaydi, ilovada qayta koʻrsatilmaydi va sotilmaydi.",
+    "removeTitle": "Uni qanday oʻchirish mumkin",
+    "removeBody": "Chiqish saqlangan parolni va e-class sessiyasini oʻchiradi. “E-class uzish” faqat e-class sessiyasini oʻchiradi. “Parolni unutish” faqat saqlangan parolni oʻchiradi. “Hisobim va maʼlumotlarimni oʻchirish” ilova siz uchun saqlagan barcha qatorlarni oʻchiradi."
   }
 }

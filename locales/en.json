@@ -239,7 +239,9 @@
     "alreadyRunning": "A sign-in is already running. Wait a moment.",
     "alreadyRunningWait": "A sign-in is already running. Try again in {time}.",
     "trySignInAgain": "You can sign in now.",
-    "stillSigningIn": "Sign-in is still running. Please wait…"
+    "stillSigningIn": "Sign-in is still running. Please wait…",
+    "manySigningIn": "Many students are signing in right now. Try again in a minute.",
+    "passwordHow": "How is my password handled?"
   },
   "gate": {
     "serverDown": "Can’t reach the server",
@@ -804,7 +806,9 @@
     "stepEclassHint": "Assignments and deadlines will show up under Due soon.",
     "eta": "About {n}s left",
     "stalled": "This is taking longer than usual.",
-    "retry": "Retry"
+    "retry": "Retry",
+    "updatingInline": "Updating from e-class…",
+    "lastUpdated": "Last updated {when}"
   },
   "month": {
     "janShort": "Jan",
@@ -1013,7 +1017,12 @@
     "send": "Send",
     "emptyReply": "(empty reply)",
     "sessionEnded": "E-class session ended. Sync and enter a new code.",
-    "error": "Error: {message}"
+    "error": "Error: {message}",
+    "usesLeft": "AI uses left today: {left} of {total}",
+    "noUsesLeftTitle": "Daily AI limit reached",
+    "noUsesLeft": "AI uses reset at midnight KST ({time}).",
+    "timeout": "The AI took too long to answer. Try again.",
+    "retry": "Retry"
   },
   "sheet": {
     "professor": "Professor",
@@ -1116,5 +1125,25 @@
     "skipBio": "PIN only",
     "manageHint": "The lock is only on this app. Your portal session stays encrypted.",
     "currentPin": "Enter your current PIN"
+  },
+  "data": {
+    "updatedEclass": "From e-class · updated {when}",
+    "updatedPortal": "From portal · updated {when}",
+    "updatedBoth": "From portal & e-class · updated {when}"
+  },
+  "password": {
+    "title": "How your password is handled",
+    "sub": "What the app does and does not do with your portal password",
+    "hint": "What is stored, and how to remove it",
+    "sentTitle": "Sent over HTTPS to our server",
+    "sentBody": "When you sign in, your student ID and portal password are sent over HTTPS to the app’s server. The server signs in to the Kyungsung portal on your behalf, then returns only a session for this app.",
+    "savedTitle": "Saved only if you choose “Stay signed in”",
+    "savedBody": "With Stay signed in on, the password is saved so sync can run without asking again. It is encrypted with AES-256-GCM before storage, and the encryption is bound to your Telegram account, so a copied value cannot be opened by anyone else. With it off, only your student ID is saved.",
+    "eclassTitle": "E-class session cookies",
+    "eclassBody": "To keep e-class connected, the app stores the session cookies from e-class, encrypted with the same AES-256-GCM method. They are refreshed while you use the app and deleted when the session ends or you disconnect.",
+    "neverTitle": "Never shared, never sent to AI",
+    "neverBody": "Every saved value belongs to your verified Telegram account; other students cannot read it. The password is never sent to the AI assistant, never shown back to you in the app, and never sold.",
+    "removeTitle": "How to remove it",
+    "removeBody": "Sign out removes the saved password and the e-class session. “Disconnect e-class” removes the e-class session only. “Forget password” removes the saved password only. “Delete my account & data” erases every row the app stores for you."
   }
 }

@@ -12,7 +12,7 @@ const LABEL = { news: 'News', scholar: 'Scholarships', jobs: 'Jobs', eclass: 'E-
 const DNAME = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' };
 const VIEWS_OK = ['home', 'timetable', 'perf', 'updates', 'more', 'account'];
 const tabAlias = Q.get('tab') === 'grades' ? 'perf' : Q.get('tab');
-const S = { data: null, me: null, feedPre: null, acct: null, consent: null, connect: null, ppw: null, aLoading: 0, view: VIEWS_OK.includes(tabAlias) ? tabAlias : 'home', sub: Q.get('sub') || null, seg: {}, q: '', loading: true, err: null, sort: 'score', calSel: null, calMonth: null, celebrated: false, refresh: null, gradPlanOpen: false };
+const S = { data: null, me: null, feedPre: null, acct: null, consent: null, connect: null, ppw: null, aLoading: 0, view: VIEWS_OK.includes(tabAlias) ? tabAlias : 'home', sub: Q.get('sub') || null, seg: {}, q: '', loading: true, err: null, sort: 'score', calSel: null, calMonth: null, celebrated: false, refresh: null, gradPlanOpen: false, userSync: false };
 if (Q.get('seg') === 'day' || Q.get('seg') === 'week') S.seg.tt = Q.get('seg');
 if (Q.get('seg')) S.seg.asg = Q.get('seg') === 'day' ? undefined : Q.get('seg');
 if (['deadlines', 'calendar', 'attendance', 'settings', 'sync', 'contacts', 'compose', 'assignments', 'assignment', 'submit', 'account', 'invite', 'materials'].includes(Q.get('tab'))) { S.view = 'more'; S.sub = Q.get('tab'); }
@@ -377,7 +377,7 @@ async function applockEnableBio(on) {
 // successful syncs and then showed a timeout error while the server kept working.
 // Portal login often takes longer than a short fetch abort. Never use a short cap on /api/login:
 // aborting leaves the server lock held, and a retry becomes a 409 "already running".
-const API_TIMEOUTS = { '/api/sync': 60000, '/api/sync/continue': 35000, '/api/eclass/connect': 30000, '/api/login': 90000, '/api/feed': 20000 };
+const API_TIMEOUTS = { '/api/sync': 60000, '/api/sync/continue': 35000, '/api/eclass/connect': 30000, '/api/login': 90000, '/api/feed': 20000, '/private/eclass-ai': 25000 };
 async function api(path, body, opts) {
   if (DEMO) return window.demoApi(path, body);
   const pth = String(path).split('?')[0];
@@ -441,6 +441,12 @@ function maybeSwitchStudent(sid) {
   rememberSid(sid);
 }
 const isNew = it => Date.now() - (it.ts || 0) < 2 * 864e5;
+// Source + freshness line for a section: both are known from the sync state, so nothing extra is requested.
+function dataSrc(src) {
+  const ps = (S.data && S.data.state.privateSync) || {};
+  const key = src === 'portal' ? 'data.updatedPortal' : src === 'both' ? 'data.updatedBoth' : 'data.updatedEclass';
+  return `<p class="note src-line" style="margin:6px 4px 10px">${esc(tx(key, { when: ago(ps.lastSynced) }))}</p>`;
+}
 function notices() {
   const a = all(); const p = priv().filter(i => ['notice', 'announcement'].includes(i.type));
   return p.concat(a.news, a.scholar, a.jobs).sort((x, y) => (L.parseDate(y.date) || new Date(y.ts || 0)) - (L.parseDate(x.date) || new Date(x.ts || 0)) || (y.ts || 0) - (x.ts || 0));
@@ -479,8 +485,9 @@ function syncState() {
 }
 const SYNC_STEP_KEYS = [['sync.stepLogin', 'sync.stepLoginHint'], ['sync.stepCourses', 'sync.stepCoursesHint'], ['sync.stepEclass', 'sync.stepEclassHint']];
 // Visible sync steps (logging in -> courses -> e-class), one short line each saying what the app will show. Doubles as onboarding.
-function syncProgressHtml(s = syncState()) {
-  if (!s.steps) { S.syncTracked = false; S.syncStart = null; S.syncPct = 0; return ''; }
+function syncProgressHtml(s = syncState(), force) {
+  if (!s.steps) { S.syncTracked = false; S.syncStart = null; S.syncPct = 0; S.userSync = false; return ''; }
+  if (!force && !S.userSync) return ''; // background sync on app open stays non-blocking
   if (!S.syncTracked) { S.syncTracked = true; track('sync_progress', { force: true }); }
   if (!S.syncStart) { S.syncStart = Date.now(); S.syncPct = 0; }
   const prevPct = S.syncPct, onScreen = !!document.querySelector('.sync-prog');
@@ -494,6 +501,11 @@ function syncProgressHtml(s = syncState()) {
     <div class="sp-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${m.pct}"><i style="transform:scaleX(${(onScreen ? prevPct : m.pct) / 100})"></i></div>
     <span class="sp-eta">${esc(eta)}</span>
     ${m.stalled ? `<button type="button" class="btn full sp-retry" data-act="sync">${esc(tx('sync.retry'))}</button>` : ''}</div>`;
+}
+// Slim, non-blocking status for a background sync on app open. It disappears when the steps finish.
+function syncInlineHtml(s = syncState()) {
+  if (!s.steps || S.userSync) return '';
+  return `<div class="sync-inline" role="status" aria-live="polite"><span class="spin2"></span><span>${esc(tx('sync.updatingInline'))}</span></div>`;
 }
 // Once a second, move the bar and the estimate in place (no re-render); past the 60s limit re-render once to show Retry.
 function armSyncTick() {
@@ -758,7 +770,7 @@ const VIEWS = {
     const allN = nn.length ? nn : notices().slice(0, 3);
     const newCard = `<div class="card tight"><div class="card-h"><span class="title">${esc(tx('home.newForYou'))}</span>${nn.length ? `<span class="badge tint-brand">${esc(tx('home.nNew', { n: nn.length }))}</span>` : `<button class="link" data-go="updates">${esc(tx('home.seeAll'))}</button>`}</div>
       ${S.loading && !S.data && !S.err ? `<div class="wrap" style="padding:8px 16px 16px">${skel(2, 56)}</div>` : allN.length ? allN.map(it => `<button class="lrow" data-id="${esc(it.tab)}::${esc(it.id)}">${tileIcon('bell', 'tint-info')}<div class="main"><div class="t">${esc(it.title)}</div><div class="s">${esc([it.course || it.label || tabLabel(it.tab), isTranslated(it) ? tx('home.translated') : '', shortDate(it.date)].filter(Boolean).join(' · '))}</div></div><span class="chev">${ICO.chev}</span></button>`).join('') : `<div class="empty-card"><p>${esc(tx('home.noticesLand'))}</p></div>`}</div>`;
-    return hero + `<div class="stack home-top">${syncProgressHtml()}${dueCard}</div>` + stats + `<div class="stack tab-clear home-stack">${banners()}${whatsNewStrip()}${newCard}<button class="btn ghost full" data-act="refreshdata" style="color:var(--color-brand-text)">${esc(tx('home.refresh'))}</button></div>`;
+    return hero + `<div class="stack home-top">${syncInlineHtml()}${syncProgressHtml()}${dueCard}</div>` + stats + `<div class="stack tab-clear home-stack">${banners()}${whatsNewStrip()}${newCard}<button class="btn ghost full" data-act="refreshdata" style="color:var(--color-brand-text)">${esc(tx('home.refresh'))}</button></div>`;
   },
 
   timetable() {
@@ -832,7 +844,7 @@ const VIEWS = {
     if (P.best) flags.push(`<button class="flag g" data-course="${esc(P.best.key)}"><span class="fi">${ico('trend-up', 18)}</span><span class="ft">${esc(tx('grades.bestRow', { name: P.best.name, score: Math.round(P.best.pct) }))}</span></button>`);
     if (P.weakest && P.weakest !== P.best) flags.push(`<button class="flag b" data-course="${esc(P.weakest.key)}"><span class="fi">${ico('trend-down', 18)}</span><span class="ft">${esc(tx('grades.weakestRow', { name: P.weakest.name, score: Math.round(P.weakest.pct) }))}</span></button>`);
     P.atRisk.forEach(r => flags.push(`<button class="flag r" data-course="${esc(r.key)}"><span class="fi">${ico('warning', 18)}</span><span class="ft">${esc(r.name)} · ${esc((r.risk || []).map(riskText).join(', '))}</span></button>`));
-    return head + `<div class="stack stack-grades tab-clear">${hero}${gradCard(P)}${flags.length ? `<div class="flags">${flags.join('')}</div>` : ''}${list}${history(P)}</div>`;
+    return head + `<div class="stack stack-grades tab-clear">${hero}${gradCard(P)}${flags.length ? `<div class="flags">${flags.join('')}</div>` : ''}${dataSrc('portal')}${list}${history(P)}</div>`;
   },
 
   updates() {
@@ -848,7 +860,7 @@ const VIEWS = {
     } else if (S.loading && !S.data && !S.err) body = skel(6);
     else if (!items.length) body = `<div class="card empty-card"><div class="h3">${q ? esc(tx('updates.noMatches')) : esc(tx('updates.nothingYet'))}</div><p>${q ? esc(tx('updates.tryWord')) : esc(tx('updates.appearAuto'))}</p></div>`;
     else body = `<div class="card tight upd-list">${items.slice(0, 80).map(it => `<button class="lrow" data-id="${esc(it.tab)}::${esc(it.id)}">${tileIcon('bell', isNew(it) ? 'tint-brand' : 'tint-info')}<div class="main"><div class="t">${esc(it.title)}</div><div class="s">${esc([it.course || it.label || tabLabel(it.tab), isTranslated(it) ? tx('updates.translated') : '', shortDate(it.date)].filter(Boolean).join(' · '))}</div></div>${isNew(it) ? '<span class="badge tint-brand">' + esc(tx('updates.new')) + '</span>' : `<span class="chev">${ICO.chev}</span>`}</button>`).join('')}</div>`;
-    return head + `<div class="stack tab-clear">${newN && t === 'all' && !q ? `<div class="sm" style="padding:0 4px">${esc(tx('updates.newIn48', { n: newN }))}</div>` : ''}${body}</div>`;
+    return head + `<div class="stack tab-clear">${newN && t === 'all' && !q ? `<div class="sm" style="padding:0 4px">${esc(tx('updates.newIn48', { n: newN }))}</div>` : ''}${dataSrc(t === 'portal' ? 'portal' : t === 'eclass' ? 'eclass' : 'both')}${body}</div>`;
   },
 
   more() {
@@ -864,7 +876,7 @@ const VIEWS = {
     return head + banners() + `<div class="stack tab-clear">
       <div class="card tight more-list">
         ${row('act:eclassconnect', 'link', connected ? 'tint-success' : 'tint-warning', connected ? tx('more.reconnect') : tx('home.connectEclass'), connected ? tx('more.reconnectHint') : tx('more.connectOnceHint'), connected ? '<span class="badge tint-success">' + esc(tx('common.on')) + '</span>' : '<span class="badge tint-warning">' + esc(tx('common.off')) + '</span>')}
-        ${row('act:refreshdata', 'refresh', 'tint-brand', tx('more.refresh'), s.txt || tx('more.refresh'))}
+        ${row('act:refreshdata', 'refresh', 'tint-brand', tx('more.refresh'), (s.steps && S.userSync) ? s.txt : tx('sync.lastUpdated', { when: ago(((S.data && S.data.state.privateSync) || {}).lastSynced) }))}
       </div>
       <div class="card tight more-list">
         ${row('assignments', 'doc', 'tint-brand', tx('more.assignments'), a.length ? tx('more.todoOverdue', { todo, over: a.filter(x => x.over).length }) : tx('more.fromEclass'))}
@@ -918,8 +930,7 @@ function matErrBox(title, msg, act) {
   return `<div class="card empty-card" style="margin:12px 16px"><div class="h3">${esc(title)}</div><p>${esc(msg || tx('common.error'))}</p><button class="btn full" data-act="${esc(act)}">${esc(tx('common.retry'))}</button></div>`;
 }
 function matItemRow(it, courseId, seen) {
-  const meta = [tx('materials.kind.' + it.kind), fmtSize(it.size), it.updated ? shortDate(it.updated) : '', it.due ? tx('materials.due', { when: shortDate(it.due) }) : ''].filter(Boolean).join(' · ');
-  const note = (it.kind === 'lecture' || it.kind === 'assignment') ? `<div class="s">${esc(tx('materials.attendanceNote'))}</div>` : '';
+  const meta = [tx('materials.kind.' + it.kind), fmtSize(it.size), it.updated ? shortDate(it.updated) : '', it.due ? tx('materials.due', { when: shortDate(it.due) }) : ''].filter(Boolean).join(' · ');    const note = it.kind === 'lecture' ? `<div class="s">${esc(tx('materials.attendanceNote'))}</div>` : '';
   const isNew = it.kind === 'file' && it.updated && Date.parse(it.updated) > (seen || 0);
   const actions = it.kind === 'file' && it.source === 'canvas'
     ? `<div style="display:flex;gap:6px"><button class="btn ghost" style="padding:8px 12px" data-matopen="${esc(courseId + '::' + it.id)}">${esc(tx('materials.open'))}</button><button class="btn" style="padding:8px 12px" data-matsend="${esc(courseId + '::' + it.id)}">${esc(tx('materials.send'))}</button></div>`
@@ -995,7 +1006,7 @@ const SUBS = {
     const d = D(); const ev = d.dl.map(x => ({ date: kdate(x.l.d), color: d.C.color(x.course), it: x }));
     const c = calendar(ev); const open = d.dl.filter(x => x.l.ms > 0);
     const dayList = c.list.map(e => e.it);
-    return subHero(tx('more.deadlines'), tx('cal.openOverdue', { open: open.length, over: d.dl.filter(x => x.l.ms < 0).length }), 'icon_eclass_256.svg') + `<div class="wrap tab-clear"><section class="sec">${c.html}</section>
+    return subHero(tx('more.deadlines'), tx('cal.openOverdue', { open: open.length, over: d.dl.filter(x => x.l.ms < 0).length }), 'icon_eclass_256.svg') + `<div class="wrap tab-clear">${dataSrc('eclass')}<section class="sec">${c.html}</section>
       <section class="sec">${secH(c.sel === kdate(new Date()) ? tx('cal.dueToday') : tx('cal.dueOn', { date: shortDate(c.sel) }), dayList.length)}${dayList.length ? `<div class="glass rows">${dayList.map(dlRow).join('')}</div>` : `<div class="glass caught"><span class="em">☕</span><div><b>${esc(tx('cal.nothingDueDay'))}</b><p>${esc(tx('cal.nothingDueDayHint'))}</p></div></div>`}</section>
       <section class="sec">${secH(tx('cal.allUpcoming'), open.length)}${open.length ? `<div class="glass rows">${open.map(dlRow).join('')}</div>` : `<div class="glass caught" data-confetti="1"><span class="em">🎉</span><div><b>${esc(tx('cal.caughtUp'))}</b><p>${esc(tx('cal.caughtUpHint'))}</p></div></div>`}</section></div>`;
   },
@@ -1053,6 +1064,7 @@ const SUBS = {
         ${ec.connected ? row('eclassdisconnect', I.warn, tx('account.disconnect'), tx('account.disconnectHint')) : ''}
       </div></section>
       <section class="sec">${secH(tx('account.privacySection'), null)}<div class="glass rows">
+        <button class="row" data-sub="password"><div class="ic">${ico('lock-key', 20)}</div><div class="bd"><div class="t">${esc(tx('password.title'))}</div><div class="s">${esc(tx('password.hint'))}</div></div><span class="chev">${ICO.chev}</span></button>
         ${row('consentnotice', I.flag, tx('account.privacyNotice'), tx('account.privacyHint'))}
         ${row('unofficial', I.flag, tx('login.unofficialBadge'), unofficial())}
       </div></section>
@@ -1214,19 +1226,35 @@ async function qrSheet() {
     <p class="qr-link">${esc(prettyInvite(v) || v.link)}</p>
     <div class="btnrow"><button class="btn" data-act="invitecopy">${ICO.copy}${esc(tx('invite.copyLink'))}</button><button class="btn ghost" data-act="inviteshare">${ICO.share}${esc(tx('common.share'))}</button></div>`);
 }
+function invitePromptedHere() { try { return !!localStorage.getItem('ks_invite_prompted'); } catch { return false; } }
+function invitePromptedCloud() {
+  if (!(tg && tg.CloudStorage)) return Promise.resolve(false);
+  return new Promise(res => { try { tg.CloudStorage.getItem('ks_invite_prompted', (e, v) => res(!e && !!v)); setTimeout(() => res(false), 1200); } catch { res(false); } });
+}
+// Remembered in all three places because Telegram's WebView can wipe localStorage between opens.
+function markInvitePrompted() {
+  const at = String(Date.now());
+  try { localStorage.setItem('ks_invite_prompted', at); } catch {}
+  try { tg && tg.CloudStorage && tg.CloudStorage.setItem('ks_invite_prompted', at); } catch {}
+  try { api('/api/invite/prompted', {}).catch(() => {}); } catch {}
+}
 function maybeInvitePrompt(afterSignIn) {
-  try { if (localStorage.getItem('ks_invite_prompted')) return; } catch {}
+  // Only right after the first successful sign-in. A plain reopen never shows this sheet.
+  if (!afterSignIn) return;
+  if (invData() && invData().prompted) return;
+  if (invitePromptedHere()) return;
   if (Q.has('shot') && !Q.has('prompt')) return;
   setTimeout(async () => {
     const v = await loadInvite(false);
-    if (!v || !v.link) return;
-    try { localStorage.setItem('ks_invite_prompted', String(Date.now())); } catch {}
+    if (!v || !v.link || v.prompted) return;
+    if (await invitePromptedCloud()) return;
+    markInvitePrompted();
     openSheet(`<div class="sh-hero invite-hero"><div class="k">${esc(afterSignIn ? tx('invite.allSet') : tx('invite.shareApp'))}</div><h3 id="sheetTitle">${esc(tx('invite.bringClassmates'))}</h3><p>${esc(tx('invite.promptBody'))}</p></div>
       <div class="inv-msg"><b>EN</b> Kyungsung timetable, grades, deadlines and campus news in English.<br><b>KO</b> 경성대 시간표·성적·과제 마감·캠퍼스 소식을 영어로.</div>
       <button class="btn full" data-act="inviteshare">${ICO.share}${esc(tx('invite.shareTelegram'))}</button>
       <div class="btnrow" style="margin-top:10px"><button class="btn ghost" data-act="invitecopytext">${ICO.copy}${esc(tx('invite.copyMessage'))}</button><button class="btn ghost" data-act="inviteqr">${ICO.qr}${esc(tx('invite.qr'))}</button></div>
       <button class="link" style="margin:14px auto 0;display:block" data-act="closesheet">${esc(tx('invite.maybeLater'))}</button>`);
-  }, afterSignIn ? 900 : 300);
+  }, 900);
 }
 function claimStartRef() {
   let raw = '';
@@ -1311,11 +1339,23 @@ function contacts() {
   return out.concat(manuals, OFFICES.map(officeTx));
 }
 setInterval(() => { const el = document.getElementById('otpcd'); if (!el || !el.dataset.exp) return; const ms = Date.parse(el.dataset.exp) - Date.now(); if (ms <= 0) { if (!el.dataset.done) { el.dataset.done = 1; render(); } return; } el.textContent = tx('connect.expiresIn', { time: Math.floor(ms / 6e4) + ':' + String(Math.floor(ms % 6e4 / 1e3)).padStart(2, '0') }); }, 1000);
-async function aiSend() {
-  const q = (($('#aiq') || {}).value || '').trim(); if (!q || S.aiBusy) return;
+async function aiSend(text) {
+  const q = (text || (($('#aiq') || {}).value || '')).trim(); if (!q || S.aiBusy) return;
+  S.aiLastQ = q;
+  const before = ((S.data && S.data.eclass) || {}).ai || {};
+  if (before.limit && before.left <= 0) { S.ai = (S.ai || []).concat({ t: tx('ai.noUsesLeft', { time: kclock(before.resetAt) }) }); render(); return; }
   S.ai = (S.ai || []).concat({ me: 1, t: q }); S.aiBusy = 1; render();
-  try { const r = await api('/private/eclass-ai', { url: '', method: 'POST', body: { message: q } }); let t = r.body || ''; try { const j = JSON.parse(t); t = j.answer || j.message || j.content || j.text || t; } catch {} S.ai.push({ t: String(t).slice(0, 4000) || tx('ai.emptyReply') }); }
-  catch (e) { S.ai.push({ t: e.message === 'no_session' || e.message === 'session_expired' ? tx('ai.sessionEnded') : e.message === 'not_configured' ? tx('ai.notLinked') : tx('ai.error', { message: e.message }) }); }
+  try {
+    const r = await api('/private/eclass-ai', { url: '', method: 'POST', body: { message: q } }); let t = r.body || ''; try { const j = JSON.parse(t); t = j.answer || j.message || j.content || j.text || t; } catch {}
+    S.ai.push({ t: String(t).slice(0, 4000) || tx('ai.emptyReply') });
+    if (r && r.ai && S.data && S.data.eclass) S.data.eclass.ai = r.ai;
+  } catch (e) {
+    const j = e.body || {};
+    if (j.ai && S.data && S.data.eclass) S.data.eclass.ai = j.ai;
+    else if (before.limit && S.data && S.data.eclass) S.data.eclass.ai = { ...before, used: (before.used || 0) + 1, left: Math.max(0, (before.left || 0) - 1) };
+    const t = e.timeout ? tx('ai.timeout') : j.error === 'rate_limited' ? tx('ai.noUsesLeft', { time: kclock((j.ai || {}).resetAt) }) : e.message === 'no_session' || e.message === 'session_expired' ? tx('ai.sessionEnded') : e.message === 'not_configured' ? tx('ai.notLinked') : tx('ai.error', { message: e.message });
+    S.ai.push({ t, err: 1 });
+  }
   S.aiBusy = 0; render();
 }
 async function loadContacts() { try { S.contacts = (await api('/api/contacts')).contacts || []; S.contactsErr = null; } catch (e) { S.contacts = S.contacts || []; S.contactsErr = e.message || tx('common.error'); } }
@@ -1364,15 +1404,35 @@ function addContactSheet(existing) {
   openSheet(`<div class="sh-hero" style="--c:#FF5FA2"><div class="k">${esc(editing ? tx('contacts.editEmail') : tx('contacts.sheetKicker'))}</div><h3>${esc(editing ? tx('contacts.editTitle') : tx('contacts.sheetTitle'))}</h3><p>${esc(editing ? tx('contacts.editHint') : tx('contacts.sheetHint'))}</p></div><div class="gap12" style="margin-top:16px">${f('name', tx('contacts.fieldName'), tx('contacts.phName'), 'text', e.name || '')}${f('email', tx('contacts.fieldEmail'), tx('contacts.phEmail'), 'email', e.email || '')}${f('course', tx('contacts.fieldCourse'), tx('contacts.phCourse'), 'text', e.course || '')}${e.synced ? '' : f('role', tx('contacts.fieldRole'), tx('contacts.phRole'), 'text', e.role || '')}<input type="hidden" id="c_id" value="${esc(e.overrideId || (e.manual ? e.id : '') || '')}"></div><button class="btn full" style="margin-top:20px" data-act="savecontact">${esc(editing ? tx('contacts.saveEmail') : tx('contacts.save'))}</button>`);
 }
 const avatar = (n, col) => `<span class="av" style="--c:${col}">${esc((String(n).replace(/^prof(essor)?\.?\s*/i, '')[0] || '?').toUpperCase())}</span>`;
+// Written only from what the code does: worker.js handleLogin/guardedLogin, store.js SEALED rows, vault.js AES-256-GCM,
+// the eclass:jar row, and the sign-out / disconnect / forget-password / delete paths.
+function passwordFactsHtml() {
+  const h = (t, b) => `<h4>${esc(t)}</h4><p>${esc(b)}</p>`;
+  return `<div class="pn" style="padding:4px 2px">
+    ${h(tx('password.sentTitle'), tx('password.sentBody'))}
+    ${h(tx('password.savedTitle'), tx('password.savedBody'))}
+    ${h(tx('password.eclassTitle'), tx('password.eclassBody'))}
+    ${h(tx('password.neverTitle'), tx('password.neverBody'))}
+    ${h(tx('password.removeTitle'), tx('password.removeBody'))}
+  </div>`;
+}
 SUBS_EXTRA = {
+  password() {
+    return subHero(tx('password.title'), tx('password.sub'), 'icon_settings_256.svg') + `<div class="wrap tab-clear"><section class="sec"><div class="glass pad" style="color:var(--tx2);line-height:20px">${passwordFactsHtml()}</div></section></div>`;
+  },
   ai() {
     const ec = (S.data && S.data.eclass) || {}; const msgs = S.ai || [];
     const h = subHero(tx('ai.title'), tx('ai.sub'), 'icon_eclass_256.svg');
     let body;
     if (!ec.connected) body = `<div class="glass caught"><span class="em">🔐</span><div><b>${esc(tx('ai.connectFirst'))}</b><p>${esc(tx('ai.connectHint'))}</p></div></div><div style="margin-top:12px"><button class="act" data-sub="sync">${esc(tx('ai.goSync'))}</button></div>`;
     else if (!ec.aiConfigured) body = `<div class="glass caught"><span class="em">🛠️</span><div><b>${esc(tx('ai.notLinked'))}</b><p>${esc(tx('ai.notLinkedHint'))}</p></div></div>`;
-    else body = `<div class="glass rows">${msgs.length ? msgs.map(m => `<div class="row in"><div class="bd"><div class="s">${esc(m.me ? tx('ai.you') : tx('ai.bot'))}</div><div class="t" style="white-space:pre-wrap;font-weight:${m.me ? 700 : 500}">${esc(m.t)}</div></div></div>`).join('') : `<div class="row"><div class="bd"><div class="s">${esc(tx('ai.askAnything'))}</div></div></div>`}</div>
-      <div style="display:flex;gap:8px;margin-top:12px"><label class="search" style="flex:1"><input id="aiq" placeholder="${esc(tx('ai.placeholder'))}" aria-label="${esc(tx('ai.questionAria'))}"></label><button class="act" data-act="aisend" ${S.aiBusy ? 'disabled' : ''}>${S.aiBusy ? '…' : esc(tx('ai.send'))}</button></div>`;
+    else {
+      const aist = ec.ai || {};
+      const exhausted = !!(aist.limit && aist.left <= 0);
+      const meter = aist.limit ? `<p class="note" style="margin:0 4px 10px">${esc(tx('ai.usesLeft', { left: aist.left, total: aist.limit }))}</p>` : '';
+      body = `${meter}<div class="glass rows">${msgs.length ? msgs.map(m => `<div class="row in"><div class="bd"><div class="s">${esc(m.me ? tx('ai.you') : tx('ai.bot'))}</div><div class="t" style="white-space:pre-wrap;font-weight:${m.me ? 700 : 500}">${esc(m.t)}</div>${m.err ? `<div style="margin-top:8px"><button class="act" data-act="airetry">${esc(tx('ai.retry'))}</button></div>` : ''}</div></div>`).join('') : `<div class="row"><div class="bd"><div class="s">${esc(tx('ai.askAnything'))}</div></div></div>`}</div>
+      ${exhausted ? `<div class="glass caught" style="margin-top:12px"><span class="em">⏳</span><div><b>${esc(tx('ai.noUsesLeftTitle'))}</b><p>${esc(tx('ai.noUsesLeft', { time: kclock(aist.resetAt) }))}</p></div></div>` : `<div style="display:flex;gap:8px;margin-top:12px"><label class="search" style="flex:1"><input id="aiq" placeholder="${esc(tx('ai.placeholder'))}" aria-label="${esc(tx('ai.questionAria'))}"></label><button class="act" data-act="aisend" ${S.aiBusy ? 'disabled' : ''}>${S.aiBusy ? '…' : esc(tx('ai.send'))}</button></div>`}`;
+    }
     return h + `<div class="wrap"><section class="sec">${body}</section></div>`;
   },
   contacts() {
@@ -1492,7 +1552,7 @@ Object.assign(SUBS_EXTRA, {
     const filt = seg('asg', [['todo', `${esc(tx('asg.toDo'))} <em>${n.todo}</em>`], ['sub', `${esc(tx('asg.submitted'))} <em>${n.sub}</em>`], ['over', `${esc(tx('common.overdue'))} <em>${n.over}</em>`], ['all', `${esc(tx('common.all'))} <em>${n.all}</em>`]], 'g4');
     const tools = `<div class="toolbar2">${cName ? `<button class="mini on" data-asgc="">${esc(shortCourse(cName))} ✕</button>` : `<span class="muted sm">${esc(tx('asg.allCourses'))}</span>`}<button class="act ghosty" data-act="asgsort" aria-label="${esc(tx('asg.sortAria'))}">${I.clock}${esc(S.asgDesc ? tx('asg.dueLatest') : tx('asg.dueSoonest'))}</button></div>`;
     const empty = { todo: ['🎉', tx('asg.emptyTodoTitle'), tx('asg.emptyTodoHint')], sub: ['📭', tx('asg.emptySubTitle'), tx('asg.emptySubHint')], over: ['✨', tx('asg.emptyOverTitle'), tx('asg.emptyOverHint')], all: ['📚', tx('asg.emptyAllTitle'), tx('asg.emptyAllHint')] }[f];
-    return h + `<div class="wrap tab-clear"><section class="sec">${A0.length ? summary : ''}</section><section class="sec">${filt}${tools}</section><section class="sec" style="margin-top:12px">${list.length ? `<div class="glass rows">${list.map(asgRow).join('')}</div>` : `<div class="glass caught" ${f === 'todo' && n.all ? 'data-confetti="1"' : ''}><span class="em">${empty[0]}</span><div><b>${esc(empty[1])}</b><p>${esc(empty[2])}</p></div></div>`}</section></div>`;
+    return h + `<div class="wrap tab-clear"><section class="sec">${A0.length ? summary : ''}</section><section class="sec">${filt}${tools}</section><section class="sec" style="margin-top:12px">${dataSrc('eclass')}${list.length ? `<div class="glass rows">${list.map(asgRow).join('')}</div>` : `<div class="glass caught" ${f === 'todo' && n.all ? 'data-confetti="1"' : ''}><span class="em">${empty[0]}</span><div><b>${esc(empty[1])}</b><p>${esc(empty[2])}</p></div></div>`}</section></div>`;
   },
   assignment() {
     const a = findAsg(S.asgId); if (!a) return backHero(tx('asg.oneTitle'), tx('asg.notFound'), 'icon_eclass_256.svg', 'assignments', tx('asg.title')) + `<div class="wrap sec">${emptyBox(tx('asg.notFoundTitle'), tx('asg.notFoundHint'))}</div>`;
@@ -1621,7 +1681,7 @@ function courseSheet(key) {
 function syncSheet() {
   const s = syncState(); const busy = ['requested', 'running', 'eclass_loading'].includes(s.ps.status);
   openSheet(`<div class="sh-hero"><div class="k">${esc(tx('sync.portalEclass'))}</div><h3>${esc(s.txt)}</h3><p>${esc(tx('sync.lastSynced'))} ${esc(ago(s.ps.lastSynced))}${s.ps.message ? ' · ' + esc(s.ps.message) : ''}</p></div>
-  ${s.steps ? `<div class="sync-slot">${syncProgressHtml(s)}</div>` : ''}
+  ${s.steps ? `<div class="sync-slot">${syncProgressHtml(s, true)}</div>` : ''}
   <button class="btn full" style="margin-top:20px" data-act="sync" ${busy ? 'disabled' : ''}>${esc(busy ? tx('sync.requested') : tx('sync.syncNow'))}</button>`);
 }
 
@@ -1937,6 +1997,7 @@ function showLogin(why, msg) {
       <div class="lg-err" id="lgErr" role="alert" aria-live="assertive"></div>
       <button class="btn full lg-go" id="lgGo" type="submit">${esc(tx('login.submit'))}</button>
     </form>
+    <p class="lg-policy" style="margin-top:10px;text-align:center"><button type="button" class="link" data-act="passwordhow">${esc(tx('login.passwordHow'))}</button></p>
     <p class="lg-policy">${esc(tx('login.policy', { school: schoolName() }))} <button type="button" class="link" data-open="https://portal.ks.ac.kr/user/login.do">${esc(tx('login.resetLink', { host: 'portal.ks.ac.kr' }))} ↗</button></p>
     <p class="lg-foot">${ico('lock-key', 20)}<span>${esc(tx('login.foot', { school: schoolName() }))}</span></p></div>`;
   const f = $('#lgForm'); f.addEventListener('submit', e => { e.preventDefault(); doLogin(); });
@@ -1996,6 +2057,7 @@ function lockTick() {
 async function doLogin() {
   const id = ($('#lgId').value || '').trim(), pwEl = $('#lgPw'), pw = pwEl.value, keep = S.login.keep !== false, er = $('#lgErr'), b = $('#lgGo');
   S.login.id = id;
+  S.userSync = true; // first sign-in may show the full step overlay
   er.textContent = '';
   if (!id || !pw) { er.textContent = !id ? tx('login.enterId') : tx('login.enterPw'); hap('error'); $('#lgForm').classList.remove('shake'); void $('#lgForm').offsetWidth; $('#lgForm').classList.add('shake'); return; }
   b.disabled = true; b.innerHTML = '<span class="spin2"></span>' + esc(tx('login.signingIn'));
@@ -2015,7 +2077,7 @@ async function doLogin() {
     if (r.eclass && r.eclass.connected === false) showConnect();
   } catch (e) {
     clearTimeout(t1); clearTimeout(t2); setStep(-1); if (stepsEl) stepsEl.style.display = 'none';
-    hap('error');
+    hap('error'); S.userSync = false;
     const j = e.body || {};
     if (e.status === 428 || j.error === 'consent_required') { pwEl.value = ''; showConsent(tx('login.needConsent')); return; }
     if (j.error === 'university_not_ready') { pwEl.value = ''; showPicker(tx('login.notReady')); return; }
@@ -2025,6 +2087,20 @@ async function doLogin() {
       $('#lgForm').classList.remove('shake'); void $('#lgForm').offsetWidth; $('#lgForm').classList.add('shake'); return;
     }
     if (j.error === 'sid_limit') { pwEl.value = ''; b.disabled = false; b.textContent = tx('login.submit'); er.textContent = tx('login.sidLimit'); return; }
+    if (j.rateLimited) {
+      // Global portal cap: the server refused before any portal request. Not a wrong password, no strike.
+      pwEl.value = '';
+      const until = Date.now() + Math.max(1, j.retryAfter || 60) * 1000;
+      er.textContent = tx('login.manySigningIn');
+      b.disabled = true; b.textContent = tx('login.tryAgainIn', { time: formatLockClock(until - Date.now()) });
+      clearInterval(lockTick.h);
+      lockTick.h = setInterval(() => {
+        const ms = until - Date.now();
+        if (ms <= 0) { clearInterval(lockTick.h); b.disabled = false; b.textContent = tx('login.submit'); er.textContent = ''; return; }
+        b.textContent = tx('login.tryAgainIn', { time: formatLockClock(ms) });
+      }, 1000);
+      S.userSync = false; return;
+    }
     if (e.status === 429 || j.error === 'locked') { pwEl.value = ''; S.login.lockUntil = Date.parse(j.retryAt) || Date.now() + 15 * 6e4; lockTick(); return; }
     if (j.error === 'wrong') {
       pwEl.value = '';
@@ -2118,9 +2194,11 @@ async function connectStart(password) {
   const C = S.connect || (S.connect = { step: 'start' });
   C.busy = true; C.error = ''; C.msg = ''; if (C.step !== 'otp') C.step = 'start';
   connectRender();
+  S.userSync = true; // an explicit connect keeps the full overlay
   try { const r = await api('/api/eclass/connect', password ? { password } : {}); applyConnect(r); }
   catch (e) {
     C.busy = false;
+    if (e.body && e.body.rateLimited) { C.step = 'error'; C.error = e.body.message || tx('login.manySigningIn'); connectRender(); return; }
     if (e.status === 401) { showLogin(e.why || 'signed out'); return; }
     if (e.status === 403) { gate(e.why); return; }
     C.step = 'error'; C.error = e.message || tx('refresh.requestFailed'); connectRender();
@@ -2208,6 +2286,7 @@ function showRefreshPreset(kind) {
 }
 async function refreshData() {
   if (S.refresh && S.refresh.busy) return;
+  S.userSync = true; // explicit refresh keeps the full overlay
   S.refresh = { busy: true, steps: [{ t: tx('refresh.stepRequest'), st: 'busy', d: tx('refresh.stepRequestHint') }], result: null, error: null };
   paintRefresh(); render();
   const step = (t, st, d) => { const steps = S.refresh.steps.map(s => s.st === 'busy' && st !== 'busy' ? { ...s, st: 'ok' } : s); steps.push({ t, st, d }); S.refresh.steps = steps; paintRefresh(); };
@@ -2372,8 +2451,6 @@ async function boot() {
   if (Q.get('tab') === 'connect') { await load(true); return showConnect(); }
   await load(true);
   if (Q.get('connect') === 'eclass') showConnect();
-  else if (Q.get('open') === 'invite') maybeInvitePrompt(false);
-  else if (S.data && (S.data.state.privateSync || {}).lastSynced && S.sub !== 'invite' && Q.get('tab') !== 'invite') maybeInvitePrompt(false);
   loadFacultyIdle(); // after the first screen is painted
 }
 
@@ -2423,6 +2500,7 @@ document.addEventListener('click', async e => {
     try { const r = await api('/api/otp', { code: c }); if (r.continue) { toast(tx('toast.codeConnecting')); hap('ok'); await load(); runContinue(); return; } else if (r.again) { toast(tx('toast.codeNext')); hap('ok'); } else if (r.ok === false) { toast(r.wrong ? tx('toast.wrongCodeNext') : (r.error || tx('toast.codeRejected'))); hap('error'); } else { toast(tx('toast.eclassConnected')); hap('ok'); } } catch (er) { toast(er.message); hap('error'); }
     await load(); return; }
   if (t.dataset.act === 'aisend') { aiSend(); return; }
+  if (t.dataset.act === 'airetry') { aiSend(S.aiLastQ); return; }
   if (t.dataset.act === 'pweye') { const i = $('#lgPw'); const show = i.type === 'password'; i.type = show ? 'text' : 'password'; t.innerHTML = show ? EYE_OFF : EYE; t.setAttribute('aria-pressed', show); t.setAttribute('aria-label', show ? tx('login.hidePw') : tx('login.showPw')); hap('sel'); return; }
   if (t.dataset.act === 'themetoggle') { toggleTheme(); return; }
   if (t.dataset.act === 'signout') { signOut(); return; }
@@ -2471,6 +2549,7 @@ document.addEventListener('click', async e => {
   if (a === 'pickback') { pickerOther(false); return; }
   if (a === 'consentagree') { acceptConsent(); return; }
   if (a === 'consentnotice') { openSheet(privacyHtml()); return; }
+  if (a === 'passwordhow') { openSheet(`<div class="sh-hero" style="--c:#7B3FE4"><div class="k">${esc(tx('login.unofficialBadge'))}</div><h3>${esc(tx('password.title'))}</h3><p>${esc(tx('password.sub'))}</p></div>${passwordFactsHtml()}`); return; }
   if (a === 'keeptoggle') { S.login.keep = !(S.login.keep !== false); t.setAttribute('aria-checked', S.login.keep); const sw = t.querySelector('.sw'); if (sw) sw.classList.toggle('on', S.login.keep); const sm = t.querySelector('.lks small'); if (sm) sm.textContent = S.login.keep ? tx('login.stayOn') : tx('login.stayOff'); hap('sel'); return; }
   if (a === 'inviteshare') { shareInvite(); return; }
   if (a === 'invitecopy') { copyInvite(false); return; }
@@ -2504,7 +2583,7 @@ document.addEventListener('click', async e => {
   if (a === 'navback') { if (S.sub === 'compose') go('more', 'contacts'); else if (S.sub === 'submit') go('more', 'assignment'); else if (S.sub === 'assignment') go('more', 'assignments'); else if (S.sub === 'assignments' && S.asgFrom === 'home') go('home'); else if (S.sub) go('more'); else go('home'); return; }
   if (a === 'syncsheet') syncSheet();
   if (a === 'pause') { const v = !S.data.state.paused; S.data.state.paused = v; render(); hap('medium'); try { S.data.state = (await api('/api/state', { paused: v })).state; toast(v ? tx('toast.alertsPaused') : tx('toast.alertsOn')); } catch { toast(tx('contacts.saveFailed')); } render(); }
-  if (a === 'sync') { hap('medium'); S.syncStart = null; S.syncPct = 0;
+  if (a === 'sync') { hap('medium'); S.syncStart = null; S.syncPct = 0; S.userSync = true;
     // e-class is mid-flow (stuck): resume the continue loop instead of /api/sync, which is throttled or skipped here
     if (S.data && S.data.state.privateSync && S.data.state.privateSync.status === 'eclass_loading') { contRun = false; const rc = await runContinue(); if (!rc || !rc.noFlow) { closeSheet(); render(); return; } }
     try { const r = await api('/api/sync', {}); if (r.status === 'needs_password') { closeSheet(); askPassword('sync'); return; } S.data.state.privateSync = r.privateSync; const hm = t => t ? new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' }) : ''; if (r.throttled) { hap('warning'); toast(tx('toast.tooSoonSync', { when: hm(r.nextAllowedAt || r.privateSync.nextAllowedAt) }) + (r.eclassConnected === false ? tx('toast.tooSoonConnect') : '')); } else if (r.skipped) { toast(tx('toast.syncRunning')); } else if (r.ok === false) { hap('error'); toast(r.privateSync.message || tx('sync.failed')); } else { hap('ok'); toast(r.status === 'otp_needed' ? tx('toast.enterAuth') : r.continue ? tx('toast.portalThenEclass') : tx('toast.syncComplete')); if (r.continue) runContinue(); } } catch { hap('error'); toast(tx('toast.syncRequestFailed')); } closeSheet(); render(); }

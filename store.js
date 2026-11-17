@@ -87,8 +87,12 @@ export class UserStore {
     else await this.kv.put(this.pk(k), out, ttl ? { expirationTtl: ttl } : undefined);
   }
   async put(k, v, opts = {}) {
-    const s = typeof v === 'string' ? v : JSON.stringify(v); this.cache.set(k, s); this.broken.delete(k);
+    const s = typeof v === 'string' ? v : JSON.stringify(v); this.broken.delete(k);
     const ttl = opts.expirationTtl ? Math.max(60, +opts.expirationTtl) : 0;
+    // A value the store already read in this request is not rewritten: /api/me, /api/feed and prefs
+    // handlers used to re-save identical rows on every app open. Rows with a TTL still write (the TTL is data).
+    if (!ttl && this.cache.has(k) && this.cache.get(k) === s) return;
+    this.cache.set(k, s);
     await this.write(k, s, ttl);
   }
   async delete(k) {
@@ -190,7 +194,24 @@ export async function dropOutbox(env, ids) {
   if (!env.DB || !ids.length) return;
   await env.DB.prepare('DELETE FROM outbox WHERE id IN (' + ids.map(() => '?').join(',') + ')').bind(...ids).run();
 }
-export async function purgeExpired(env) { if (env.DB) await env.DB.prepare('DELETE FROM user_kv WHERE exp IS NOT NULL AND exp < ?1').bind(Date.now()).run(); }
+export async function purgeExpired(env) {
+  if (!env.DB) return;
+  const now = Date.now();
+  await env.DB.prepare('DELETE FROM user_kv WHERE exp IS NOT NULL AND exp < ?1').bind(now).run();
+  // Old portal-rate minutes carry no information once the window has passed.
+  await env.DB.prepare('DELETE FROM portal_rate WHERE minute < ?1').bind(Math.floor(now / 60000) - 10).run();
+}
+
+// ---- app-wide cap on outgoing portal sign-in attempts (no single student can hammer the portal) ----
+export const PORTAL_RATE_MAX = 20;
+export async function takePortalSlot(env, now = Date.now()) {
+  if (!env.DB) return { ok: true }; // KV fallback has no shared minute counter; D1 is production
+  const minute = Math.floor(now / 60000);
+  // The WHERE on DO UPDATE leaves n at the cap and reports changes = 0, so the caller knows it was refused.
+  const r = await env.DB.prepare('INSERT INTO portal_rate (minute, n) VALUES (?1, 1) ON CONFLICT(minute) DO UPDATE SET n = n + 1 WHERE portal_rate.n < ?2').bind(minute, PORTAL_RATE_MAX).run();
+  const ok = !!(r && r.meta && r.meta.changes);
+  return ok ? { ok: true } : { ok: false, retryAfter: Math.max(1, 60 - Math.floor((now % 60000) / 1000)) };
+}
 // Removes this user's translated private strings from the shared translation cache (called before a wipe).
 export async function purgeTrHashes(env, hashes) {
   const list = [...new Set(hashes)].filter(h => /^[0-9a-f]{40}$/.test(h));
