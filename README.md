@@ -1,79 +1,161 @@
-# ks-school-app: backend API notes (for the UI)
+# Korean Universities — KS School
 
-Every student signs in with their own Kyungsung account; the Worker stores each user's data under their verified Telegram id. n8n only orchestrates public boards.
+**A Telegram Mini App that puts a Korean university's student portal and e-class (Canvas) in English, in your pocket.**
 
-## Secrets (multi-user)
-Set with `wrangler secret put <NAME>`. `/health` reports which are present, never their values.
+Built for international students at **Kyungsung University** (Busan) — and a catalog of **81 Korean universities** with a waitlist picker for the rest. Unofficial, student-made, not affiliated with or endorsed by any university.
 
-| Secret | Purpose |
+> Every student signs in with **their own** university account. Private data is keyed by the Telegram user id verified from Telegram's WebApp `initData` HMAC, encrypted at rest where it is a credential, and deletable by the student at any time.
+
+---
+
+## ✨ Features
+
+| Area | What it does |
 |---|---|
-| `BOT_TOKEN` | Telegram bot token; also verifies `initData` |
-| `CRED_KEY` | Base64 32-byte AES-256-GCM key for saved passwords, e-class sessions, the session flow and grades (`items:portal`) |
-| `CRED_KEY_OLD` | Previous `CRED_KEY` while rotating; rows carrying its key id still open and are re-sealed |
-| `SESSION_SECRET` | Signs app session tokens. Required — there is no `BOT_TOKEN` fallback: sign-in fails closed (503) without it |
-| `SID_HASH_KEY` | HMAC key for the student-ID hash used by the login guard (the raw ID is never stored) |
-| `PW_FP_KEY` | HMAC key for the saved-password fingerprint (the password itself is never stored in this row) |
-| `PUSH_TOKEN` / `PRIVATE_PUSH_TOKEN` | Machine endpoints; the private token also reveals owner-only error detail |
-| `EXAONE_API_KEY` | Optional Korean→English translation |
+| 🔐 **Sign-in** | Telegram WebApp `initData` verification (HMAC, 24 h freshness, numeric uid) + the student's own portal ID/password. Optional "Stay signed in" stores the password AES-256-GCM sealed. Three wrong passwords pause sign-in before the university's own 5-strike lockout can be used up. |
+| 🗓 **Timetable** | Weekly grid parsed from the Kyungsung portal — course, room, professor, credits — with "next class" and "in class now" cards on Home. |
+| 📊 **Grades** | Semester GPA, cumulative GPA, GPA history, best/weakest course, graduation-credit planner (general / major foundation / major / electives). |
+| ✅ **Attendance** | Present / late / absent counters per course, parsed from the portal. |
+| 📢 **Notices** | Portal board notices and e-class announcements in one searchable feed, translated to English (original Korean kept behind a toggle). |
+| 📚 **E-class (Canvas)** | One-time 6-digit Google Authenticator code connects the student's e-class session (the app never sees or stores the TOTP seed). Then: assignments with due dates, course announcements, and **course materials** by week (slides, PDFs, handouts) that can be opened or sent to Telegram. |
+| 🌐 **Languages** | English-first UI with **Uzbek** and **Russian**; Korean originals available. Client bundle generated from one dictionary (`locales/*.json`). |
+| 🤖 **Telegram bot** | Invite links, alerts, bot commands, `/delete`, waitlist notifications, and a branded sticker set. |
+| 🎁 **Invites** | Personal invite link + QR code, milestone badges (Campus starter → Campus legend), referral claiming. |
+| 🔒 **App lock** | Optional in-app lock (PIN + device biometrics where available) on top of Telegram's own session. |
+| 🌍 **University picker** | 81-school catalog grouped by region, Kyungsung ready today; other schools can join the waitlist and get a Telegram message when they open. |
+| 🧪 **Demo mode** | `?demo=1` runs the whole Mini App against bundled mock data in `public/demo.js` — no server, no account. |
 
-Rotating `CRED_KEY`: set `CRED_KEY_OLD` to the current value, set the new `CRED_KEY`, deploy. Rows are re-sealed with the new key as they are read; remove `CRED_KEY_OLD` afterwards. A row that cannot be opened is logged with its key name, masked user id and reason (never its content) and the account is marked `needs_password`, so the student is asked again instead of losing data silently.
+---
 
-Lockout: 15 minutes after the first wrong password, 1 hour after the second, and a hard stop after the third (no portal request at all, app-wide for that student ID). Clear it for one student with `POST /admin/reset-login` and `{"sid":"…"}` plus the operator token. Accounts idle for six months are erased by the daily cron.
-Mini-app calls send the header `x-init-data: Telegram.WebApp.initData`.
+## 🏗 Architecture
 
-## Private sync
-- `GET /api/feed`: unchanged. It also returns new fields:
-  - `sync: { due, everyMin: 30, passwordSet }`
-  - The app should call `POST /api/sync` on open when `due` (the server no longer syncs in the background). A `running` status older than 3 min is reported as `error` ('interrupted').
-- `POST /api/sync`: runs a sync now and waits for it, which takes about 10–25 s.
-  - It returns `{ ok, status, throttled?, nextAllowedAt?, portal, eclass, privateSync }`.
-  - It is limited to one run per 30 minutes; a call inside the window returns `throttled: true`.
-- `POST /private/otp` (alias `POST /api/otp`): body `{ "code": "123456" }`.
-  - Returns `{ ok:true, eclass:{items,added} }` on success.
-  - Returns `{ ok:false, wrong:true }` if the code is wrong, so ask again.
-  - Returns `{ ok:false, error }` if no login is pending. The pending login is kept for 10 minutes.
+```
+Telegram (Mini App + Bot)
+        │  initData (HMAC) · /tg/webhook
+        ▼
+┌────────────────────────────────────────────────────────────┐
+│  Cloudflare Worker  (worker.js)                            │
+│  · static assets from public/  (ASSETS binding)            │
+│  · /api/*   Mini App JSON API (session = HMAC token)       │
+│  · /tg/*    Telegram bot webhook · /private/* machine API  │
+│  · cron     feeds, digest, keep-alive, purge expired rows  │
+└───────┬───────────────┬─────────────┬───────────┬──────────┘
+        │               │             │           │
+   ┌────▼────┐   ┌──────▼─────┐  ┌────▼────┐ ┌────▼─────┐
+   │  D1     │   │  KV (board │  │ Workers │ │ Sentry   │
+   │ per-user│   │ cache, tr  │  │   AI    │ │ (errors, │
+   │ user_kv │   │ cache)     │  │ (+EXAONE│ │ optional)│
+   └─────────┘   └────────────┘  │  tr)    │ └──────────┘
+                                 └─────────┘
+        │  server-side portal + e-class adapters (ks.js)
+        ▼
+  portal.ks.ac.kr  ·  eclass.ks.ac.kr (Canvas)
+```
 
-### `state.privateSync` fields
-| field | meaning |
+### Source map
+
+| Path | Role |
 |---|---|
-| `status` | `idle`, `running`, `ok`, `otp_needed`, `error`, `needs_password` or `login_blocked` |
-| `message` | Human-readable detail. On `otp_needed` it reads "Enter the 6-digit Google OTP code for e-class". |
-| `lastRunAt` / `nextAllowedAt` | ISO times of the 30-minute throttle window |
-| `lastSynced` | ISO time of the last success |
-| `portal` | `{ ok, at, items, added, errors[] }` |
-| `eclass` | `{ ok, at, items?, added?, otp_needed?, skipped?, error? }` |
+| `worker.js` | Worker entry: routing, auth (Telegram initData + app session), API handlers, bot webhook, cron, static asset hosting. |
+| `ks.js` | Kyungsung University portal + e-class (Canvas) login flow and HTML parsers (timetable, grades, attendance, notices, assignments, files). |
+| `store.js` | `UserStore` — per-user D1 key-value store (`user_kv`) with TTL, sealed fields, caching; users, guards, outbox, invites. |
+| `vault.js` | AES-256-GCM credential vault (`CRED_KEY` + rotation via `CRED_KEY_OLD`, uid bound as AAD, key-id tagged envelopes). |
+| `tr.js` | Korean → English translation pipeline: glossary → Workers AI LLM (→ optional EXAONE), KV-cached. |
+| `universities.js` / `waitlist.js` | 81-university catalog, regions, readiness, waitlist. |
+| `referrals.js` / `names.js` / `qr.js` | Invite codes, badges, display names, QR SVG. |
+| `metrics.js` / `stickers.js` / `sentry.js` | Screen counters, Telegram sticker set, optional Sentry reporter. |
+| `i18n.js` / `locales/*.json` | Bot + Mini App strings (en/uz/ru). |
+| `public/` | The Mini App itself — vanilla JS/CSS, no framework, no build step: `index.html`, `app.js`, `logic.js`, `i18n.js`, `locales.js` (generated), `demo.js`, `tokens.css`, `app.css`, icons, illustrations. |
+| `migrations/` | D1 SQL migrations (`0001`–`0006`). |
+| `test*.mjs`, `ui.test.mjs` | Node test scripts (parsers, security, lockout, OTP replay, invites, etc.) and a headless-Chrome UI test. |
+| `scripts/` | Build helpers: locales bundle, asset stamping, icon/locale checks, QA screenshots. |
+| `docs/BACKEND.md` | Detailed backend API notes (endpoints, item shapes, sync flow). |
+| `design/` | Design tokens and UI foundations. |
 
-UI flow:
-- `otp_needed`: show a 6-digit input, then POST `/private/otp`.
-- `login_blocked`: show "Portal rejected the password. Update it in Cloudflare." Auto-login stays paused until the secret changes, which protects against the 5-strike lockout.
-- `needs_password`: the secret is not set yet.
+---
 
-### Item types (in `items.portal` and `items.eclass`)
-- **portal**
-  - `timetable`: `title`, `course`, plus either `day` (Mon..Sun), `start`, `end` (period) and `room` for grid layouts, or `professor`, `credits`, `desc` (time text) and `room` for list layouts.
-  - `grade`: `title`, `score` (e.g. "A+ · 4.5"), `credits`, `date` (term).
-  - `attendance`: `title`, `status` (e.g. "present 10 · absent 1 · late 0"), `score` (rate, if given).
-  - `notice`: student-portal board items with `title`, `date`, `url`.
-- **eclass**
-  - `assignment`: `title`, `course`, `due` (ISO), `status`, `url`.
-  - `grade`: either a course total (`score`, e.g. "91%") or a graded assignment (`score` "8/10").
-  - `announcement`: `title`, `course`, `date`, `desc`, `url`.
+## 🧰 Stack
 
-## Machine endpoints (Bearer PRIVATE_PUSH_TOKEN)
-- `POST /private/run`: the n8n trigger. It uses the same 30-minute throttle and lock. It never asks for an OTP: it reuses a saved e-class session (kept for up to 12 h) or skips e-class.
-- `GET /private/debug`: page shapes (titles and table headers) from the last portal run, for tuning the parsers.
+- **Runtime:** Cloudflare Workers (ES modules) · D1 (SQLite) · KV · Workers AI
+- **Frontend:** Telegram WebApp SDK, vanilla JavaScript + CSS custom properties, self-hosted icons (Phosphor MIT) and Fluent Emoji artwork — no CDN, no framework
+- **Tests:** plain Node scripts using `node:sqlite` as a D1-compatible mock; headless Chrome for the UI test
+- **CI:** GitHub Actions — ready-to-use workflow at [`docs/github-actions-ci.yml`](docs/github-actions-ci.yml); move it to `.github/workflows/ci.yml` to enable it
 
-## E-class AI proxy (placeholder)
-- The e-class session (cookies) is saved in KV for 12 h after a successful OTP login. Each sync and each proxy call refreshes it.
-- `POST /private/eclass-ai` (initData auth). Body: `{ "url": "<absolute URL or path>", "method": "POST", "body": {..} | "raw string" }`.
-  - The proxy adds the saved cookies, plus the XSRF and xn_api_token headers when those exist.
-  - It returns `{ ok, status, contentType, body }`.
-  - Errors:
-    - `501 not_configured`: the Worker var `ECLASS_AI_PREFIXES` is not set yet. Set it to the AI tool's URL prefix(es), comma-separated, once the endpoint is known.
-    - `409 no_session` / `409 session_expired`: run a sync and enter the OTP again.
-    - `400 url not allowed`: the URL is outside the allowlist.
+---
 
-## Added 2026-11-03
-- `/api/feed` → `eclass: { connected, aiConfigured }`.
-- Items may carry `ko: { field: originalKorean }` (English is in the normal fields) and `trv`. Translation: tr.js (glossary → Workers AI LLM, KV cache `tr2:<sha1>`).
-- OTP: the in-app banner posts `/api/otp {code}`. AI screen: More → E-class AI (`sub=ai`), Home shortcut.
+## 🚀 Getting started
+
+**Requirements:** Node.js **24+** (tests use `node:sqlite`), a Cloudflare account with Workers + D1 + KV, and a Telegram bot (BotFather).
+
+```bash
+git clone https://github.com/abdulhamidovahliyor0222-svg/ks-school-app.git
+cd ks-school-app
+npm install                 # installs wrangler (devDependency)
+
+# 1. Create the D1 database and paste its id into wrangler.toml → [[d1_databases]].database_id
+npx wrangler d1 create ks-school-users
+
+# 2. Apply migrations (local / remote)
+npx wrangler d1 migrations apply ks-school-users --local
+npx wrangler d1 migrations apply ks-school-users --remote
+
+# 3. Set Worker secrets (names only — never commit values)
+npx wrangler secret put BOT_TOKEN          # Telegram bot token, also verifies initData
+npx wrangler secret put SESSION_SECRET     # signs app session tokens (required)
+npx wrangler secret put CRED_KEY           # base64 32-byte AES-256-GCM key
+npx wrangler secret put SID_HASH_KEY       # HMAC key for the student-ID hash
+npx wrangler secret put PW_FP_KEY          # HMAC key for the rejected-password fingerprint
+# optional: CRED_KEY_OLD, PUSH_TOKEN, PRIVATE_PUSH_TOKEN, TG_WEBHOOK_SECRET, EXAONE_API_KEY, SENTRY_DSN
+
+# 4. Run locally
+npx wrangler dev
+
+# 5. Deploy
+npx wrangler deploy
+```
+
+Open the app with `?demo=1` to explore the UI with bundled mock data (no Worker required) — serve `public/` with any static server, or use `devserver.mjs`.
+
+### Configuration (`wrangler.toml`)
+
+| Var | Purpose |
+|---|---|
+| `APP_ORIGIN` | Public origin of the Worker. |
+| `BOT_USERNAME` / `BOT_USERNAME_OLD` | Bot used in invite links (old username kept for link migration). |
+| `EXAONE_KEY_EXPIRES` | Optional LG EXAONE key expiry (after it, translation falls back to Workers AI). |
+| `OWNER_UID` | Telegram uid of the operator (owner-only debug/migration endpoints). Set at deploy time. |
+
+---
+
+## 🧪 Tests
+
+```bash
+npm test          # parser, security, lockout, OTP replay, invites, metrics, e-class flow… (Node only)
+npm run test:ui   # headless Chrome UI test against ?demo=1 (needs Chrome/Chromium)
+npm run check:i18n
+npm run build:locales   # rebuild public/locales.js + restamp asset hashes in public/index.html
+```
+
+The test suite mocks portal, Canvas and Telegram; no real credentials or network calls are used.
+
+---
+
+## 🔐 Privacy & security model
+
+- **Identity:** every `/api/*` request carries `x-init-data`, verified against the bot token (HMAC-SHA256, 24 h freshness). The Telegram uid is the only key for private rows.
+- **Sessions:** signed, expiring tokens; per-user data access is always scoped `WHERE uid = ?`.
+- **Secrets at rest:** the portal password (opt-in "Stay signed in") and the e-class session are sealed with AES-256-GCM; the uid is authenticated data, so a ciphertext copied into another row does not decrypt.
+- **Never stored:** TOTP seeds, authenticator codes, another student's data. Student IDs are only kept as HMAC hashes for the login guard.
+- **Login guard:** 15 min after the first wrong password, 1 h after the second, hard stop after the third — before the university's own lockout is reached.
+- **Data lifecycle:** students can sign out, forget the saved password, disconnect e-class, or delete everything (`/api/account/delete` or `/delete` in the bot). Accounts idle for 180 days are erased.
+- **No secrets in the repo:** all tokens and keys are Cloudflare Worker secrets; `.dev.vars`, `.env*`, `node_modules/`, `.wrangler/` are git-ignored.
+
+See [SECURITY.md](SECURITY.md) for how to report a vulnerability.
+
+---
+
+## 📄 License
+
+[MIT](LICENSE) — free to use, learn from and build on. Third-party assets (Phosphor Icons, Fluent Emoji) are MIT-licensed; see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+
+> Korean Universities is an independent student project. It is not run, sponsored or endorsed by Kyungsung University or any other university. Names and marks belong to their owners.

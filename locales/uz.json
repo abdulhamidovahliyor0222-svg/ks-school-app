@@ -187,7 +187,7 @@
     "controlsTitle": "Sizning boshqaruvingiz",
     "controlsBody": "Chiqish, saqlangan parolni unutish yoki Yana → Akkaunt va maxfiylik orqali, yoxud botdagi /delete bilan hammasini oʻchirish. Oʻchirish ilova saqlagan barcha yozuvlarni olib tashlaydi.",
     "contactTitle": "Aloqa",
-    "contactBody": "Ilovani yaratgan talaba Ali: support@example.com yoki {handle} orqali.",
+    "contactBody": "Ilovani yaratgan talaba: support@example.com yoki {handle} orqali.",
     "thirdTitle": "Yana kimlar maʼlumotni qayta ishlaydi",
     "thirdBody": "Cloudflare ilova va uning bazasini joylashtiradi; Telegram kirish identifikatoringizni beradi va bildirishnomalarni yuboradi; Sentry xato hisobotlarini oladi; LG EXAONE va Cloudflare Workers AI koreyscha eʼlonlarni ingliz tiliga tarjima qiladi. Boshqa hech kim maʼlumotlaringizni olmaydi va ular sotilmaydi.",
     "fpTitle": "Agar portal parolni rad etsa",

@@ -187,7 +187,7 @@
     "controlsTitle": "Your controls",
     "controlsBody": "Sign out, forget your saved password, or delete everything from More → Account & privacy, or with /delete in the bot. Deletion removes every row the app keeps for you.",
     "contactTitle": "Contact",
-    "contactBody": "Ali, the student who made this app: support@example.com, or through {handle}.",
+    "contactBody": "The student who made this app: support@example.com, or through {handle}.",
     "thirdTitle": "Who else processes data",
     "thirdBody": "Cloudflare hosts the app and its database; Telegram provides your sign-in identity and sends your notifications; Sentry receives error reports; LG EXAONE and Cloudflare Workers AI translate Korean notices into English. Nothing else receives your data, and it is never sold.",
     "fpTitle": "If the portal rejects a password",

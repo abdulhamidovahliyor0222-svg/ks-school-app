@@ -1,11 +1,35 @@
+# dependencies
 node_modules/
-.dev.vars
-.wrangler/
-fixtures/
 
-# local-only caches and test screenshots
+# local secrets and environment
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+!.env.example
+
+# build output and local wrangler state
+dist/
+.wrangler/
+
+# local databases / dumps
+*.db
+*.sqlite
+*.sqlite3
+
+# local fixtures and caches
+fixtures/
 .cache/
 shots/
+screenshots/
 
-# local dependency symlink
-node_modules
+# QA logs and local captures
+*.log
+qa-*.json
+*-results.json
+*-report.json
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.tsbuildinfo

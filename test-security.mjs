@@ -265,7 +265,7 @@ console.log('\n# outbox safety');
 console.log('\n# shared pacing');
 {
   const { exaoneBatch } = await import('./tr.js');
-  const kv = makeKV(); const env = { KV: kv, EXAONE_API_KEY: 'test-key' };
+  const kv = makeKV(); const env = { KV: kv, EXAONE_API_KEY: 'test-key', EXAONE_KEY_EXPIRES: '2099-01-01T00:00:00Z' };
   const realFetch = globalThis.fetch;
   globalThis.fetch = async u => String(u).includes('api.exaone.ai')
     ? new Response(JSON.stringify({ choices: [{ message: { content: '["Hello"]' } }] }), { status: 200, headers: { 'content-type': 'application/json' } })

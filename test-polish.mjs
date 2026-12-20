@@ -239,7 +239,7 @@ console.log('\n# privacy notice: retention, processors, contact (en, uz, ru)');
     const all = JSON.stringify(d);
     ok(/180/.test(all), l + ': the 180-day retention is stated');
     ok(/Cloudflare/.test(all) && /Telegram/.test(all) && /Sentry/.test(all) && /EXAONE/.test(all) && /Workers AI/.test(all), l + ': every processor is named');
-    ok(/support@example.com/.test(all), l + ': the privacy contact is published');
+    ok(/support@example\.com/.test(all), l + ': the privacy contact is published');
     ok(!!d.privacy.thirdTitle && !!d.privacy.thirdBody && !!d.privacy.fpBody && !!d.consent.keepBody && !!d.consent.thirdBody, l + ': retention, third-party and fingerprint text exist');
     ok(!!d.materials.viewEclass && !!d.login.stayOff && !!d.account.staySignedIn && !d.account.rememberEncrypted, l + ': one "Stay signed in" name, download-view label, optional copy');
     ok(/'Stay signed in'|Tizimda qolish|Оставаться в системе|Stay signed in/.test(d.account.staySignedIn), l + ': the switch keeps its one name');

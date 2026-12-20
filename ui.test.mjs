@@ -182,7 +182,7 @@ for (const [name, q, xs] of S) {
   if (name === 'notice raw') ok(!/>Translated</.test(t), 'untranslated notice has no Translated badge');
   if (name === 'gate') hasNot(t, name, 'Account &amp; privacy');
   if (name === 'home' || name === 'more') hasNot(t, name, 'E-class AI');
-  if (name in {home:1, more:1, account:1, invite:1, 'invite qr':1, grades:1, 'class sheet':1}) hasNot(t, name, 'Sardor');
+  if (name in {home:1, more:1, account:1, invite:1, 'invite qr':1, grades:1, 'class sheet':1}) hasNot(t, name, 'TelegramUser');
 }
 {
   console.log('\nDOM gate hides nav');
